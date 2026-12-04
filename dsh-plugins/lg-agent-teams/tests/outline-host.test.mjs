@@ -43,3 +43,20 @@ test('two character modules of one dossier are read and independently reviewed i
   assert.equal(result.diff.status,'committed')
   assert.deepEqual(result.main.items.map(i=>i.module),ids.map(k=>k.module))
 })
+test('analysis and independent review use the six-category registration protocol in the native tool loop',async()=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'lg-team-registration-'))),path=join(root,'book')
+  createBook(path).db.close()
+  const module='core@2.profile',names={primary:'林澈',aliases:[]}
+  const result=await runOutlineCase({path,state:join(root,'team'),ids:[{id:'lin',module}],brief:'据原文登记主称谓。',
+    propose(input,priors){
+      assert.equal(input.registration_protocol.categories.length,6)
+      assert.equal(priors[0].revision,0)
+      return {beat:'关灯',changes:[{id:'lin',module,section:'people',title:'林澈',text:'主称谓为林澈。',basis:'text',links:[],
+        evidence:[{chapter:1,paragraph:1,quote:'林澈关上灯'}],entries:[{key:'name',facet:'names',structured:names,sources:[1]}]}]}
+    },review(input){
+      assert.deepEqual(input.outline_diff.changes[0].after.entries[0].structured,names)
+      return {decision:'approved',reason:'称谓与选定段落一致。'}
+    }})
+  assert.equal(result.diff.status,'committed')
+  assert.deepEqual(result.main.items[0].entries[0].structured,names)
+})

@@ -1,4 +1,4 @@
-import {presetIds,presetCatalog,presetPrompt,presetHash,mainPresetTools} from './presets/roles.js'
+import {presetIds,presetCatalog,presetPrompt,closedCheckPrompt,presetHash,mainPresetTools} from './presets/roles.js'
 import {createTelemetry} from './src/telemetry.js'
 import {join} from 'node:path'
 import z from '@deepseek-ai/schemastery'
@@ -12,8 +12,16 @@ export const name='lg-agent-teams'
 export const inject=['literaryBooks','agents','subagents','tools','systemPrompt','llm']
 export const Config=z.object({stateDirectory:z.string().default(''),budgetMode:z.union([z.const('auto'),z.const('limited'),z.const('usage')]).default('auto'),budgetId:z.string().default('literary-teams-v1'),requestLimit:z.number().step(1).min(1).max(100).default(100),provider:z.string().default(''),model:z.string().default(''),methods:z.boolean().default(true),activation:z.union([z.const('preset'),z.const('registered-book')]).default('preset')})
 const s={type:'string'},integer={type:'integer'},strings={type:'array',items:s}
-const mainTools=['lg_team_catalog','lg_team_prepare','lg_team_delegate','lg_team_result','lg_team_cancel','lg_team_outline_commit']
-const summary=t=>({id:t.id,role:t.role,child:t.child,status:t.status,source_id:t.source_id,error:t.error})
+const mainTools=['lg_team_catalog','lg_team_prepare','lg_team_delegate','lg_team_result','lg_team_cancel','lg_team_outline_commit','lg_chat_read','lg_chat_update']
+function summary(task){
+  const {id,role,child,status,source_id,error}=task
+  const result={id,role,child,status,source_id,error}
+  if(task.closed_check && status==='completed'){
+    const {findings,unknowns}=task.artifact
+    result.review_outcome=findings.length?'issues_found':unknowns.length?'insufficient_evidence':'no_findings'
+  }
+  return result
+}
 
 /** Reuses native DSH activations and automatic parent delivery. No custom model loop. */
 export function apply(ctx,config){
@@ -63,13 +71,15 @@ export function apply(ctx,config){
     return {...visible,chapters:source.chapters.map(c=>({...c,paragraphs:c.paragraphs.map((text,i)=>({paragraph:i+1,text}))})),candidate:true}
   })
   const delegateSchema=objectSchema({role:{type:'string',enum:roles.map(r=>r.id)},source_id:s,objective:s,inputs:strings,operation:s})
+  delegateSchema.properties.closed_check={type:'boolean',description:'仅分析成员核对叙事连续性时设为 true；允许零发现。'}
   delegateSchema.properties.outline_action={type:'string',enum:['propose','review'],description:'仅在作者要求更新 Main 时用于 analysis。提议 inputs 为空；独立审查 inputs 仅填提议任务 ID。'}
   delegateSchema.properties.option_count={type:'integer',description:'规划方案数量 1—3，默认 1；只有作者要求多方案时提高。'}
-  register('lg_team_delegate','按需委派分析、规划或创作。inputs 为本会话同来源已完成任务 ID。operation 是本次任务唯一标识；重放返回原任务，不重试失败。派发后自动等待成员回报。',delegateSchema,async(args,exec)=>{
+  register('lg_team_delegate','按需委派分析、规划或创作。inputs 为本会话同来源已完成任务 ID。operation 是本次任务唯一标识；重放返回原任务，不重试失败。派发后自动等待成员回报。',delegateSchema,async({closed_check=false,...args},exec)=>{
     const agent=root(exec);roleOf(args.role)
     const source=store.readSource(agent.id,args.source_id)
     if(source.path!==bookForAgent(books,agent)?.path)throw Error('来源与当前作品不同，请在原作品会话继续')
     verifySource(books,source)
+    if(typeof closed_check!=='boolean' || (closed_check && (args.role!=='analysis'||args.outline_action)))throw Error('封闭核对仅适用于普通分析任务')
     if (args.outline_action) {
       outline()
       if (args.role!=='analysis' || !['propose','review'].includes(args.outline_action)) throw Error('Main 更新需要分析成员')
@@ -79,7 +89,9 @@ export function apply(ctx,config){
     const option_count=args.option_count??1
     if(!Number.isInteger(option_count)||option_count<1||option_count>3)throw Error('规划方案数量只能为 1—3')
     const preset=isNew(agent)?presetIds[args.role]:undefined
-    const {task,created}=store.createTask(agent.id,{...args,option_count,...preset?{preset}: {},method:preset?false:config.methods!==false,prompt_hash:preset?presetHash(args.role):promptHash(args.role,config.methods!==false)})
+    const objective=closed_check?source.brief:args.objective
+    const prompt_hash=preset||closed_check?presetHash(args.role,closed_check):promptHash(args.role,config.methods!==false)
+    const {task,created}=store.createTask(agent.id,{...args,...closed_check?{closed_check}:{},objective,option_count,...preset?{preset}: {},method:preset?false:config.methods!==false,prompt_hash})
     if(!created)return summary(task)
     try{
       const activation=await ctx.subagents.startActivation({provider:'spawn',parent:agent,childId:task.child,label:'文学'+roleOf(task.role).name,name:task.role+'-'+task.id.slice(-8),maxDepth:1,
@@ -117,7 +129,7 @@ export function apply(ctx,config){
     const diff = task.outline_action==='review' ? reviewTarget(outline(),store,source,task) : undefined
     store.update(task.id,{context_read:true})
     const {path:_path,...publicSource}=source
-    return {task_id:task.id,objective:task.objective,...task.outline_action?{character_protocol:outline().characterProtocol()}:{},...diff?{outline_diff:diff}:{},source:{...publicSource,chapters:source.chapters.map(c=>({...c,paragraphs:c.paragraphs.map((text,i)=>({paragraph:i+1,text}))}))},inputs}
+    return {task_id:task.id,objective:task.objective,...task.outline_action?{character_protocol:outline().characterProtocol(),registration_protocol:outline().registration?.()}:{},...diff?{outline_diff:diff}:{},source:{...publicSource,chapters:source.chapters.map(c=>({...c,paragraphs:c.paragraphs.map((text,i)=>({paragraph:i+1,text}))}))},inputs}
   })
   function outlineTask(exec,mode) {
     const task=member(exec)
@@ -162,7 +174,7 @@ export function apply(ctx,config){
   for(const role of roles)register('lg_'+role.id+'_submit','提交'+role.name+'候选并结束本轮；程序核验格式、来源与证据，正式采纳仍由作者决定。',artifactSchemas[role.id],(args,exec)=>{
     const task=member(exec);if(task.outline_action||task.role!==role.id||!task.context_read)throw Error('必须由正确职责成员先读取上下文')
     const source=store.readSource(task.owner,task.source_id);verifySource(books,source)
-    const artifact=validateArtifact(role.id,args,source,task.option_count)
+    const artifact=validateArtifact(role.id,args,source,task.option_count,task.closed_check)
     const evidence_bindings=role.id==='analysis'?artifact.findings.flatMap(f=>f.evidence.map(e=>{
       const ch=source.chapters.find(c=>c.number===e.chapter)
       return {...e,document_id:ch.document_id,version_id:ch.version_id,sha256:ch.sha256}
@@ -179,16 +191,17 @@ export function apply(ctx,config){
     // Restrict the concrete session, where preset-local tools are now inherited.
     // Presets own their persona; legacy in-flight tasks keep their original one.
     if(task?.preset||isNew(agent)){
-      const allow=task?taskTools(task):mainPresetTools
+      const allow=task?taskTools(task):mainPresetTools.filter(name=>!name.startsWith('lg_chat_')||ctx.tools.get(name))
       releases.set(agent,agent.ctx.tools.restrict({allow}));return
     }
     if(!task&&!book)return
-    const allow=task?taskTools(task):mainTools
+    const allow=task?taskTools(task):mainTools.filter(name=>!name.startsWith('lg_chat_')||ctx.tools.get(name))
     const offTools=agent.ctx.tools.restrict({allow})
     const offPrompt=agent.ctx.systemPrompt.section({name:'deployment:persona-prefix',order:agent.ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),interpolate:false,
-      text:task?rolePrompt(task.role,task.method).replaceAll('lg_team_submit','lg_'+task.role+'_submit'):coordinator})
+      text:task?.closed_check?closedCheckPrompt:task?rolePrompt(task.role,task.method).replaceAll('lg_team_submit','lg_'+task.role+'_submit'):coordinator})
     releases.set(agent,()=>{offTools();offPrompt()})
   }
+  ctx.inject(['literaryChat'],()=>{for(const agent of ctx.agents.list()){if(store.taskForChild(agent.id))continue;releases.get(agent)?.();releases.delete(agent);attach(agent)}})
   ctx.on('agent/created',({agent})=>attach(agent))
   ctx.on('agent-preset/selected',(sessionId)=>{const agent=ctx.agents.get(sessionId);if(agent){releases.get(agent)?.();releases.delete(agent);attach(agent)}})
   ctx.on('agent/disposed',({agent})=>{releases.get(agent)?.();releases.delete(agent)})

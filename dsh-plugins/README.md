@@ -10,7 +10,6 @@
 | `dsh-context` | 0.82.1 | 上下文统计、面板与可见性 |
 | `dsh-ops` | 0.5.0 | 工具执行与运行时扩展 |
 | `lg-brand` | 0.1.0 | LG 自有最小 UI 插件 |
-| [`lg-chat`](lg-chat/README.md) | 0.1.0 | 创作工作台：上方流程、左侧情节、原生对话、可编辑会话计划与 Main Agent 工具联动 |
 | `lg-books` | 0.1.0 | 作品读取、统计、版本事务与作者 API |
 | [`lg-storydata`](lg-storydata/README.md) | 0.1.0 | 左栏故事数据控制台、协议目录、分书用量，以及人物、情节和环境 Main 的审查与修订 |
 | `lg-dashboard` | 0.1.0 | 小说概况、字数、章节、人物和待审计数 |
@@ -68,7 +67,7 @@ LG_CHAT_UI_TEST_ROOT=/绝对路径/LitIsLand/lg-chat-ui LG_PLAYWRIGHT_MODULE=/�
 
 文学功能的最新职责、验收和未完成范围见 [插件迁移](../docs/dsh-plugin-migration.md)。早期 bridge/tools 方案由独立 DSH 插件迁移目标替代，新的作品与编辑路径不调用旧后端。
 
-开发：使用项目准备的 Node 24，先 `npm ci --ignore-scripts`，再 `npm run build`、`npm test`。构建器生成各 LG 插件根目录的 `client.js`，这些产物由本地构建生成。React 由 DSH 提供。安装包可用 `npm pack ./lg-chat ./lg-books ./lg-storydata ./lg-dashboard ./lg-reading-review ./lg-narrative-consistency ./lg-execution ./lg-agents ./lg-library ./lg-memory ./lg-context ./lg-planning ./lg-review ./lg-workflows ./lg-author ./lg-tool-policy ./lg-director ./lg-impact ./lg-skills ./lg-export --pack-destination ../.dsh-dev/plugin-packages` 生成，再通过 DSH CLI 的 `plugin --profile <profile> add --save-exact <tgz...>` 安装。
+开发：使用项目准备的 Node 24，先 `npm ci --ignore-scripts`，再 `npm run build`、`npm test`。构建器生成各 LG 插件根目录的 `client.js`，这些产物由本地构建生成。React 由 DSH 提供。安装包可用 `npm pack ./lg-books ./lg-storydata ./lg-dashboard ./lg-reading-review ./lg-narrative-consistency ./lg-execution ./lg-agents ./lg-library ./lg-memory ./lg-context ./lg-planning ./lg-review ./lg-workflows ./lg-author ./lg-tool-policy ./lg-director ./lg-impact ./lg-skills ./lg-export --pack-destination ../.dsh-dev/plugin-packages` 生成，再通过 DSH CLI 的 `plugin --profile <profile> add --save-exact <tgz...>` 安装。
 
 本地链接的 OPS 必须与宿主共用 `dsh-scope`，所以开发目录根清单显式把该包声明为 peer。否则本目录安装的测试依赖可能提供另一份作用域模块，导致 Agent 启动报 `Publication scope must match its registration context`。这不修改 OPS 源码；归档安装和本地链接的解析规则不同。可用实际宿主验证，不发起模型调用：
 

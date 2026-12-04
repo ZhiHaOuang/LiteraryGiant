@@ -4,13 +4,14 @@ export const hanCount=value=>(value.match(/\p{Script=Han}/gu)??[]).length
 export function text(value,label,max=4000){if(typeof value!=='string'||!value.trim()||value.length>max)throw Error(label+'为空或过长');return value}
 function strings(value,label,max=16){if(!Array.isArray(value))throw Error(label+'必须提供字符串数组；没有内容用 []，不得省略');if(value.length>max)throw Error(label+'当前 '+value.length+' 项，最多 '+max+' 项，请合并或缩减');value.forEach(v=>text(v,label,2000));return value}
 function keys(value,allowed){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!allowed.includes(k)))throw Error('候选含未知字段或格式错误')}
-export function validateArtifact(role,value,source,optionCount=1){
+export function validateArtifact(role,value,source,optionCount=1,closedCheck=false){
   if(Buffer.byteLength(JSON.stringify(value)??'')>80000)throw Error('候选超过 80 KB')
   text(value?.summary,'摘要',2000)
   if(role==='planning'&&Array.isArray(value.alternatives))for(const a of value.alternatives){const missing=['id','title','premise','beats','tradeoffs'].filter(k=>a?.[k]===undefined);if(missing.length)throw Error('每个方案缺少字段：'+missing.join('、')+'；请重交完整对象，不能只交修改的字段')}
   if(role==='analysis'){
     keys(value,['summary','findings','unknowns'])
-    if(!Array.isArray(value.findings)||!value.findings.length||value.findings.length>8)throw Error('分析需 1—8 项发现；优先交付 3—5 项，不求穷尽')
+    const minimum=closedCheck?0:1
+    if(!Array.isArray(value.findings)||value.findings.length<minimum||value.findings.length>8)throw Error('分析需 '+minimum+'—8 项发现')
     for(const f of value.findings){
       keys(f,['kind','category','claim','evidence']);text(f.claim,'判断',2000)
       if(!['observation','inference'].includes(f.kind)||!['plot','character','knowledge','world','reader','thread','style'].includes(f.category))throw Error('分析类型无效')

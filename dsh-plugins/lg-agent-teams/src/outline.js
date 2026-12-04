@@ -6,8 +6,8 @@ const array = items => ({type:'array',items})
 const evidence = objectSchema({chapter:integer,paragraph:integer,quote:string})
 const entry = objectSchema({id:string,title:string,section:{enum:['people','plot','world'],type:'string'},
   text:string,basis:{type:'string',enum:['text','inference']},links:array(string),evidence:array(evidence)})
-entry.properties.module = {type:'string',description:'来自 character_protocol 的模块标识；旧摘要省略'}
-entry.properties.entries = {type:'array',items:{type:'object',additionalProperties:true},description:'完整人物条目集；字段约束见 lg_team_context.character_protocol.entry_schema'}
+entry.properties.module = {type:'string',description:'新版用 core@2. 加 registration_protocol 类别 id；旧模块见 character_protocol'}
+entry.properties.entries = {type:'array',items:{type:'object',additionalProperties:true},description:'完整人物条目集。core@2 模块用 key、facet、structured、sources；facet 为字段 ID，structured 是符合 shape 的单项值。见 registration_protocol。'}
 export const proposalSchema = objectSchema({beat:string,changes:array(entry)})
 export const reviewSchema = objectSchema({decision:{type:'string',enum:['approved','rejected']},reason:string})
 export const summaryModule = 'core@1.summary'
@@ -24,7 +24,7 @@ export function priorKey(id,module=summaryModule) {
 }
 
 export function priorSummary(outline,source,id,module=summaryModule) {
-  if (module!==summaryModule && !outline.characterProtocol().groups.some(group=>group.module===module)) throw Error('不支持的 Main 模块')
+  if (module!==summaryModule && !outline.characterProtocol().groups.some(group=>group.module===module) && !outline.registration?.().categories.some(c=>'core@2.'+c.id===module)) throw Error('不支持的 Main 模块')
   const [prior] = outline.history(source.path,{id,module,limit:1})
   inScope(source,prior?.item)
   return prior ? {revision:prior.revision,item:prior.item} : {revision:0,item:null}

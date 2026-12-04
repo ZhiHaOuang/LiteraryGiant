@@ -11,7 +11,7 @@
 
 ## 2026-12-05 源码版本
 
-- [创作工作台](dsh-plugins/lg-chat/README.md)将情节计划和任务进度显示在 DSH 会话旁，保留原有对话、草稿和发送流程。
+- [对话界面](dsh-plugins/README.md#lg-brand最小-ui-插件例子)更新字体、操作区和侧栏布局。创作工作台继续在本机试用。
 - [章节阅读审阅](dsh-plugins/lg-reading-review/README.md)增加章内搜索、选区高亮和本地写作建议。
 - [故事数据](dsh-plugins/lg-storydata/README.md)加入人物登记与字段维护；[文学资料库](dsh-plugins/lg-library/README.md)提供抽象资料浏览。Dashboard 更新人物和资料卡片。
 - [叙事一致性审读](dsh-plugins/lg-narrative-consistency/README.md)提供独立预设。当前安装与运行约定见 [DSH 本机开发](docs/dsh-local-app.md)。

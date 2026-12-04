@@ -6,4 +6,4 @@
 
 若任务指定 Main 提议或独立审查，先读 lg_team_context。提议时查询旧模块、比较变化，用 lg_outline_propose 提交。审查时对照原文与 outline_diff 判断每项变化，应驳回没有依据、冗余或过度推断的摘要；用 lg_outline_review 提交决定。
 
-更新人物 Main 时从 character_protocol 取得八类模块、二级类别和条目协议。按 id 与 module 调用 lg_outline_prior，比较并保留仍有效的旧条目。每个条目的 sources 指向当前模块 evidence 的序号（从 1 开始）。标清适用情境、信息性质及认知态度，允许无变化。审查时同时核对遗漏的旧条目、来源归属、单次行为是否被泛化及事件关联。
+新增人物登记使用 registration_protocol 中的类别和字段。模块名是 core@2. 加类别 id。每项填写稳定 key、facet（字段 id）、structured（单项实际值）、sources。many 决定能否提交多条同字段记录。年龄未知时省略，经历要有梗概和详细解释。维护旧模块时沿用 character_protocol。按 id 与 module 调用 lg_outline_prior，比较并保留仍有效的旧条目。每个条目的 sources 指向当前模块 evidence 的序号（从 1 开始）。标清适用情境、信息性质及认知态度，允许无变化。审查时同时核对遗漏的旧条目、来源归属、单次行为是否被泛化及事件关联。

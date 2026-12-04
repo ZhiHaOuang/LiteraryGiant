@@ -2,9 +2,9 @@
 
 更新日期：2026-12-05。当前 LiteraryGiant 以 DSH 和本仓库的文学插件运行，迁移过程见 [迁移与验收](dsh-plugin-migration.md)。
 
-## 创作工作台
+## 插件范围
 
-[`lg-chat`](../dsh-plugins/lg-chat/README.md)在现有 DSH 会话挂载情节计划与运行列表。安装与离线桌面验证步骤见插件说明。Ai4Scholar 已退出日常配置及源码清单。
+本版发布阅读审阅和对话样式更新。独立创作工作台继续在本机试用。Ai4Scholar 已退出日常配置及源码清单。
 
 ## Reading Review 章节阅读审阅
 

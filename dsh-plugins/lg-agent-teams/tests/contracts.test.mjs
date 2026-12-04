@@ -41,3 +41,10 @@ test('repair feedback identifies missing fields together and distinguishes exces
  const plan={summary:'概要',alternatives:[{id:'one',title:'标题',premise:'起点',beats:['动作'],tradeoffs:[]}],constraints:Array(9).fill('约束'),open_questions:[]}
  assert.throws(()=>validateArtifact('planning',plan,source),/约束当前 9 项，最多 8 项/)
 })
+
+test('zero findings require closed analysis and valid unknowns',()=>{
+ const empty={summary:'无命中',findings:[],unknowns:[]}
+ assert.throws(()=>validateArtifact('analysis',empty,source),/1—8/)
+ assert.deepEqual(validateArtifact('analysis',empty,source,1,true),empty)
+ assert.throws(()=>validateArtifact('analysis',{...empty,unknowns:['']},source,1,true),/未知/)
+})

@@ -1,5 +1,9 @@
 # 开发交接 — 2026-10-18
 
+## 2026-12-05：源码交付范围
+
+`lg-chat` 创作工作台和 Runs 演示适配保存在本机。以下相关条目记录本机验证。
+
 ## 2026-12-04：工作台状态统一使用官方 Badge
 
 按作者要求，Agent workflow、阶段任务详情、左侧情节进度、顶部状态和计数均直接使用同一份 affectUI badge-clean.tsx，与 Runs 卡片一致。官方文件逐字节保持不变，SHA-256 为 d5e6309addea4d8a9d65e4c58abd1075ed85bef43f6e65812e55a9918d3b234f。保留官方字体链、六种配色、图标尺寸和 1.8 秒光晕；当前情节使用静态 info，只有运行状态使用 live。
@@ -22,7 +26,7 @@ LitIsLand/lg-chat-native-runs-20261204 隔离验证后，摘要保护同步 13 �
 
 ## 2026-12-04：官方 affectUI Badge 与左侧任务运行列表
 
-按作者指令在 LitIsLand/lg-chat-runlist-20261204 的插件目录执行 shadcn add badge-clean.json（CLI 4.24.0）。官方组件保存在 lg-chat/src/components/ui/badge-clean.tsx，逐字节匹配 registry；原色调、尺寸、CSS、暗色和动画未修改。无新增运行依赖；components.json 与 tsconfig.json 提供官方路径及 JSX 构建配置。来源、摘要与 React 18／19 兼容边界见 [lg-chat README](../dsh-plugins/lg-chat/README.md)。
+按作者指令在 LitIsLand/lg-chat-runlist-20261204 的插件目录执行 shadcn add badge-clean.json（CLI 4.24.0）。官方组件保存在 lg-chat/src/components/ui/badge-clean.tsx，逐字节匹配 registry；原色调、尺寸、CSS、暗色和动画未修改。无新增运行依赖；components.json 与 tsconfig.json 提供官方路径及 JSX 构建配置。来源、摘要与 React 18／19 兼容边界见 `dsh-plugins/lg-chat/README.md`。
 
 左侧情节下方新增「任务运行」，复用会话计划和 Teams 读取，分来源显示；支持展开说明／失败原因。计划 running 在主会话空闲／等待作者时转为待继续／待回应，Teams 成员独立按实际状态显示，失败／取消／中断分别保留；读取失效后停止运行光晕。通过 theme/change 对接官方 data-theme 暗色规则，未修改 DSH Core 或后端数据结构。
 
@@ -40,7 +44,7 @@ LitIsLand/lg-chat-native-runs-20261204 隔离验证后，摘要保护同步 13 �
 
 ## 2026-12-04：lg-chat 创作工作台
 
-新增独立 [lg-chat](../dsh-plugins/lg-chat/README.md)，在原会话窗格中展示上方四阶段流程、左侧情节时间线、右下原生 DSH 对话。伏笔归规划、文风归创作，具体工作方式单独显示；阶段可展开任务与推进记录，支持编辑目标／情节、专注对话及窄栏标签切换。操作图标从本日上一批的 18px 缩为 13px，保留 30px 点击区域。没有修改 DSH Core 或第三方主题。
+新增独立 `lg-chat`，在原会话窗格中展示上方四阶段流程、左侧情节时间线、右下原生 DSH 对话。伏笔归规划、文风归创作，具体工作方式单独显示；阶段可展开任务与推进记录，支持编辑目标／情节、专注对话及窄栏标签切换。操作图标从本日上一批的 18px 缩为 13px，保留 30px 点击区域。没有修改 DSH Core 或第三方主题。
 
 工作计划保存在 profile 的 lg-chat.sqlite3，按会话隔离、版本检查，最多 24 项情节与任务，保留 40 条计划变更记录。Main Agent 的 lg_chat_read／lg_chat_update 与作者编辑共用检查；冲突拒绝覆盖，子 Agent 不可修改主面板。UI 可读取 Agent Teams 的实际成员状态，计划状态不冒充执行／审查／作者批准。面板操作把自然语言请求插入原生草稿，作者确认发送；自动打断运行中的 Agent、跨会话共享计划和正式采纳入口尚未实现。没有生成或修改正式正文，也未调用真实模型。
 

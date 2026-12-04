@@ -28,6 +28,8 @@
 
 当前三个成员仅需读取一次限定上下文并提交，尚无证据表明 PTC 的代码编排能带来收益，因此先统一 Native，保留以后单独比较 PTC 的可能。Creator 不接入；人物侧写的 Minimal 预设尚未实现。本版不注入旧 methods，不新增 Skill，不强制三成员流水线，也不把文学质量提升当作已验证结论。
 
+封闭连续性审读使用同一个 `lg-analysis`。派发时传 `closed_check: true`，成员使用本次来源的 brief 作为审读目标，读取固定来源后可提交空的 `findings`。主 Agent 用 `lg_team_result` 读回执；仅已完成的封闭审读有 `review_outcome`，取值为 `no_findings`、`insufficient_evidence` 或 `issues_found`。发现与证据缺口可以同时返回。普通分析仍须提交至少一项发现。
+
 在已登记作品的**新会话**选择「LG 主 Agent」；已有有内容会话遵守 DSH 原生预设切换限制。安装插件会添加四个选项，不改变全局 Standard 默认。三个成员只能由主 Agent 创建，单独选中后发送消息会在调用模型前拒绝。未绑定作品的 LG 会话也在请求前拒绝。
 
 在已登记作品的新会话中，例如：

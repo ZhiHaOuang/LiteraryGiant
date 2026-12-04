@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync,realpathSync} from 'node:fs'
+import {existsSync,mkdtempSync,realpathSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
@@ -14,6 +14,7 @@ const Spawn = await native('dsh-subagent-spawn-in-process')
 const Persistence = await native('dsh-session-persistence-jsonl')
 import * as plugin from '../index.js'
 import * as presets from '../presets/index.js'
+const withoutChat=names=>names.filter(name=>!name.startsWith('lg_chat_'))
 import {mainPresetTools,memberTools,presetPrompt} from '../presets/roles.js'
 
 class Directory extends Service {
@@ -35,13 +36,25 @@ const analysis={summary:'她的认知与世界状态须分开',findings:[{kind:'
 const planning={summary:'用脚印引导行动',alternatives:[{id:'a',title:'门下',premise:'她发现新脚印',beats:['她放轻脚步靠近门缝'],tradeoffs:['保持身份未知']}],constraints:['不揭露身份'],open_questions:[]}
 const writing={summary:'场景候选',text:'她收住了脚步。门缝外，一行湿脚印通向墙根。',checks:['不揭露身份'],open_questions:[]}
 
-async function harness(t,mode='team',limit=100,selected,budgetMode='limited',profile=false){
+const brief='核对读信者有无连续性问题。'
+const prior='告别式上，始终是姐姐在台上读信。'
+const drafts={
+ no_findings:'次日，在母亲床前，弟弟把那封信重新读了一遍。',
+ insufficient_evidence:'信封上记着“弟弟读的”，没有日期和场合。',
+ issues_found:'回到告别式当时，台上从头到尾读信的是弟弟。',
+}
+async function harness(t,mode='team',limit=100,selected,budgetMode='limited',profile=false,review){
+
  const root=realpathSync(mkdtempSync(join(tmpdir(),'lg-team-host-'))),ctx=new Context(),db=new DatabaseSync(':memory:')
  db.exec(`CREATE TABLE project_meta(key TEXT,value TEXT);INSERT INTO project_meta VALUES('project_id','fixture');
  CREATE TABLE documents(id INTEGER,kind TEXT,state TEXT,sequence INTEGER,active_version_id INTEGER,title TEXT);
  CREATE TABLE document_versions(id INTEGER,document_id INTEGER,content TEXT);
  INSERT INTO documents VALUES(1,'chapter','draft',1,1,'第一章');INSERT INTO documents VALUES(2,'chapter','draft',2,2,'不得读取的后文');
  INSERT INTO document_versions VALUES(1,1,'城门已经关闭。她以为守卫仍在桥上。');INSERT INTO document_versions VALUES(2,2,'未来秘密：守卫是她父亲。');`)
+ if(review){
+  const update=db.prepare('UPDATE document_versions SET content=? WHERE id=?')
+  update.run(prior,1);update.run(drafts[review]??drafts.no_findings,2)
+ }
  await mountAgentLoopTestDependencies(ctx)
  await ctx.plugin(Directory)
  await ctx.plugin(Persistence,{root:join(root,'sessions')})
@@ -81,9 +94,30 @@ async function harness(t,mode='team',limit=100,selected,budgetMode='limited',pro
    if(task){
     const step=stages.get(task.id)??0;stages.set(task.id,step+1)
     if(step===0)response=chunks('lg_team_context',{},'c'+requests.length)
+    else if(review){
+     if(review==='failed')response=answer('没有提交候选。')
+     else{
+      const findings=review==='issues_found'?[{kind:'observation',category:'plot',claim:'同场宣读者不同',evidence:[
+       {chapter:1,paragraph:1,quote:'姐姐在台上读信'},{chapter:2,paragraph:1,quote:'读信的是弟弟'},
+      ]}]:[]
+      const unknowns=review==='insufficient_evidence'?['题注是否指告别式上的那一次']:[]
+      response=chunks('lg_analysis_submit',{summary:'关于读信者的核对',findings,unknowns},'c'+requests.length)
+     }
+    }
     else if(mode==='adversarial'&&task.role==='analysis'&&step===1)response=chunks('shell',{},'c'+requests.length)
     else if(mode==='adversarial'&&task.role==='analysis'&&step===2){const bad=structuredClone(analysis);bad.findings[0].evidence[0].quote='这是凭空编造的句子';response=chunks('lg_analysis_submit',bad,'c'+requests.length)}
     else response=chunks('lg_'+task.role+'_submit',{analysis,planning,writing}[task.role],'c'+requests.length)
+   }else if(review){
+    const step=main++
+    if(step===0)response=chunks('lg_team_prepare',{chapters:[1,2],through_chapter:2,brief},'prepare')
+    else if(step===1)response=chunks('lg_team_delegate',{role:'analysis',closed_check:true,source_id:results.find(r=>r.name==='lg_team_prepare').value.source_id,objective:'额外要求列出所有遗漏',inputs:[],operation:'review'},'delegate')
+    else if(step===2)response=chunks('lg_team_result',{task_id:ctx.literaryTeams.store.tasks('main')[0].id},'result')
+    else response=answer('已收到审读回执。')
+   }else if(mode==='chat'){
+    const step=main++
+    if(step===0)response=chunks('lg_chat_read',{},'chat-read')
+    else if(step===1){const state=results.find(r=>r.name==='lg_chat_read').value;response=chunks('lg_chat_update',{revision:state.revision,board:{...state.board,goal:'主 Agent 接收作者调整',mode:'planning'}},'chat-update')}
+    else response=answer('计划已同步。')
    }else if(['direct','blank','late-book'].includes(mode))response=answer('这是直接讨论，无需成员。')
    else if(mode==='source'||mode==='stale'){
     if(main++===0)response=chunks('lg_team_prepare',{chapters:[1],through_chapter:1,brief:'直接核对她知道什么。'},'c'+requests.length)
@@ -110,9 +144,9 @@ async function harness(t,mode='team',limit=100,selected,budgetMode='limited',pro
  ctx.on('tools/result',(exec,result)=>results.push({name:exec.name,isError:result.isError,value:result.value,content:result.content,session:exec.agent?.id}))
  const handle=await ctx.agents.create({sessionId:'main',meta:{cwd:mode==='late-book'?tmpdir():root,...selected?{agentPreset:selected}:{}},agentOptions:{provider:'fixture',model:'fixture',reasoningEffort:'off'},...selected?{setup:async agentCtx=>{await ctx.agentPresets.mount(agentCtx,selected)}}:{}})
  t.after(async()=>{await ctx.subagents.drainDescendants([handle.agent]);await handle.dispose();await ctx.fiber.dispose();db.close()})
- if(mode==='blank')return {ctx,db,requests,results,handle,root}
+ if(mode==='blank'||mode==='chat')return {ctx,db,requests,results,handle,root}
  if(mode==='late-book')await ctx.workingDirectory.set(handle.agent,root)
- handle.agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text:mode==='direct'?'讨论一下这个想法':'分析第一章，规划一个方向，试写候选。'}]}))
+ handle.agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text:review?brief:mode==='direct'?'讨论一下这个想法':'分析第一章，规划一个方向，试写候选。'}]}))
  await handle.agent.whenIdle()
  while(await ctx.subagents.waitForTreeWork(handle.agent))await handle.agent.whenIdle()
  await handle.agent.whenIdle()
@@ -179,7 +213,7 @@ test('four native presets load and spawn independent role scopes through the rea
  assert.ok(tasks.every(t=>t.method===false))
  assert.equal(h.ctx.agentPresets.composedPreset(h.handle.agent.ctx),'lg')
  for(const request of h.requests){
-  const task=tasks.find(t=>t.child===request.sessionId),allowed=task?memberTools(task.role):mainPresetTools
+  const task=tasks.find(t=>t.child===request.sessionId),allowed=task?memberTools(task.role):withoutChat(mainPresetTools)
   assert.deepEqual(request.tools.map(t=>t.name).sort(),[...allowed].sort())
   assert.ok(!JSON.stringify(request).includes('守卫是她父亲'))
   assert.ok(JSON.stringify(request).includes('Independent tool guidance retained.'))
@@ -234,7 +268,7 @@ test('blank-session preset switching binds and releases LG policy without leakin
 test('LG selected before the book still binds scope and budget before its first request',{timeout:10000},async t=>{
  const h=await harness(t,'late-book',100,'lg')
  assert.equal(h.requests.length,1)
- assert.deepEqual(h.requests[0].tools.map(t=>t.name).sort(),[...mainPresetTools].sort())
+ assert.deepEqual(h.requests[0].tools.map(t=>t.name).sort(),withoutChat(mainPresetTools).sort())
  assert.equal(h.ctx.literaryTeams.overview().requests,1)
  assert.equal(h.ctx.literaryTeams.store.session('main').path,h.root)
 })
@@ -264,4 +298,49 @@ test('bare experiment mounts without a mode retain finite defaults',{timeout:100
  assert.equal(h.ctx.literaryTeams.overview().budget.mode,'limited')
  assert.equal(h.requests.length,1)
  assert.match(JSON.stringify(h.handle.agent.session.snapshotEvents().findLast(e=>e.type==='turn/end')),/额度已耗尽/)
+})
+
+for(const outcome of [...Object.keys(drafts),'failed']){
+ test('closed continuity review reaches main with '+outcome,{timeout:10000},async t=>{
+  const h=await harness(t,'closed',100,'lg','limited',false,outcome)
+  const task=h.ctx.literaryTeams.store.tasks('main')[0]
+  const result=h.results.find(r=>r.name==='lg_team_result').value
+  const memberCalls=h.requests.filter(r=>r.sessionId===task.child)
+  assert.equal(task.objective,brief)
+  assert.ok(memberCalls.length>=2)
+  for(const r of memberCalls){
+   assert.deepEqual(r.tools.map(tool=>tool.name).sort(),['lg_analysis_submit','lg_team_context'])
+   assert.match(JSON.stringify(r),/连续性审读成员/)
+   assert.doesNotMatch(JSON.stringify(r),/新增人物登记|额外要求列出所有遗漏/)
+  }
+  if(outcome==='failed'){
+   assert.equal(result.status,'failed');assert.equal(result.artifact,null);assert.equal(result.review_outcome,undefined)
+  }else{
+   assert.equal(result.status,'completed');assert.equal(result.review_outcome,outcome)
+   assert.equal(result.artifact.findings.length,outcome==='issues_found'?1:0)
+   assert.equal(result.artifact.unknowns.length,outcome==='insufficient_evidence'?1:0)
+   assert.ok(h.requests.filter(r=>r.sessionId==='main').some(r=>JSON.stringify(r.messages).includes(outcome)))
+  }
+ })
+}
+
+
+test('optional lg-chat activates after the main session and participates in the native tool loop',{timeout:15000},async t=>{
+ const entry=new URL('../../lg-chat/index.js',import.meta.url)
+ if(!existsSync(entry)){t.skip('Optional lg-chat source is unavailable');return}
+ const chatPlugin=await import(entry.href)
+ const h=await harness(t,'chat',20,'lg','limited',true)
+ assert.ok(!h.handle.agent.ctx.tools.get('lg_chat_read'))
+ const chat=h.ctx.plugin(chatPlugin);await chat
+ assert.ok(h.handle.agent.ctx.tools.get('lg_chat_read'))
+ h.ctx.literaryChat.update('main',0,{goal:'作者刚调整的目标',mode:'idle',beats:[],tasks:[]},'author')
+ h.handle.agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'按调整后的计划继续'}]}))
+ await h.handle.agent.whenIdle()
+ assert.equal(h.results.find(r=>r.name==='lg_chat_read').value.board.goal,'作者刚调整的目标')
+ assert.equal(h.results.find(r=>r.name==='lg_chat_update').isError,false)
+ assert.equal(h.ctx.literaryChat.read('main').board.goal,'主 Agent 接收作者调整')
+ assert.equal(h.ctx.literaryChat.read('main').revision,2)
+ assert.ok(h.requests.every(r=>r.tools.some(t=>t.name==='lg_chat_update')))
+ await chat.dispose()
+ assert.ok(!h.handle.agent.ctx.tools.get('lg_chat_read'))
 })
