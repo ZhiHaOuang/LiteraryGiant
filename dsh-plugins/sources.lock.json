@@ -80,15 +80,6 @@
         "tarball": "https://registry.npmjs.org/dsh-ops/-/dsh-ops-0.5.0.tgz",
         "integrity": "sha512-c8NtQq0bJQ9nAvOd03X38aRcZMSzzvApuVPRs+6X0KqOwYpSfbES2zoEnl2jTgqoxLrd2hVqOiitF9E9Mp8omQ=="
       }
-    },
-    {
-      "path": "dsh-plugins/dsh-ai4scholar",
-      "repository": "https://github.com/literaf/dsh-ai4scholar",
-      "commit": "c285ce961cb18b3fd619cc33fc28b3dd2a1ad995",
-      "version": "0.6.6",
-      "files": 107,
-      "sourceSha256": "c8c997200264eba05256b6fc62c01fa3665ab34fc219616ab9410f1fc5d461c7",
-      "omittedDemoVideos": []
     }
   ]
 }
