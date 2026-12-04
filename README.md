@@ -9,6 +9,13 @@
 - [故事资料契约](docs/story-data-contract-v1.md)和 [读写说明](docs/story-data-operations.md)覆盖书级资料、来源及导入工具。
 - [开发与部署](docs/local-development.md)覆盖正文清洗、Python CLI、服务器更新和数据边界。旧写作后端、桌面端与 VS Code 扩展位于 `LiteraryAgent/`。
 
+## 2026-12-05 源码版本
+
+- [创作工作台](dsh-plugins/lg-chat/README.md)将情节计划和任务进度显示在 DSH 会话旁，保留原有对话、草稿和发送流程。
+- [章节阅读审阅](dsh-plugins/lg-reading-review/README.md)增加章内搜索、选区高亮和本地写作建议。
+- [故事数据](dsh-plugins/lg-storydata/README.md)加入人物登记与字段维护；[文学资料库](dsh-plugins/lg-library/README.md)提供抽象资料浏览。Dashboard 更新人物和资料卡片。
+- [叙事一致性审读](dsh-plugins/lg-narrative-consistency/README.md)提供独立预设。当前安装与运行约定见 [DSH 本机开发](docs/dsh-local-app.md)。
+
 ## 2026-11-25 源码版本
 
 - [章节阅读审阅](dsh-plugins/lg-reading-review/README.md)把章节、版本和批注放在同一页面。作者可预览并确认正文编辑或保存候选。

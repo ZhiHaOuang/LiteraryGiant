@@ -1,28 +1,10 @@
 # LiteraryGiant：DSH 源码与本机开发入口
 
-更新日期：2026-11-07。此版本用于本机体验与插件开发；文学能力正在改写为独立 DSH 插件，进度见 [迁移与验收](dsh-plugin-migration.md)。
+更新日期：2026-12-05。当前 LiteraryGiant 以 DSH 和本仓库的文学插件运行，迁移过程见 [迁移与验收](dsh-plugin-migration.md)。
 
-## AI4Scholar 文献工作台
+## 创作工作台
 
-AI4Scholar 0.6.6 的 MIT 源码位于 `dsh-plugins/dsh-ai4scholar/`。桌面通过本地目录链接加载，侧栏入口为 **Ai4Scholar**。在仓库根目录执行以下命令准备依赖、构建和检查工作台。
-
-```sh
-python3 scripts/dsh.py --dir ../dsh-plugins/dsh-ai4scholar install --frozen-lockfile --ignore-scripts
-python3 scripts/dsh.py --dir ../dsh-plugins/dsh-ai4scholar run build
-python3 scripts/dsh.py --dir ../dsh-plugins/dsh-ai4scholar exec vitest run tests/workbench-ui.test.ts tests/workbench-controller.test.ts tests/workbench.test.ts
-```
-
-首次注册可在桌面「插件 → 添加插件」填写项目绝对路径的 `link:` 引用。在 App 完全退出时，也可从仓库根目录使用打包 CLI。
-
-```sh
-LG_ROOT="$(pwd -P)"
-DSH_HOME="$HOME/.literarygiant-dsh" ELECTRON_RUN_AS_NODE=1 \
-  /Applications/LiteraryGiant.app/Contents/MacOS/LiteraryGiant --expose-internals \
-  /Applications/LiteraryGiant.app/Contents/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js \
-  plugin --profile desktop add --offline --save-exact "link:$PWD/dsh-plugins/dsh-ai4scholar"
-```
-
-修改源码后重新构建，再重开 App 加载。进工作台查看界面不需要模型凭据，付费文献来源使用在设置页另行配置的 AI4Scholar API Key。
+[`lg-chat`](../dsh-plugins/lg-chat/README.md)在现有 DSH 会话挂载情节计划与运行列表。安装与离线桌面验证步骤见插件说明。Ai4Scholar 已退出日常配置及源码清单。
 
 ## Reading Review 章节阅读审阅
 

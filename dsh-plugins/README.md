@@ -9,12 +9,13 @@
 | `dsh-claude-style` | 0.19.9 | UI 风格、品牌配置与 Host/Client 分工 |
 | `dsh-context` | 0.82.1 | 上下文统计、面板与可见性 |
 | `dsh-ops` | 0.5.0 | 工具执行与运行时扩展 |
-| `dsh-ai4scholar` | 0.6.6 | 文献工作台、结果列表与详情分栏 |
 | `lg-brand` | 0.1.0 | LG 自有最小 UI 插件 |
+| [`lg-chat`](lg-chat/README.md) | 0.1.0 | 创作工作台：上方流程、左侧情节、原生对话、可编辑会话计划与 Main Agent 工具联动 |
 | `lg-books` | 0.1.0 | 作品读取、统计、版本事务与作者 API |
 | [`lg-storydata`](lg-storydata/README.md) | 0.1.0 | 左栏故事数据控制台、协议目录、分书用量，以及人物、情节和环境 Main 的审查与修订 |
 | `lg-dashboard` | 0.1.0 | 小说概况、字数、章节、人物和待审计数 |
 | [`lg-reading-review`](lg-reading-review/README.md) | 0.1.0 | 章节阅读与编辑、版本审阅和批注 |
+| [`lg-narrative-consistency`](lg-narrative-consistency/README.md) | 0.1.0 | 可选的闭卷叙事一致性审读预设 |
 | `lg-execution` | 0.1.0 | 单次模型调用、超时取消、持久预算和重复请求保护 |
 | `lg-agent-teams` | 0.1.0 | LG 主／分析／规划／创作四个 Native 预设，按需协作、候选与用量；独立 App 宿主验证通过，日常重启加载 |
 | `lg-agents` | 0.1.0 | 专家配置、选区润色、整章候选及编号原文证据审阅 |
@@ -37,8 +38,6 @@ Claude-style 快照采用 npm provenance 对应的 commit。公开快照省略�
 
 当前四个公开插件的 `lib/`、ops 的 `runtime/` 使用锁定 npm 发行产物，经 SHA-512 校验后由 `scripts/prepare-dsh-plugins.py` 准备，生成目录不进入 Git。sharks 的 `lib/` 本来就由上游跟踪，随源码保留。本次没有修改五个插件的业务实现，也没有声称重新编译了它们全部源码。之后修改哪个插件，就按其目录规则安装开发依赖、重新构建与测试那个插件。
 
-AI4Scholar 从锁定的源码构建，阅读工作台入口为 [Workbench.tsx](dsh-ai4scholar/src/client/Workbench.tsx)。准备环境、构建和本地链接命令见 [DSH 开发入口](../docs/dsh-local-app.md#ai4scholar-文献工作台)。
-
 ## lg-brand：最小 UI 插件例子
 
 Host 保持极简；Client 源码与发布产物分开：
@@ -53,9 +52,23 @@ React 由 DSH Client 共享模块提供。插件不保存作品状态、不调�
 
 当前同时启用了 `dsh-claude-style`。它自行管理可见的侧栏品牌，已通过其现成 `brandName` 和品牌图片配置显示 LG；关闭这个主题后由原生品牌槽显示 `lg-brand`。不要用 CSS 争抢或直接修改第三方 node_modules 来解决品牌配置。
 
+2026-12-04 对话界面调整由 LG 自有 `src/chat-style.css` 和 `src/desktop-style.css` 承担：恢复 Claude 主题的英文字体链，正文使用 serif、界面使用 sans；主题未提供 Anthropic 专有字体时使用内置 Noto Serif／Inter 回退，不宣称与 Claude Code 字体文件完全一致。收紧正文、列表及回复间距，链接和操作态使用 LG 深橙色，操作图标为 13px（本日 lg-chat 调整后）、点击区域 30px、间距 2px；悬停背景完整，键盘焦点边框画在按钮内部。
+
+图中的右侧 Start 工具首页属于 DSH 原生 `ui-sidebar-right`，底部工具坞属于 `dsh-better-sidebar`。LG 隐藏这两个常驻工具首页及展开入口、会话顶部的预设标签和 Chat 视图菜单，释放原布局占位；没有卸载其工具服务或改动第三方实现。显式点击正文引用仍能打开原生文件预览。右侧已有分栏／浮窗时保留其容器，避免连带隐藏已打开的内容；左侧作品／会话导航保留。当前隐藏规则依赖宿主的 DOM 标记，其中 Chat 菜单仅有 CSS module 类名，升级宿主须复验。
+
+桌面回归 `lg-brand/tests/chat-desktop.mjs` 在指定 LitIsLand 目录创建全新配置，链接本地已构建插件，以真实会话持久化接口写入两轮合成对话并启动实际 App；不读取日常配置、安装依赖或请求模型。覆盖字体／橙色、间距、浅色／深色与 820px 窗口、复制、反馈弹窗打开和取消、键盘焦点、源文件预览及返回工具首页后的空间回收。需先构建 `lg-brand` 和本地 DSH Client；`LG_PLAYWRIGHT_MODULE` 指向本机已有的 Playwright ESM 入口：
+
+```sh
+.dsh-dev/node/bin/node dsh-plugins/scripts/build.mjs lg-brand
+.dsh-dev/node/bin/node --test dsh-plugins/lg-brand/tests/book-actions.test.mjs
+LG_CHAT_UI_TEST_ROOT=/绝对路径/LitIsLand/lg-chat-ui LG_PLAYWRIGHT_MODULE=/绝对路径/playwright/index.mjs .dsh-dev/node/bin/node dsh-plugins/lg-brand/tests/chat-desktop.mjs
+```
+
+默认使用 `/Applications/LiteraryGiant.app/Contents/MacOS/LiteraryGiant`，可用 `LG_DESKTOP_EXECUTABLE` 替换。测试结果、截图和独立配置保留在脚本打印的目录，不删除测试文件，也不重启日常 App。
+
 文学功能的最新职责、验收和未完成范围见 [插件迁移](../docs/dsh-plugin-migration.md)。早期 bridge/tools 方案由独立 DSH 插件迁移目标替代，新的作品与编辑路径不调用旧后端。
 
-开发：使用项目准备的 Node 24，先 `npm ci --ignore-scripts`，再 `npm run build`、`npm test`。构建器生成各 LG 插件根目录的 `client.js`，这些产物由本地构建生成。React 由 DSH 提供。安装包可用 `npm pack ./lg-books ./lg-storydata ./lg-dashboard ./lg-reading-review ./lg-execution ./lg-agents ./lg-library ./lg-memory ./lg-context ./lg-planning ./lg-review ./lg-workflows ./lg-author ./lg-tool-policy ./lg-director ./lg-impact ./lg-skills ./lg-export --pack-destination ../.dsh-dev/plugin-packages` 生成，再通过 DSH CLI 的 `plugin --profile <profile> add --save-exact <tgz...>` 安装。
+开发：使用项目准备的 Node 24，先 `npm ci --ignore-scripts`，再 `npm run build`、`npm test`。构建器生成各 LG 插件根目录的 `client.js`，这些产物由本地构建生成。React 由 DSH 提供。安装包可用 `npm pack ./lg-chat ./lg-books ./lg-storydata ./lg-dashboard ./lg-reading-review ./lg-narrative-consistency ./lg-execution ./lg-agents ./lg-library ./lg-memory ./lg-context ./lg-planning ./lg-review ./lg-workflows ./lg-author ./lg-tool-policy ./lg-director ./lg-impact ./lg-skills ./lg-export --pack-destination ../.dsh-dev/plugin-packages` 生成，再通过 DSH CLI 的 `plugin --profile <profile> add --save-exact <tgz...>` 安装。
 
 本地链接的 OPS 必须与宿主共用 `dsh-scope`，所以开发目录根清单显式把该包声明为 peer。否则本目录安装的测试依赖可能提供另一份作用域模块，导致 Agent 启动报 `Publication scope must match its registration context`。这不修改 OPS 源码；归档安装和本地链接的解析规则不同。可用实际宿主验证，不发起模型调用：
 
