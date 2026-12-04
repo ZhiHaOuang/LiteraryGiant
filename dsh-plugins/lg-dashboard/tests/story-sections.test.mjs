@@ -24,3 +24,23 @@ test('event display preserves partial order and unplaced events, filtering only 
  assert.deepEqual(timelineItems(value,'person').map(r=>[r.record.id,r.group]),[['late','时间关系组 1'],['unknown','时间待定位']])
  assert.deepEqual(timelineItems(value,'unregistered'),[])
 })
+
+test('the dossier follows the active character protocol and keeps reviewed module clearing authoritative',async()=>{
+ const {characterAreas,characterSection,previousKnowledge}=await import('../src/character-sections.js')
+ const areas=characterAreas()
+ assert.deepEqual(areas.map(c=>c.label),['简介','能力','性格','状态','经历','关系'])
+ const added={id:'languages',label:'语言',band:'inner',fields:[{id:'native',label:'母语',shape:'label'}]}
+ assert.equal(characterAreas({categories:[...areas,added]})[3].id,'languages')
+ const group=(name,entry)=>({module:'core@1.'+name,facets:[{id:entry.facet,label:'旧字段'}],item:{module:'core@1.'+name,entries:[entry]}})
+ const identity={key:'a',facet:'identity-layer',value:'四王子',scope:'第一章末'}
+ const belief={key:'b',facet:'proposition',value:'猜测',nature:'belief',stance:'uncertain'}
+ const previous={groups:[group('identity',identity),group('knowledge',belief)]},category=areas[0]
+ const old=characterSection(category,{items:[]},previous)
+ assert.equal(old.fields[0].id,'identity')
+ assert.equal(old.fields[0].rows[0].entry.scope,'第一章末')
+ assert.equal(previousKnowledge(previous)[0].entry,belief)
+ const current={module:'core@2.profile',entries:[{key:'age',facet:'age',structured:0}]}
+ assert.deepEqual(characterSection(category,{items:[current]},previous).fields.map(f=>[f.id,f.rows[0].entry.structured]),[['age',0]])
+ assert.deepEqual(characterSection(category,{items:[{...current,entries:[]}]},previous).fields,[])
+ assert.equal(characterSection(category,{items:[]},{groups:[]}).reviewed,false)
+})

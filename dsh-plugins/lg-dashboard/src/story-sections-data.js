@@ -1,19 +1,10 @@
 import {storySectionLabels} from '../../lg-books/src/story-data/labels.js'
 
 export const storySections=[
- {id:'people',title:storySectionLabels.people,icon:'person',description:'从一个人物出发，查看其内在、认知与变化。',topics:['人物简介','性格与侧写','认知与状态','经历与关系']},
+ {id:'people',title:storySectionLabels.people,icon:'person',description:'查看人物的内在特征、当前处境和故事经历。',topics:['简介与能力','性格与状态','经历与关系']},
  {id:'plot',title:storySectionLabels.plot,icon:'plot',description:'沿故事发展整理事件、章节与叙事节奏。',topics:['具体情节','章节梗概','伏笔与线索','读者揭示','节奏与情绪']},
  {id:'world',title:storySectionLabels.world,icon:'world',description:'查看世界的规则，以及情节发生的地点。',topics:['世界设定','读者揭露','地点档案','情节场景']},
 ]
-export const personAreas=[
- {id:'profile',title:'人物简介',description:'身份、别名与背景',icon:'person'},
- {id:'portrait',title:'性格与侧写',description:'性格倾向、动机与行为方式',icon:'tool'},
- {id:'knowledge',title:'人物认知',description:'知道什么、相信什么与认知变化',icon:'data'},
- {id:'state',title:'人物状态',description:'处境、身体与其他状态变化',icon:'gauge'},
- {id:'experience',title:'人物经历',description:'参与的事件及前后变化',icon:'clock'},
- {id:'relation',title:'人物关系',description:'与其他人物的联系和变化',icon:'agent'},
-]
-export const personTabs=personAreas.map(({id,title})=>[id,title])
 export function peopleLayout(width,view){
  if(view==='pack')return {columns:1,pageSize:6}
  const compact=view==='list',gap=compact?6:10

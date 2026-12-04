@@ -41,6 +41,9 @@ export function createShelf(config,workspaceRegistry,persist) {
   let selected={booksDirectory:config.booksDirectory||(config.rootDirectory?join(config.rootDirectory,'Books'):''),
     libraryDirectory:config.libraryDirectory||(config.rootDirectory?join(config.rootDirectory,'Library'):'')}
   let catalog={projects:config.projects??[],archivedProjects:config.archivedProjects??[],removedProjects:config.removedProjects??[],shelvedWorkspaces:config.shelvedWorkspaces??[]}
+  function libraryRoot() {
+    return selected.libraryDirectory ? directory(selected.libraryDirectory) : ''
+  }
   function snapshot() {
     try{return scanShelf(selected)}catch(error){return {booksPath:selected.booksDirectory,libraryPath:selected.libraryDirectory,books:[],unavailable:[],indexes:[],error:error.message}}
   }
@@ -86,5 +89,5 @@ export function createShelf(config,workspaceRegistry,persist) {
     pending=task.catch(()=>{})
     return task
   }
-  return {snapshot,list,sync,setCatalog(value){catalog={projects:value.projects??[],archivedProjects:value.archivedProjects??[],removedProjects:value.removedProjects??[],shelvedWorkspaces:value.shelvedWorkspaces??[]}},setDirectories(value){selected=value}}
+  return {snapshot,list,sync,libraryRoot,setCatalog(value){catalog={projects:value.projects??[],archivedProjects:value.archivedProjects??[],removedProjects:value.removedProjects??[],shelvedWorkspaces:value.shelvedWorkspaces??[]}},setDirectories(value){selected=value}}
 }

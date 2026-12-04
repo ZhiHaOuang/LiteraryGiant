@@ -42,3 +42,16 @@ test('hints, rejected or stale revelations never become certain exposure',()=>{
  assert.equal(state({payload:{...payload,presentation:'hint'},links}).state,'unmarked')
  for(const patch of [{approval:'rejected'},{freshness:'stale'},{related_changed:['rule:tide']}])assert.equal(state({payload,links,...patch}).state,'unmarked')
 })
+
+test('a character column uses actual participants, not incidental references, before paging',()=>{
+ const {root,batch}=fixture()
+ const row=structuredClone(batch.records.find(r=>r.record.type==='portrait').record)
+ row.id='portrait:other';row.payload.subject='person:yuan'
+ row.links=[{relation:'supports',target:'person:lin',explanation:'合成的旁及引用。'}]
+ add(root,batch,[row])
+ const owned=(type,participant)=>readStoryData(root,{type,participant,limit:1})
+ assert.ok(readStoryData(root,{type:'portrait',subject:'person:lin'}).total>owned('portrait','person:lin').total)
+ assert.equal(owned('portrait','person:lin').records[0].payload.subject,'person:lin')
+ assert.equal(owned('relation','person:yuan').records[0].payload.subject,'person:lin')
+ assert.equal(owned('knowledge','person:yuan').total,0)
+})

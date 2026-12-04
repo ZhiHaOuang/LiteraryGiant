@@ -1,11 +1,11 @@
 import React,{useState} from 'react'
+import {RegistrationField} from '../../lg-storydata/src/registration-value.jsx'
 import {requestBooks} from './api.js'
 import {formatStoryTime} from './temporal-view-model.js'
-import {characterRoleView,previousLabel,recordQualifier} from './story-fields.js'
+import {firstSentence,characterRoleView,previousLabel,recordQualifier,term} from './story-fields.js'
 
 import {storyFieldLabels as labels} from '../../lg-books/src/story-data/labels.js'
-const terms={core:'核心人物',major:'重要人物',supporting:'配角',minor:'次要人物',protagonist:'主角',antagonist:'对抗者',mentor:'导师',ally:'伙伴',other:'其他角色',simultaneous:'同时',overlaps:'重叠',range:'时间范围',candidate:'候选',confirmed:'作者已确认',rejected:'已拒绝',withdrawn:'已撤回',text:'文本呈现',character_statement:'人物说法',inference:'分析推测',author:'作者设定',current:'来源有效',stale:'来源已变化',invalid:'证据校验失败',unavailable:'来源不可用',character:'人物',group:'势力',place:'地点',object:'物品',concept:'概念',believes:'相信',doubts:'怀疑',denies:'否认',uncertain:'尚未确定',experience:'亲历',told:'被告知',read:'阅读',unknown:'未知',narration:'旁白',statement:'人物陈述',hint:'暗示',correction:'纠正',reveal:'揭晓',conflict:'冲突',mystery:'悬念',foreshadowing:'伏笔',relationship:'关系',goal:'目标',possible:'可能线索',open:'未解决',resolved:'已回收',abandoned:'已放弃',book:'全书',arc:'阶段',chapter:'章节',scene:'场景',option:'备选',selected:'选定',cancelled:'取消',desire:'欲望',value:'价值取向',fear:'恐惧',behavior:'行为倾向',voice:'表达习惯',contradiction:'内在矛盾',growth:'变化',summary:'概括',rhythm:'节奏',emotion:'情绪',style:'文风',theme:'主题',logic:'逻辑',viewpoint:'视角',constraint:'约束',preference:'偏好',must:'必须',prefer:'倾向',before:'先于',causes:'导致',enables:'促成',obstructs:'阻碍',supports:'支持',contradicts:'质疑',reveals:'揭示',pays_off:'回收',part_of:'属于',motivates:'驱动',all:'全时期',relative:'相对时间',interval:'时间区间'}
-export const term=v=>terms[v]??v
+export {term}
 const categoryLabels={role_assignment:'人物叙事身份',entity:'人物与实体',portrait:'人物性格与侧写',analysis:'情节梗概与分析'}
 export const roleLabel=role=>characterRoleView(role).label
 function CharacterIdentity({role,onReference,directory}){
@@ -27,9 +27,46 @@ function Value({value,directory,onReference}){
  if(directory[value])return <button className="lgd-data-link" onClick={()=>onReference(value)}>{directory[value].title}</button>
  return <span>{term(String(value))}</span>
 }
-export function StoryRecord({record:r,path,data,onReference,open,onToggle}){
+function CharacterExcerpt({r,subject,directory}){
+ const p=r.payload
+ const peer=r.type==='relation'&&directory[p.subject===subject?p.object:p.subject]?.title
+ const heading=peer?[peer,p.relation].filter(Boolean).join(' · '):r.display?.title??r.title
+ const qualifier=r.type==='knowledge'?[term(p.stance),recordQualifier(r)].filter(Boolean).join(' · '):''
+ const text=firstSentence(p.description||p.value||p.proposition||r.summary)
+ const source=r.display?.source
+ return <span className="lgd-dossier-excerpt"><strong>{heading}</strong>
+  {text&&text!==heading&&<span>{text}</span>}
+  <small>{[qualifier,term(r.approval),r.basis==='inference'&&'分析推测',source&&'第 '+source.chapter+' 章',
+   r.freshness!=='current'&&term(r.freshness)].filter(Boolean).join(' · ')}</small>
+ </span>
+}
+// The character reader follows story relationships. Archive and revision controls belong to the record browser.
+const characterFields={
+ portrait:['aspect','description','counterevidence'],state:['facet','value','trigger_event','previous_record'],
+ knowledge:['topic','proposition','stance','acquired_by','trigger_event','previous_record'],
+ relation:['subject','object','relation','description','trigger_event','previous_record'],
+ event:['action','outcome','actors','location','motivation','scene'],entity:['name','aliases','description']
+}
+function CharacterReading({r,subject,data,onReference,open,onToggle}){
+ const fields=(characterFields[r.type]??[]).filter(key=>{
+  const v=r.payload[key]
+  return v!=null&&v!==''&&(!Array.isArray(v)||v.length>0)
+ })
+ return <details className="lgd-data-entry" open={open}><summary onClick={e=>{e.preventDefault();onToggle()}}>
+  <CharacterExcerpt r={r} subject={subject} directory={data.directory}/>
+ </summary>{open&&<dl className="lg-example-record lg-example-fields lgd-character-reading">
+  {fields.map(key=><RegistrationField key={key} label={key==='previous_record'?previousLabel(r.type):labels[key]}>
+   <Value value={r.payload[key]} directory={data.directory} onReference={onReference}/>
+  </RegistrationField>)}
+  {!fields.length&&<RegistrationField label="内容">{r.summary}</RegistrationField>}
+  {r.scope.description&&<RegistrationField label="适用范围">{r.scope.description}</RegistrationField>}
+ </dl>}</details>
+}
+
+export function StoryRecord({record:r,path,data,onReference,open,onToggle,personField}){
  const [history,setHistory]=useState(null),[error,setError]=useState(''),[loading,setLoading]=useState(false)
  async function loadHistory(){setLoading(true);setError('');try{setHistory(await requestBooks({action:'story-data-history',path,id:r.id}))}catch(e){setError(e.message)}finally{setLoading(false)}}
+ if(personField)return <CharacterReading r={r} subject={personField} data={data} open={open} onToggle={onToggle} onReference={onReference}/>
  const display=r.display,source=display?.source,identity=characterRoleView(display?.character_role),qualifier=recordQualifier(r)
  return <details className="lgd-data-entry" open={open}><summary onClick={e=>{e.preventDefault();onToggle()}}>
   <span className="lgd-data-chevron" aria-hidden="true">{open?'⌄':'›'}</span>

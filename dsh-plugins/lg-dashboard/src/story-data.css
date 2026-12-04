@@ -50,7 +50,7 @@
 .lgd-page .lgd-module-trigger { position:absolute; inset:0; z-index:1; width:100%; height:100%; padding:0; border:0; border-radius:inherit; background:transparent; touch-action:pan-y; outline-offset:-3px; }
 .lgd-page .lgd-module-trigger:hover:enabled { background:transparent; }
 .lgd-page .lgd-module-summary:hover { background:var(--lgd-track); }
-.lgd-module-title { justify-content:center; }
+.lgd-module-title { justify-content:center; line-height:20px; }
 .lgd-module-title svg { flex:none; color:var(--dsw-alias-label-secondary); }
 .lgd-module-description { color:var(--dsw-alias-label-secondary); font-size:11px; line-height:1.6; align-self:center; text-wrap:balance; }
 .lgd-module-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0; width:100%; align-self:center; }
@@ -91,7 +91,7 @@
 .lgd-story-modules[data-open=true]>.lgd-story-module:not(.lgd-module-expanded) .lgd-module-summary{height:64px;min-height:0;grid-template-columns:max-content minmax(0,1fr);grid-template-rows:1fr;gap:12px;padding:10px 14px}
 .lgd-story-modules[data-open=true]>.lgd-story-module:not(.lgd-module-expanded) .lgd-module-description,.lgd-story-modules[data-open=true]>.lgd-story-module:not(.lgd-module-expanded) .lgd-module-topics{display:none}
 .lgd-story-modules[data-open=true]>.lgd-story-module:not(.lgd-module-expanded) .lgd-module-stats strong{font-size:15px}
-.lgd-story-modules>.lgd-module-expanded[data-section=people]>.lgd-module-summary{grid-template-columns:minmax(0,1fr);min-height:0;padding-block:10px}
+.lgd-story-modules>.lgd-module-expanded>.lgd-module-summary{grid-template-columns:minmax(0,1fr);min-height:0;padding-block:10px}
 @container lg-dashboard (max-width:560px){.lgd-story-modules[data-open=true]>.lgd-story-module:not(.lgd-module-expanded) .lgd-module-summary{height:74px;grid-template-columns:minmax(0,1fr);grid-template-rows:20px 1fr;gap:4px;padding:6px 8px}.lgd-story-modules[data-open=true]>.lgd-story-module:not(.lgd-module-expanded) .lgd-module-stats strong{font-size:13px}}
 @container lg-dashboard (max-width:480px) {
  .lgd-story-modules[data-open=false] .lgd-module-summary { grid-template-rows:auto 1fr; }

@@ -145,6 +145,8 @@ export function readStoryData(directory,options={},snapshot=null){
   if(options.reader_visibility)rows=rows.filter(r=>r.display.reader_visibility?.state===options.reader_visibility)
   if(options.id)rows=rows.filter(r=>r.id===options.id)
   if(options.subject)rows=rows.filter(r=>r.id===options.subject||references(r).some(([id])=>id===options.subject))
+  if(options.participant)rows=rows.filter(({type,payload})=>type==='knowledge'?payload.holder===options.participant:
+    payload.subject===options.participant || (type==='relation' && payload.object===options.participant))
   if(options.query){const q=String(options.query).toLocaleLowerCase().slice(0,200);rows=rows.filter(r=>[r.id,r.title,r.summary,JSON.stringify(r.payload)].join(' ').toLocaleLowerCase().includes(q))}
   rows=sortStoryRecords(rows,options.sort,options.type)
   const pageOffset=rows.length?Math.min(offset,Math.floor((rows.length-1)/limit)*limit):0

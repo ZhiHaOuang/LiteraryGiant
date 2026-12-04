@@ -26,6 +26,9 @@
     "lg-books": "0.1.0",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.1"
   },
+  "peerDependenciesMeta": {
+    "lg-books": { "optional": true }
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

@@ -1,96 +1,41 @@
-import React,{useEffect,useId,useRef,useState} from 'react'
-import {categories} from './space-categories.js'
+import React,{useId,useRef,useLayoutEffect} from 'react'
+import {RegistrationField,RegistrationValue as Sample} from './registration-value.jsx'
+import {protocolDomains} from './section-protocol.js'
+import {ProtocolRail} from './protocol-rail.jsx'
 
-// Keep a group's colour when the catalog is reordered or the view changes.
-const palette=Object.fromEntries(categories.map(({key,color})=>[key,color]))
-const groupColors=Object.fromEntries([
-  ['manuscript','core@1.identity','plot.causality','world.space'],
-  ['main','core@1.goals','plot.time','world.material'],
-  ['characters','core@1.personality','plot.disclosure','world.society'],
-  ['plot','core@1.abilities','plot','world.rules'],
-  ['setting','core@1.situation','world'],
-  ['chats','core@1.knowledge','world.perception'],
-  ['archives','core@1.relationships','plot.arcs'],
-  ['database','core@1.milestones'],
-].flatMap(([swatch,...ids])=>ids.map(id=>[id,palette[swatch]])))
+const domainItems=Object.entries(protocolDomains).map(([id,label])=>({id,label}))
 
-function colorFor(group,index){
-  return groupColors[group.id]??categories[index%categories.length].color
-}
-
-function ChoiceColumn({label,items,selected,onSelect,controls,swatches=false,hover=false,id}){
-  const name=useId()
-  return <div id={id} className="lg-protocol-choices" role="radiogroup" aria-label={label}>
-    {items.map((item,index)=><label key={item.id} className="lg-protocol-choice"
-      onPointerMove={hover?event=>{if(event.pointerType==='mouse'&&selected!==item.id)onSelect(item.id)}:undefined}>
-      <input type="radio" name={name} checked={selected===item.id} aria-controls={controls}
-        onChange={()=>onSelect(item.id)}/>
-      {swatches&&<i aria-hidden="true" style={{backgroundColor:colorFor(item,index)}}/>}
-      <span>{item.label}</span>
-    </label>)}
-  </div>
-}
-
-function FacetDetail({facet}){
-  const {purpose,example}=facet
-  return <div className="lg-protocol-copy">
-    <h3>{facet.label}</h3>
-    {purpose&&<p>{purpose}</p>}
-    {facet.terms.length>0&&<div>
-      <small>{facet.note??'词项'}</small>
-      <ul aria-label="词项">{facet.terms.map(term=><li key={term}>{term}</li>)}</ul>
-    </div>}
-    {example&&<div><small>示例</small><p>{example}</p></div>}
-  </div>
-}
-
-function CompactSection({section,onChoose}){
-  const id=useId()
-  return <div className="lg-protocol-index-section" role="group" aria-labelledby={id}>
-    <h3 id={id} lang="en">{section.label}</h3>
-    {section.groups.map((group,i)=><div className="lg-protocol-index-row" key={group.id} role="group"
-      aria-labelledby={id+group.id} style={{'--protocol-group-color':colorFor(group,i)}}>
-      <h4 id={id+group.id}><i aria-hidden="true"/>{group.label}</h4>
-      <div className="lg-protocol-index-facets">{group.facets.map(facet=>
-        <button type="button" key={facet.id} onClick={()=>onChoose(section.id,group.id,facet.id)}>{facet.label}</button>
-      )}</div>
-    </div>)}
-  </div>
-}
-
-export function ProtocolVocabulary({sections,view,layout,onExtend}){
-  const [groupByView,setGroupByView]=useState({})
-  const [facetByGroup,setFacetByGroup]=useState({})
-  const facetsId=useId(),detailId=useId()
-  const detailRef=useRef(null),focusOnExtend=useRef(false)
-  useEffect(()=>{
-    if(layout==='extend'&&focusOnExtend.current){
-      detailRef.current?.focus()
-      focusOnExtend.current=false
-    }
-  },[layout])
-  function selectGroup(viewId,id){setGroupByView(previous=>({...previous,[viewId]:id}))}
-  function selectFacet(groupId,id){setFacetByGroup(previous=>({...previous,[groupId]:id}))}
-  function openFacet(viewId,groupId,facetId){
-    selectGroup(viewId,groupId)
-    selectFacet(groupId,facetId)
-    focusOnExtend.current=true
-    onExtend(viewId)
+function CharacterExample({group}){
+  const fields=group.fields
+  if(fields.length===1&&fields[0].shape.members){
+    const f=fields[0]
+    return <div className="lg-example-record" role="group" aria-label={f.label+'示例'}>
+      {[f.example,...f.additionalExamples??[]].map((value,i)=><Sample key={i} shape={f.shape} value={value}/>)}
+    </div>
   }
-  if(layout==='compact')return <div className="lg-protocol-index" role="group" aria-label="分类总览" lang="zh-CN">
-    {sections.map(section=><CompactSection key={section.id} section={section} onChoose={openFacet}/>)}
-  </div>
-  const groups=sections.find(section=>section.id===view).groups
-  const group=groups.find(item=>item.id===groupByView[view])??groups[0]
-  if(!group)return <p lang="zh-CN">暂无分类。</p>
-  const facet=group.facets.find(item=>item.id===facetByGroup[group.id])??group.facets[0]
+  return <dl className="lg-example-record lg-example-fields">
+    {fields.map(f=><RegistrationField key={f.id} label={f.label} name={f.label+'示例'}>
+      {[f.example,...f.additionalExamples??[]].map((value,i)=><div className="lg-example-value" key={i}><Sample shape={f.shape} value={value}/></div>)}
+    </RegistrationField>)}
+  </dl>
+}
+
+export function ProtocolVocabulary({section,groups,group,facet,onSection,onGroup,onFacet}){
+  const groupId=useId(),exampleId=useId(),detail=useRef(null)
+  useLayoutEffect(()=>{if(detail.current)detail.current.scrollTop=0},[section,group?.id,facet?.id])
   return <div className="lg-protocol-browser" lang="zh-CN">
-    <ChoiceColumn label="一级分类" items={groups} selected={group.id} controls={facetsId} swatches
-      onSelect={id=>selectGroup(view,id)}/>
-    <ChoiceColumn id={facetsId} label="二级分类" items={group.facets} selected={facet?.id} controls={detailId} hover
-      onSelect={id=>selectFacet(group.id,id)}/>
-    <div id={detailId} ref={detailRef} className="lg-protocol-detail" role="region" aria-label="细分说明" tabIndex={0}>
-      {facet?<FacetDetail key={group.id+'/'+facet.id} facet={facet}/>:<p>暂无细分项。</p>}
+    <ProtocolRail domains label="资料分类" items={domainItems} selected={section} controls={groupId} onSelect={onSection}/>
+    <div className="lg-protocol-group-column" id={groupId}>
+      <ProtocolRail key={section} label={protocolDomains[section]+'分类'} items={groups} selected={group?.id} controls={exampleId} onSelect={onGroup}/>
+    </div>
+    <div className="lg-protocol-example" id={exampleId} role="region" aria-label={(group?.label??'')+'填写示例'} tabIndex={0} ref={detail}>
+      {group&&(group.fields?<CharacterExample group={group}/>:facet&&<dl className="lg-example-record lg-example-fields">
+          <div><dt><label htmlFor={exampleId+'-topic'}>示例主题</label></dt><dd>
+            <select id={exampleId+'-topic'} value={facet.id} onChange={e=>onFacet(e.target.value)}>
+              {group.facets.map(f=><option value={f.id} key={f.id}>{f.label}</option>)}
+            </select></dd></div>
+          <div><dt>填写内容</dt><dd>{facet.example}</dd></div>
+        </dl>)}
     </div>
   </div>
 }

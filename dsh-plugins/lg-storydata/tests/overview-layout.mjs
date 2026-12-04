@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {checkProtocolHover} from './protocol-pointer.mjs'
 import {readFileSync,existsSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {join} from 'node:path'
@@ -7,8 +8,8 @@ import {fileURLToPath} from 'node:url'
 const {chromium,_electron}=await import(process.env.LG_PLAYWRIGHT_MODULE)
 import {emptyParts} from '../src/space-categories.js'
 import {characterProtocol} from '../src/character-core.js'
-import {protocolGuide} from '../src/protocol-guide.js'
-import {plotGroups,environmentGroups} from '../src/plot-environment-protocol.js'
+import {baseRegistration,applyOperation} from '../src/registration.js'
+import {extendGuide,protocolDomains,protocolGroups} from '../src/section-protocol.js'
 const plugins=new URL('../../',import.meta.url)
 const req=createRequire(new URL('package.json',plugins))
 const host=createRequire(new URL('../dsh/packages/client/ui-layout/package.json',plugins))
@@ -27,18 +28,20 @@ const version='lg.storydata.inventory.v1'
 const books=['放开那个女巫 · 前100章续写实验','湖线之外','遗忘账单','潮汐来信 · 验证书稿'].map((name,i)=>({name,archived:!!i,path:'/book/'+i,main:i?0:11,records:i?0:411,
  groups:i?[]:[{module:'core@1.identity',facet:'name',section:'people',count:10},{module:'core@1.summary',facet:null,section:'plot',count:1}],
  extracted:i?[]:[{type:'event',approval:'candidate',count:411}]}))
-let shelf=books,scans=0,plotAvailable=false
-let extraTerms=[]
-function fixtureProtocol(locale){
- const protocol=characterProtocol(locale)
- if(extraTerms.length)protocol.groups[0].facets[0].vocabulary=extraTerms.join('、')
- return protocol
-}
+let shelf=books,scans=0,chapterReads=0,recordReads=0,plotAvailable=false,unmeasuredPath=null
+const sampleChapters=Array.from({length:25},(_,i)=>({id:i+50,title:'第'+(i+1)+'章 潮声',words:i===0?0:121*i}))
+let registration=structuredClone(baseRegistration)
+const addition={type:'add_field',category:'profile',field:{id:'languages',label:'语言',shape:'labels',many:false,example:['官话','吴语']}}
+const guideAddition={type:'add_guide_facet',section:'plot',group:'plot.causality',facet:{id:'ferry',label:'渡口抉择',terms:['取舍'],purpose:'记下过渡口时的取舍。',example:'沈枝决定放走小船，留下药箱等天亮。'}}
+const protocolRequests=[]
 function storageFixture(){
- const parts={...emptyParts(),manuscript:1024,main:1024},previous={...parts,main:1536,other:128},bookCount=shelf.filter(b=>!b.error).length
- const unavailable=shelf.filter(b=>b.error).map(b=>b.name),complete=bookCount>0&&!unavailable.length
+ const readable=shelf.filter(b=>!b.error&&b.path!==unmeasuredPath),bookCount=readable.length
+ const parts={...emptyParts(),manuscript:1024,main:1024},previous={...parts,main:1536,other:128}
+ const unavailable=shelf.filter(b=>b.error||b.path===unmeasuredPath).map(b=>b.name),complete=bookCount>0&&!unavailable.length
  scans++
- return {version:'lg.storydata.space.v1',parts:bookCount?parts:emptyParts(),chapters:bookCount,bookCount,files:bookCount*10,unavailable,
+ const byBook=readable.map((b,i)=>({path:b.path,files:10,parts:{...emptyParts(),
+   manuscript:Math.floor(1024/bookCount)+(i<1024%bookCount?1:0),main:i===0?1024:0}}))
+ return {version:'lg.storydata.space.v1',parts:bookCount?parts:emptyParts(),byBook,chapters:bookCount,bookCount,files:bookCount*10,unavailable,
    historyStatus:complete?'saved':'incomplete',plotAvailable,history:{
      chapter:complete?Array.from({length:100},(_,i)=>({position:i+1,parts,previous})):[],plot:plotAvailable?[{position:2,parts,previous}]:[]}}
 }
@@ -57,8 +60,29 @@ try{
    if(u.pathname==='/api/lg/storydata'){
      const {action,path,options}=r.request().postDataJSON(),b=shelf.find(b=>b.path===path)
      if(action==='storage')return r.fulfill({json:{ok:true,value:storageFixture()}})
+     if(action==='chapters'){
+       chapterReads++
+       if(path===books[3].path)return r.fulfill({status:400,json:{ok:false,error:'Chapter data unavailable.'}})
+       const chapters=path===books[0].path?sampleChapters:path===books[1].path?[sampleChapters[0]]:[]
+       return r.fulfill({json:{ok:true,value:{version:'lg.storydata.chapters.v1',chapters,words:chapters.reduce((n,c)=>n+c.words,0)}}})
+     }
+     if(action==='protocolChat'){
+       protocolRequests.push({action,options})
+       let value={type:'explanation',text:'这是'+protocolDomains[options.selection.section]+'的只读解释。'}
+       if(options.message==='写一段正文')value={type:'reject',text:'请求超出协议范围'}
+       else if(options.message==='那就加进去吧'||options.message.includes('渡船')){
+         const section=options.selection.section
+         value={type:'proposal',proposal:{token:section,revision:registration.revision,operation:section==='plot'?guideAddition:addition}}
+       }else if(options.message==='想调整一下')value={type:'clarification',text:'想新增哪个字段？'}
+       return r.fulfill({json:{ok:true,value}})
+     }
+     if(action==='protocolApply'){
+       registration=options.token==='plot'?extendGuide(registration,guideAddition):applyOperation(registration,addition)
+       return r.fulfill({json:{ok:true,value:registration}})
+     }
+     if(action==='book')recordReads++
      if(action==='overview')assert.equal(options.includeArchived,true)
-     const value=action==='overview'?{version,protocol:fixtureProtocol(options.locale),books:shelf,totals:{main:shelf.reduce((n,b)=>n+(b.main||0),0),records:shelf.reduce((n,b)=>n+(b.records||0),0)}}:{version,...b,items:options.module?[]:[{id:'fixture',module:'core@1.summary',section:'world',title:'Fixture',value:'Example',tags:[]},{id:'plot-fixture',module:'core@1.summary',section:'plot',title:'Fixture Plot',value:'Example',tags:[]}],packs:[{id:'core',version:1,modules:{relationships:['people']}}],total:options.module?0:2,limit:30,offset:0}
+     const value=action==='overview'?{version,registration,protocol:characterProtocol(options.locale),books:shelf,totals:{main:shelf.reduce((n,b)=>n+(b.main||0),0),records:shelf.reduce((n,b)=>n+(b.records||0),0)}}:{version,...b,items:options.module?[]:[{id:'fixture',module:'core@1.summary',section:'world',title:'Fixture',value:'Example',tags:[]},{id:'plot-fixture',module:'core@1.summary',section:'plot',title:'Fixture Plot',value:'Example',tags:[]}],packs:[{id:'core',version:1,modules:{relationships:['people']}}],total:options.module?0:2,limit:30,offset:0}
      return r.fulfill({json:{ok:true,value}})
    }
    return r.fulfill({contentType:'text/html',body:'<meta charset="utf-8"><style>body{margin:0;--dsw-alias-bg-base:#f5f6f8;--dsw-alias-bg-layer-1:white;--dsw-alias-bg-layer-2:#edf0f3;--dsw-alias-label-primary:#222;--dsw-alias-label-secondary:#666;--dsw-alias-border-l2:#ddd}#root{height:100vh}</style><div id="root"></div><script src="/host.js"></script><script src="/client.js"></script>'})
@@ -68,6 +92,16 @@ try{
  const header=page.locator('[data-lg-pane-header]'),refreshButton=header.getByRole('button',{name:'Refresh',exact:true})
  const chart=space.getByRole('region',{name:'Storage Growth'}),legend=space.getByRole('group',{name:'Shared Storage Legend'})
  await chart.waitFor()
+ const records=page.getByRole('region',{name:'Book Records',exact:true})
+ const picker=records.getByLabel('Book',{exact:true})
+ const chapterPlot=page.getByRole('region',{name:'Words per Chapter',exact:true}),folder=page.getByRole('region',{name:'Book Storage',exact:true})
+ const bars=chapterPlot.getByRole('group',{name:'Chapter word counts'}).getByRole('button')
+ await bars.first().waitFor()
+ assert.equal(await bars.count(),12)
+ assert.equal(chapterReads,1)
+ assert.equal(recordReads,0)
+ assert.equal(await records.locator('details[open]').count(),0)
+
  assert.equal(await header.locator('[data-lg-page-title]').textContent(),'Story Data')
  assert.equal(await page.locator('main h1').count(),0)
  assert.equal(await page.getByRole('button',{name:/^(Overview|Book Usage)$/}).count(),0)
@@ -86,7 +120,10 @@ try{
  assert.equal(await space.locator('.lg-space-headline strong').textContent(),'2 KiB')
  await page.setViewportSize({width:1800,height:880})
  async function resize(width){
-   await page.locator('#root').evaluate((e,w)=>{e.style.width=w+'px'},width)
+   await page.locator('#root').evaluate(async(e,w)=>{
+     e.style.width=w+'px'
+     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
+   },width)
  }
  for(const width of [1680,1200,830,675,620,390,280,210,830]){
    await resize(width)
@@ -157,195 +194,271 @@ try{
  await chart.getByRole('img',{name:/Plots · 2/}).waitFor()
  assert.ok(scans>prior)
  const catalog=page.getByRole('region',{name:'Information Protocol',exact:true})
- const views=catalog.getByRole('group',{name:'Protocol View'}),protocol=characterProtocol('zh')
- const layouts=catalog.getByRole('group',{name:'Protocol Layout'}),index=catalog.getByRole('group',{name:'分类总览'})
- const compact=layouts.getByRole('button',{name:'Compact'}),extend=layouts.getByRole('button',{name:'Extend'})
- const indexSection=name=>index.getByRole('group',{name,exact:true})
- const layoutIsRightmost=()=>layouts.evaluate(el=>
-   Math.abs(el.getBoundingClientRect().right-el.closest('header').getBoundingClientRect().right)<=1)
- const directory=catalog.getByRole('radiogroup',{name:'一级分类'})
- const facets=catalog.getByRole('radiogroup',{name:'二级分类'})
- const detail=catalog.getByRole('region',{name:'细分说明'})
+ const chat=page.getByRole('complementary',{name:'Protocol Assistant'})
+ const domains=catalog.getByRole('radiogroup',{name:'资料分类'})
+ const nav=section=>catalog.getByRole('radiogroup',{name:protocolDomains[section]+'分类',exact:true})
  const choice=(column,name)=>column.getByRole('radio',{name,exact:true})
- const terms=detail.getByRole('list',{name:'词项'}).getByRole('listitem')
- const headerStyle=e=>[getComputedStyle(e).borderBottomWidth,getComputedStyle(e.querySelector('h2')).fontSize,getComputedStyle(e.querySelector('h2')).fontWeight]
- assert.deepEqual(await catalog.locator('header').evaluate(headerStyle),await usage.locator('header').evaluate(headerStyle))
- assert.deepEqual(await views.getByRole('button').allTextContents(),['Characters','Plots','Environment'])
- assert.equal(await layouts.evaluate(el=>el.previousElementSibling?.getAttribute('aria-label')),'Protocol View')
- assert.ok(await layoutIsRightmost())
- assert.equal(await catalog.getByRole('button',{name:'Menu'}).count(),0)
- assert.equal(await catalog.locator('[aria-expanded],details').count(),0)
- for(const label of ['条目字段','审查规则'])assert.equal(await catalog.getByText(label,{exact:true}).count(),0)
- assert.equal(await directory.getByRole('radio').count(),8)
- assert.ok(await choice(directory,'身份与辨识').isChecked())
- assert.ok(await choice(facets,'名称与称谓').isChecked())
- await detail.getByRole('heading',{name:'名称与称谓',exact:true}).waitFor()
- const detailStyle=()=>detail.evaluate(el=>[getComputedStyle(el).backgroundColor,getComputedStyle(el.querySelector('h3'),'::before').backgroundColor])
- assert.deepEqual(await detailStyle(),['rgb(255, 255, 255)','rgb(217, 119, 87)'])
- const swatches=await directory.locator('i').evaluateAll(dots=>dots.map(dot=>getComputedStyle(dot).backgroundColor))
- assert.equal(new Set(swatches).size,8)
- await choice(directory,'身份与辨识').focus()
- await page.keyboard.press('Tab')
- assert.ok(await choice(facets,'名称与称谓').evaluate(input=>input===document.activeElement))
- await page.keyboard.press('ArrowDown')
- assert.ok(await choice(facets,'基本辨识').isChecked())
- await detail.getByRole('heading',{name:'基本辨识',exact:true}).waitFor()
- await choice(facets,'身份背景').hover()
- await detail.getByText(protocolGuide['core@1.identity'].background[1],{exact:true}).waitFor()
-
- // Each detail must belong to the selected facet, including the last facet of a group.
- for(const group of protocol.groups){
-   await choice(directory,group.label).check()
-   assert.deepEqual(await detailStyle(),['rgb(255, 255, 255)','rgb(217, 119, 87)'])
-   assert.deepEqual(await facets.locator('label span').allTextContents(),group.facets.map(f=>f.label))
-   for(const facet of group.facets){
-     await choice(facets,facet.label).check()
-     assert.equal(await detail.getByRole('heading').textContent(),facet.label)
-     const [purpose,example]=protocolGuide[group.module][facet.id]
-     assert.ok(await detail.getByText(purpose,{exact:true}).isVisible())
-     assert.ok(await detail.getByText(example,{exact:true}).isVisible())
-     const words=facet.vocabulary.replace(/^建议固定为/u,'').split(/[、；]/u).map(w=>w.trim()).filter(Boolean)
-     assert.deepEqual(await terms.allTextContents(),words)
+ const showDomain=section=>choice(domains,protocolDomains[section]).check()
+ const example=label=>catalog.getByRole('region',{name:label+'填写示例',exact:true})
+ const apply=chat.getByRole('button',{name:'Apply',exact:true}),message=chat.getByRole('textbox')
+ async function checkHeaderRules(count){
+   const panels=page.locator('.lg-panel-header:visible')
+   assert.equal(await panels.count(),count)
+   const metrics=await panels.evaluateAll(headers=>headers.map(h=>{
+     const box=h.getBoundingClientRect(),rule=getComputedStyle(h,'::after')
+     const y=box.top+parseFloat(rule.top)
+     return {title:h.querySelector('h2').innerText,titleHeight:h.querySelector('h2').getBoundingClientRect().height,
+       card:h.parentElement.matches('.lg-space-card,.lg-reg-chat'),offset:y-h.parentElement.getBoundingClientRect().top,thickness:parseFloat(rule.height),
+       crossesControl:[...h.querySelectorAll('button,select')].some(b=>{const r=b.getBoundingClientRect();return r.top<y+1&&r.bottom>y})}
+   }))
+   for(const {title,titleHeight,card,offset,thickness,crossesControl} of metrics){
+     assert.deepEqual([titleHeight,offset,thickness,crossesControl],[32,card?40:31,1,false],title+' divider')
    }
  }
- assert.equal(await extend.getAttribute('aria-pressed'),'true')
- await compact.click()
- assert.equal(await detail.count(),0)
- assert.equal(await views.count(),0)
- assert.deepEqual(await index.getByRole('heading',{level:3}).allTextContents(),['Characters','Plots','Environment'])
- const peopleIndex=indexSection('Characters')
- assert.deepEqual(await peopleIndex.getByRole('heading',{level:4}).allTextContents(),protocol.groups.map(g=>g.label))
- for(const group of protocol.groups){
-   const row=peopleIndex.getByRole('group',{name:group.label,exact:true})
-   assert.deepEqual(await row.getByRole('button').allTextContents(),group.facets.map(facet=>facet.label))
- }
- // Resolve the computed CSS colour to RGBA, including color-mix(), in each host theme.
- for(const dark of [false,true]){
-   await page.locator('body').evaluate((body,enabled)=>body.toggleAttribute('data-ds-dark-theme',enabled),dark)
-   const fills=await index.locator('.lg-protocol-index-row').evaluateAll(rows=>{
-     const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true})
-     const pixel=color=>{
-       ctx.clearRect(0,0,1,1)
-       ctx.fillStyle=color
-       ctx.fillRect(0,0,1,1)
-       return Array.from(ctx.getImageData(0,0,1,1).data)
-     }
-     return rows.map(row=>{
-       const styles=Array.from(row.querySelectorAll('button'),el=>getComputedStyle(el))
-       const fill=styles[0].backgroundColor
-       return {label:pixel(getComputedStyle(row.querySelector('i')).backgroundColor),tag:pixel(fill),
-         uniform:styles.every(style=>style.backgroundColor===fill&&style.opacity==='1')}
-     })
-   })
-   for(const {label,tag,uniform} of fills){
-     assert.ok(uniform)
-     assert.equal(tag[3],255,'tag fill must be opaque')
-     assert.ok(label.slice(0,3).every((channel,i)=>dark?tag[i]<channel:tag[i]>=channel),'tag tint follows host theme')
-   }
-   assert.equal(new Set(fills.slice(0,protocol.groups.length).map(row=>row.tag.join(','))).size,8)
- }
- await page.locator('body').evaluate(body=>body.removeAttribute('data-ds-dark-theme'))
- for(const width of [1440,768,375,210]){
+ await checkHeaderRules(7)
+ assert.equal(await catalog.locator('.lg-protocol-option[title]').count(),0)
+ assert.equal(await catalog.getByText('填写示例',{exact:true}).count(),0)
+ assert.equal(await chat.locator('form button').count(),0)
+ assert.equal(await message.getAttribute('enterkeyhint'),'send')
+ const singleLineHeight=(await chat.locator('form').boundingBox()).height
+ assert.equal(singleLineHeight,34)
+ assert.deepEqual(await domains.locator('label span').allTextContents(),['人物','情节','环境'])
+ assert.equal(await catalog.getByRole('button',{name:/Compact|Extend|Menu/}).count(),0)
+ assert.equal(await catalog.getByText('登记结构',{exact:true}).count(),0)
+ assert.deepEqual(await nav('people').locator('.lg-protocol-band').allTextContents(),['人物内在','人物外在'])
+ const colors=await nav('people').locator('i').evaluateAll(dots=>dots.map(d=>getComputedStyle(d).backgroundColor))
+ assert.equal(new Set(colors).size,6)
+ for(const width of [375,1280]){
    await resize(width)
-   assert.ok(await catalog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Compact overflows at '+width)
-   assert.ok(await layoutIsRightmost(),'layout switch position at '+width)
-   let bottom=-Infinity
-   for(const [label,count] of [['Characters',40],['Plots',19],['Environment',18]]){
-     const section=indexSection(label),box=await section.boundingBox()
-     assert.ok(box.y>=bottom-1,'stacked '+label+' at '+width)
-     bottom=box.y+box.height
-     assert.equal(await section.getByRole('button').count(),count)
-     assert.ok(await section.getByRole('button').last().isVisible())
-   }
+   await checkProtocolHover(page,catalog)
  }
- await resize(830)
- await extend.click()
- assert.ok(await choice(directory,'关键经历与变化').isChecked())
- for(const [view,group,id,guides] of [['Plots','情节资料字段','plot',plotGroups],['Environment','环境资料字段','world',environmentGroups]]){
-   await compact.click()
-   const section=indexSection(view)
-   assert.equal(await compact.getAttribute('aria-pressed'),'true')
-   assert.equal(await detail.count(),0)
-   const colors=await section.locator('h4 i').evaluateAll(dots=>dots.map(dot=>getComputedStyle(dot).backgroundColor))
-   assert.equal(new Set(colors).size,guides.length+1)
-   assert.deepEqual(await section.getByRole('heading',{level:4}).allTextContents(),[...guides.map(g=>g.label),group])
-   for(const guide of guides){
-     assert.deepEqual(await section.getByRole('group',{name:guide.label,exact:true}).getByRole('button').allTextContents(),guide.facets.map(f=>f.label))
-   }
-   const jump=guides.at(-1).facets.at(-1)
-   await section.getByRole('button',{name:jump.label,exact:true}).press('Enter')
-   assert.equal(await extend.getAttribute('aria-pressed'),'true')
-   assert.equal(await views.getByRole('button',{name:view,exact:true}).getAttribute('aria-pressed'),'true')
-   assert.equal(await detail.getByRole('heading').textContent(),jump.label)
-   assert.ok(await detail.evaluate(el=>el===document.activeElement))
-   for(const guide of guides){
-     await choice(directory,guide.label).check()
-     for(const facet of guide.facets){
-       await choice(facets,facet.label).check()
-       assert.equal(await detail.getByRole('heading').textContent(),facet.label)
-       assert.deepEqual(await terms.allTextContents(),facet.terms)
-       assert.ok(await detail.getByText(facet.purpose,{exact:true}).isVisible())
-       assert.ok(await detail.getByText(facet.example,{exact:true}).isVisible())
-     }
-   }
-   await choice(directory,group).check()
-   const radios=await facets.getByRole('radio').all()
-   assert.equal(radios.length,Object.keys(protocolGuide[id]).length)
-   for(const [index,[purpose,example]] of Object.values(protocolGuide[id]).entries()){
-     await radios[index].check()
-     assert.ok(await detail.getByText(purpose,{exact:true}).isVisible())
-     assert.ok(await detail.getByText(example,{exact:true}).isVisible())
-     assert.ok(await terms.count()>0)
-   }
- }
- await views.getByRole('button',{name:'Characters'}).click()
- assert.ok(await choice(directory,'关键经历与变化').isChecked())
- await choice(directory,'身份与辨识').check()
- assert.ok(await choice(facets,'叙事定位').isChecked())
- await choice(facets,'名称与称谓').check()
- extraTerms=Array.from({length:64},(_,i)=>'称谓'+i)
- await refreshButton.click()
- await detail.getByText('称谓63',{exact:true}).waitFor()
- assert.equal(await terms.count(),64)
- for(const width of [1440,768,520,375,210]){
-   await resize(width)
-   assert.ok(await catalog.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'overflow at '+width)
-   const [left,middle,right]=await Promise.all([directory.boundingBox(),facets.boundingBox(),detail.boundingBox()])
-   assert.ok(middle.x>=left.x+left.width-1&&left.y===middle.y,'selectors side by side at '+width)
-   if(width>=768)assert.ok(right.x>=middle.x+middle.width-1&&right.y===middle.y,'three columns at '+width)
-   else assert.ok(right.y>=Math.max(left.y+left.height,middle.y+middle.height)-1,'stacked detail at '+width)
-   const list=await detail.getByRole('list').boundingBox(),last=await terms.last().boundingBox()
-   assert.ok(last.x+last.width<=list.x+list.width+1 && last.y+last.height<=list.y+list.height+1)
- }
- await resize(375)
- await page.emulateMedia({reducedMotion:'reduce'})
- const cdp=await page.context().newCDPSession(page)
- await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})
- async function tap(control){
-   await control.scrollIntoViewIfNeeded()
-   const {x,y,width,height}=await control.boundingBox()
-   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:x+width/2,y:y+height/2}]})
-   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
- }
- await tap(choice(directory,'目标与动机'))
- await tap(choice(facets,'驱动力'))
- await detail.getByText(protocolGuide['core@1.goals'].driver[1],{exact:true}).waitFor()
- assert.equal(await detail.locator('.lg-protocol-copy').evaluate(e=>getComputedStyle(e).animationName),'none')
- if(process.env.LG_PREVIEW_DIR)await catalog.screenshot({path:join(process.env.LG_PREVIEW_DIR,'columns-mobile.png')})
- await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false})
- await cdp.detach()
+ assert.equal(protocolRequests.length,0,'hover alone never contacts the assistant')
+ const marker=nav('people').locator('.lg-protocol-marker')
  await page.emulateMedia({reducedMotion:'no-preference'})
+ const domainMarker=domains.locator('.lg-protocol-marker')
+ await choice(domains,'人物').focus()
+ await page.keyboard.press('ArrowDown')
+ assert.equal(await choice(domains,'情节').isChecked(),true)
+ assert.ok(await domainMarker.evaluate(e=>e.hasAttribute('data-slide')&&getComputedStyle(e).transitionDuration!=='0s'))
+ await page.emulateMedia({reducedMotion:'reduce'})
+ await choice(domains,'环境').check()
+ assert.ok(await domainMarker.evaluate(e=>getComputedStyle(e).transitionDuration==='0s'&&Math.abs(e.getBoundingClientRect().top-e.parentElement.querySelector('[data-selected]').getBoundingClientRect().top)<1))
+ await showDomain('people')
+ await page.emulateMedia({reducedMotion:'no-preference'})
+ await choice(nav('people'),'简介').check()
+ await choice(nav('people'),'简介').focus()
+ await page.keyboard.press('ArrowDown')
+ assert.equal(await choice(nav('people'),'能力').isChecked(),true)
+ assert.ok(await marker.evaluate(e=>e.hasAttribute('data-slide')&&getComputedStyle(e).transitionDuration!=='0s'))
+ // Switch from an in-flight inner selection to an outer one.
+ await choice(nav('people'),'状态').evaluate(input=>input.click())
+ const atSelection=e=>Math.abs(e.getBoundingClientRect().top-e.parentElement.querySelector('[data-selected]').getBoundingClientRect().top)<1
+ assert.ok(await marker.evaluate(atSelection))
+ assert.equal(await marker.evaluate(e=>e.getAnimations().length),0)
+ await page.emulateMedia({reducedMotion:'reduce'})
+ await choice(nav('people'),'经历').check()
+ assert.ok(await marker.evaluate(atSelection))
+ assert.equal(await marker.evaluate(e=>getComputedStyle(e).transitionDuration),'0s')
+
+
+ for(const group of registration.categories){
+   await choice(nav('people'),group.label).check()
+   for(const field of group.fields)await example(group.label).getByRole('group',{name:field.label+'示例',exact:true}).waitFor()
+ }
+ await choice(nav('people'),'能力').check()
+ const skill=example('能力')
+ assert.deepEqual(await skill.locator('dt').allTextContents(),['能力','掌握程度','条件','代价'])
+ assert.deepEqual(await skill.locator('dd').allTextContents(),['辨认水痕','熟练','需要看清岸壁上的旧水线。','观察期间必须停船。'])
+ const columnXs=await skill.locator('dd').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().left))
+ assert.ok(columnXs.every(x=>x===columnXs[0]),'sample values have one shared left edge')
+ for(const section of ['plot','world']){
+   await showDomain(section)
+   for(const group of protocolGroups(registration,section)){
+     await choice(nav(section),group.label).check()
+     const sheet=example(group.label),topic=sheet.getByRole('combobox',{name:'示例主题',exact:true})
+     for(const facet of group.facets){
+       await topic.selectOption(facet.id)
+       await sheet.getByText(facet.example,{exact:true}).waitFor()
+     }
+   }
+   await message.fill('当前分类如何填写？')
+   await message.press('Enter')
+   await chat.getByText('这是'+protocolDomains[section]+'的只读解释。',{exact:true}).waitFor()
+   assert.equal(protocolRequests.at(-1).options.selection.section,section)
+   assert.equal(await apply.count(),0)
+ }
+ await showDomain('people')
+ assert.equal(await choice(nav('people'),'能力').isChecked(),true)
+ await choice(nav('people'),'能力').focus()
+ await page.keyboard.press('ArrowDown')
+ assert.equal(await choice(nav('people'),'性格').isChecked(),true)
+ await choice(nav('people'),'简介').check()
+ assert.equal(await chat.getByRole('group',{name:'Assistant mode'}).count(),0)
+ assert.equal(await chat.getByRole('button',{name:/^(Explain|Add)$/}).count(),0)
+ const question='如何在简介里登记多种语言？'
+ await message.fill(question)
+ await message.press('Shift+Enter')
+ assert.equal(await message.inputValue(),question+'\n')
+ assert.ok((await chat.locator('form').boundingBox()).height>singleLineHeight,'multiline input grows')
+ const beforeIme=protocolRequests.length
+ await message.dispatchEvent('keydown',{key:'Enter',keyCode:229,isComposing:true})
+ assert.equal(protocolRequests.length,beforeIme)
+ await choice(domains,'环境').hover()
+ assert.ok(await choice(domains,'环境').isChecked())
+ assert.equal(await message.getAttribute('aria-label'),'人物协议 · 简介')
+ assert.equal(await message.inputValue(),question+'\n','browsing does not discard the draft')
+ await message.press('Enter')
+ await chat.getByText('这是人物的只读解释。',{exact:true}).waitFor()
+ assert.equal(await apply.count(),0)
+ const explainRequest=protocolRequests.at(-1)
+ assert.equal(explainRequest.action,'protocolChat')
+ assert.deepEqual(explainRequest.options.selection,{section:'people',group:'profile'})
+ assert.deepEqual(explainRequest.options.context,[])
+ assert.equal(registration.revision,0)
+ await showDomain('people')
+ await message.fill('想调整一下')
+ await message.press('Enter')
+ await chat.getByText('想新增哪个字段？',{exact:true}).waitFor()
+ assert.equal(await apply.count(),0)
+ await message.fill('那就加进去吧')
+ await message.press('Enter')
+ await apply.waitFor()
+ assert.equal(protocolRequests.at(-1).action,'protocolChat')
+ const conversation=protocolRequests.at(-1).options.context.join('\n')
+ assert.ok(conversation.includes(question)&&conversation.includes('只读解释')&&conversation.includes('想新增哪个字段'))
+ assert.equal(registration.revision,0)
+ await page.reload()
+ await apply.waitFor()
+ await showDomain('world')
+ assert.equal(await apply.count(),0)
+ await chat.getByRole('button',{name:'查看待确认提议'}).click()
+ assert.equal(await choice(domains,'人物').isChecked(),true)
+ await apply.click()
+ await chat.getByText('已应用，协议版本 1。').waitFor()
+ await example('简介').getByRole('group',{name:'语言示例'}).waitFor()
+ await refreshButton.click()
+ await page.reload()
+ await chat.getByText('已应用，协议版本 1。').waitFor()
+ assert.equal(await apply.count(),0)
+ await showDomain('plot')
+ await message.fill('给情节加一个有关渡船的主题')
+ await message.press('Enter')
+ await chat.getByText(guideAddition.facet.purpose,{exact:true}).waitFor()
+ await apply.click()
+ const topic=example('行动与因果').getByRole('combobox')
+ await topic.selectOption(guideAddition.facet.id)
+ await example('行动与因果').getByText(guideAddition.facet.example,{exact:true}).waitFor()
+ await showDomain('people')
+ await choice(nav('people'),'能力').check()
+ async function checkPanes(width){
+   await page.waitForFunction(()=>{
+     const height=selector=>document.querySelector(selector).getBoundingClientRect().height
+     return Math.abs(height('.lg-data-kpis')-height('.lg-protocol'))<1
+   },null,{timeout:2500})
+   const [m,l,r,d,g,x]=await Promise.all([metrics.boundingBox(),catalog.boundingBox(),chat.boundingBox(),domains.boundingBox(),nav('people').boundingBox(),example('能力').boundingBox()])
+   assert.ok(Math.abs(l.height-r.height)<1 && Math.abs(l.height-m.height)<1,'same height as overview at '+width+' '+JSON.stringify({metrics:m.height,protocol:l.height,chat:r.height}))
+   if(width>=830){
+     assert.ok(Math.abs(l.width/r.width-2)<.04 && r.x>=l.x+l.width && Math.abs(l.y-r.y)<1,'two sibling panels at '+width)
+   }else if(width<=768)assert.ok(r.y>=l.y+l.height,'stacked panels at '+width)
+   assert.ok(g.x>=d.x+d.width-1 && x.x>=g.x+g.width-1 && Math.abs(g.y-d.y)<1 && d.width<g.width && g.width<x.width,'three ordered columns at '+width)
+   assert.ok(await page.locator('main').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'window overflow at '+width)
+   assert.ok(await chat.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'chat overflow at '+width)
+   assert.ok(await example('能力').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'example overflow at '+width)
+ }
+ for(const width of [1440,960,830,768,520,375,210]){
+   await resize(width)
+   await checkPanes(width)
+   await checkHeaderRules(7)
+ }
+ await resize(1280)
+ await page.emulateMedia({reducedMotion:'reduce'})
+ await message.fill('写一段正文')
+ await message.focus()
+ const composer=chat.locator('form')
+ assert.equal(await composer.evaluate(e=>getComputedStyle(e).borderRadius),'13px')
+ assert.ok(await composer.locator('.lg-input-caption').evaluate(e=>e.getBoundingClientRect().top<e.closest('form').getBoundingClientRect().top))
+ assert.equal(await composer.locator('.lg-input-notch').evaluate(e=>getComputedStyle(e).transform),'matrix(1, 0, 0, 1, 0, 0)')
+ const rejection=chat.getByText('请求超出协议范围',{exact:true})
+ for(let i=0;i<5;i++){
+   const previous=await rejection.count()
+   await message.fill('写一段正文')
+   await message.press('Enter')
+   await rejection.nth(previous).waitFor()
+   assert.equal(await apply.count(),0)
+ }
+ assert.equal(registration.revision,2)
+ assert.ok(await chat.getByRole('log').evaluate(el=>el.scrollHeight>el.clientHeight))
+ const bubbleColors=await Promise.all([chat.locator('.lg-reg-request').last(),chat.locator('.lg-reg-answer').last()].map(node=>node.evaluate(e=>getComputedStyle(e).backgroundColor)))
+ assert.notEqual(...bubbleColors)
+ for(const selector of ['.lg-reg-request','.lg-reg-answer']){
+   const bubble=chat.locator(selector).last()
+   assert.deepEqual(await bubble.evaluate(e=>[e.getBoundingClientRect().height,getComputedStyle(e).borderWidth]),[27,'0px'])
+ }
+ await checkPanes(1280)
+ if(process.env.LG_PREVIEW_DIR){
+   await resize(1440)
+   await message.fill('这里的条件与代价有什么区别？')
+   await message.focus()
+   await page.locator('.lg-protocol-workspace').screenshot({path:join(process.env.LG_PREVIEW_DIR,'protocol-workspace.png'),animations:'disabled'})
+   await resize(375)
+   await catalog.screenshot({path:join(process.env.LG_PREVIEW_DIR,'protocol-narrow.png'),animations:'disabled'})
+ }
+
  await resize(830)
- extraTerms=[]
- await page.getByText('Book Records',{exact:true}).click()
- await page.getByLabel('Book',{exact:true}).selectOption(books[1].path)
- await page.getByRole('heading',{name:books[1].name,exact:true}).waitFor()
+ const scanCount=scans
+ await folder.getByText('10 files',{exact:true}).waitFor()
+ assert.equal(await folder.locator('li').count(),2)
+ const axis=await chapterPlot.locator('.lg-book-y').innerText()
+ await bars.nth(1).hover()
+ assert.match(await chapterPlot.locator('.lg-book-selected').innerText(),/第2章 潮声\s+121 words/)
+ await bars.first().focus();await page.keyboard.press('ArrowRight');await page.keyboard.press('End')
+ assert.equal(await bars.last().getAttribute('aria-pressed'),'true')
+ await chapterPlot.getByRole('button',{name:'Next chapters'}).click()
+ await bars.first().getByText('13',{exact:true}).waitFor()
+ assert.equal(await chapterPlot.locator('.lg-book-y').innerText(),axis)
+ await chapterPlot.getByRole('button',{name:'Next chapters'}).click()
+ assert.equal(await bars.count(),1)
+ assert.equal(await chapterPlot.getByRole('button',{name:'Next chapters'}).isDisabled(),true)
+ await chapterPlot.getByRole('button',{name:'Previous chapters'}).click()
+ const range=chapterPlot.getByRole('combobox',{name:'Chapter range'})
+ await range.selectOption('0')
+ await range.selectOption('24')
+ assert.match(await chapterPlot.locator('.lg-book-selected').innerText(),/第25章 潮声/)
+ await range.selectOption('12')
+ for(const width of [1440,830,768,375,210]){
+   await resize(width)
+   const trendRect=await chapterPlot.boundingBox(),storageRect=await folder.boundingBox()
+   const [protocolRect,chatRect]=await Promise.all([catalog.boundingBox(),chat.boundingBox()])
+   assert.deepEqual([trendRect.x,trendRect.width,storageRect.x,storageRect.width],[protocolRect.x,protocolRect.width,chatRect.x,chatRect.width])
+   if(width>=830)assert.deepEqual([trendRect.y,trendRect.height],[storageRect.y,storageRect.height])
+   else assert.ok(storageRect.y>=trendRect.y+trendRect.height)
+   if(process.env.LG_PREVIEW_DIR&&[1440,375].includes(width))await records.screenshot({path:join(process.env.LG_PREVIEW_DIR,'book-records-'+width+'.png')})
+   assert.ok(await page.locator('.lg-data-book-records').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'book panel overflow at '+width)
+ }
+ const beforeSwitch=chapterReads
+ await picker.selectOption(books[3].path)
+ await chapterPlot.getByRole('alert').getByText('Chapter data unavailable.').waitFor()
+ await folder.getByText('256 B',{exact:true}).first().waitFor()
+ await picker.selectOption(books[2].path)
+ await chapterPlot.getByText('No chapters in this book yet.').waitFor()
+ await picker.selectOption(books[1].path)
+ await bars.first().waitFor()
+ assert.equal(await bars.count(),1)
+ assert.equal(await chapterPlot.locator('.lg-book-y').innerText(),'0')
+ assert.equal(await picker.locator('option:checked').innerText(),books[1].name+' (archived)')
+ assert.equal(await folder.locator('li').count(),1)
+ assert.equal(chapterReads,beforeSwitch+3)
+ const readsBeforeFilter=chapterReads
+ await page.locator('.lg-book-record-details>summary').click()
  await page.getByText('Environment / Summary',{exact:true}).waitFor()
  await page.getByText('Plots / Summary',{exact:true}).waitFor()
+ await checkHeaderRules(10)
  await resize(280)
  await page.getByLabel('Module',{exact:true}).selectOption('core@1.relationships')
  await page.getByLabel('Category',{exact:true}).selectOption('obligation')
  await page.getByText('No reviewed entries match these filters.').waitFor()
+ assert.equal(chapterReads,readsBeforeFilter)
+ assert.equal(scans,scanCount)
  assert.ok(await page.locator('main').evaluate(e=>e.scrollWidth<=e.clientWidth+1))
  plotAvailable=false
  shelf=[books[1],{path:'/bad',name:'暂时无法读取的作品',error:'文件不可读'}]
@@ -353,7 +466,15 @@ try{
  await space.getByText('Incomplete measurement · 暂时无法读取的作品').waitFor()
  await metricValue('Active Books').filter({hasText:/^0$/}).waitFor()
  assert.equal(await metricValue('Archived Books').textContent(),'1')
+ unmeasuredPath=books[1].path
+ await refreshButton.click()
+ await folder.getByText('Storage measurement unavailable for this book.').waitFor()
+ assert.equal(await folder.locator('.lg-book-size').count(),0)
+ assert.equal(await bars.count(),1)
  shelf=[];await refreshButton.click();await space.getByText('No registered books to measure.').waitFor()
+ await records.getByText('No readable books on the bookshelf.').waitFor()
+ assert.equal(await picker.count(),0)
+ assert.equal(await chapterPlot.count(),0)
  await page.goto('http://storydata.test/?standalone')
  const fallback=page.locator('main header').filter({has:page.getByRole('heading',{name:'Story Data',exact:true})})
  await fallback.getByRole('button',{name:'Refresh',exact:true}).waitFor()

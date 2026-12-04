@@ -7,6 +7,19 @@ import {prepareDirectories,scanShelf,createShelf} from '../src/bookshelf.js'
 import {createBook} from './fixture.mjs'
 const fresh=()=>realpathSync(mkdtempSync(join(tmpdir(),'lg-shelf-')))
 const folders=()=>prepareDirectories({booksDirectory:fresh(),libraryDirectory:fresh()})
+test('the shared reference folder is available independently of the manuscript shelf', () => {
+ const root=fresh(), library=join(root,'Library')
+ mkdirSync(library)
+ const shelf=createShelf({rootDirectory:root},()=>null)
+ assert.ok(shelf.snapshot().error)
+ assert.equal(shelf.libraryRoot(),library)
+ const other=fresh()
+ shelf.setDirectories({booksDirectory:join(root,'offline'),libraryDirectory:other})
+ assert.equal(shelf.libraryRoot(),other)
+ assert.equal(createShelf({},()=>null).libraryRoot(),'')
+ shelf.setDirectories({booksDirectory:other,libraryDirectory:join(root,'missing')})
+ assert.throws(()=>shelf.libraryRoot())
+})
 test('independent folder selection loads the selected folders directly and never creates nested folders',()=>{
  const selected=folders();writeFileSync(join(selected.libraryDirectory,'keep.txt'),'author content')
  for(const name of ['A','B'])createBook(join(selected.booksDirectory,name)).db.close()

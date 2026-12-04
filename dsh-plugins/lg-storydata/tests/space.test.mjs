@@ -16,6 +16,7 @@ test('registered file bytes, category totals, chapter checkpoints and independen
   const a=shelf[0].path,shared=join(a,'manuscript')
   mkdirSync(shared);writeFileSync(join(shared,'chapter.md'),'海abc') // 6 bytes in UTF-8
   linkSync(join(shared,'chapter.md'),join(shared,'another.md'))
+  linkSync(join(shared,'chapter.md'),join(shelf[1].path,'shared.md'))
   symlinkSync(root,join(a,'external'))
   mkdirSync(join(a,'.literarygiant/conversations'));writeFileSync(join(a,'.literarygiant/conversations/test'),'chat')
   accessState(a,true,db=>{
@@ -30,6 +31,11 @@ test('registered file bytes, category totals, chapter checkpoints and independen
   assert.equal(first.bookCount,2);assert.equal(first.chapters,6);assert.equal(first.files,8)
   assert.equal(first.parts.manuscript,6);assert.equal(first.parts.chats,4)
   assert.equal(first.parts.main>0,true)
+  assert.deepEqual(first.byBook.map(b=>[b.path,b.files,b.parts.manuscript,b.parts.chats]),
+    [[a,5,6,4],[shelf[1].path,3,0,0]])
+  for(const key of Object.keys(first.parts)){
+    assert.equal(first.byBook.reduce((n,b)=>n+b.parts[key],0),first.parts[key])
+  }
   const expected=shelf.flatMap(b=>['.literarygiant/story.sqlite3','.literarygiant/project.json','ReferenceLibrary/bible/book-overview.json'].map(p=>statSync(join(b.path,p)).size))
   assert.equal(sumParts(first.parts),expected.reduce((a,b)=>a+b,10))
   assert.equal(first.plotAvailable,false);assert.deepEqual(first.history.plot,[])
@@ -55,6 +61,7 @@ test('registered file bytes, category totals, chapter checkpoints and independen
   shelf.push({id:'missing',name:'Missing',error:'Unavailable'})
   const partial=await reader.read()
   assert.deepEqual(partial.unavailable,['Missing'])
+  assert.deepEqual(partial.byBook.map(b=>b.path),[a,shelf[1].path])
   assert.deepEqual(partial.history.chapter,[])
   shelf.pop();shelf.pop()
   assert.equal((await reader.read()).history.chapter.length,1,'changed shelf starts its own baseline')

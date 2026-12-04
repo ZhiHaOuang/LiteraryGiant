@@ -1,15 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Cards } from './cards.jsx'
+import { AbstractBrowser } from './abstract-browser.jsx'
+import referenceStyle from './abstract-browser.css'
 
 export const inject = ['slots', 'locale']
 async function request(endpoint, input, signal) {
   const response = await fetch(`api/lg/${endpoint}`, { method: 'POST', signal,
     headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
+  if (endpoint === 'books' && response.status === 404) throw new Error('启用作品管理插件后可使用作品检索与分析卡。')
+  if (endpoint === 'library/abstract' && response.status === 404) throw new Error('请重新打开 LiteraryGiant，加载新版文学参考库。')
   const result = await response.json()
-  if (!result.ok) throw new Error(result.error ?? '资料读取失败')
+  if (!response.ok || !result.ok) throw new Error(result.error ?? '资料读取失败')
   return result.value
 }
-function Library() {
+function BookReferences() {
   const [books, setBooks] = useState([]), [path, setPath] = useState(''), [query, setQuery] = useState('')
   const [result, setResult] = useState(null), [source, setSource] = useState(null), [error, setError] = useState('')
   const [selected, setSelected] = useState([]), [showCards, setShowCards] = useState(false)
@@ -32,22 +36,29 @@ function Library() {
     } catch (error) { if (!controller.signal.aborted) setError(error.message) }
     finally { if (!controller.signal.aborted) setBusy(false) }
   }
-  return <main className="lgl-page"><style>{`
-    .lgl-page{padding:28px;max-width:1080px;margin:auto;height:100%;overflow:auto;color:var(--foreground,inherit)}
-    .lgl-page form{display:flex;gap:10px;flex-wrap:wrap;margin:20px 0}.lgl-page input{flex:1;min-width:180px}
+  return <section className="lgl-page lgl-panel" aria-label="作品资料"><style>{`
+    .lgl-tools,.lgl-page form{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .lgl-tools{margin-top:12px}.lgl-tools label{display:flex;align-items:center;gap:6px;flex:1 1 12rem;max-width:22rem;min-width:0;white-space:nowrap}
+    .lgl-tools select{flex:1;width:0;text-overflow:ellipsis}
+    .lgl-page :is(input,textarea,select,button){min-width:0;max-width:100%}
+    .lgl-page form{margin:16px 0}.lgl-page form input{flex:1 1 10rem}
+    @container lgl-reference (max-width:450px){
+      .lgl-tools{flex-direction:column;align-items:stretch}.lgl-tools label{flex:auto;max-width:none}
+      .lgl-page form{gap:6px}.lgl-page form input{flex-basis:7rem}
+    }
     .lgl-page input,.lgl-page textarea,.lgl-page select,.lgl-page button{padding:8px;border:1px solid #8885;border-radius:7px;background:transparent;color:inherit}
     .lgl-page article,.lgl-page aside{border:1px solid #8884;border-radius:10px;padding:16px;margin:14px 0}
     .lgl-page p,.lgl-page pre{white-space:pre-wrap;overflow-wrap:anywhere}.lgl-page pre{max-height:450px;overflow:auto}
     .lgl-page small{opacity:.7}.lgl-page [role=alert]{color:#c96551}.lgl-page button:disabled{opacity:.5}
-  `}</style><small>LITERARYGIANT</small><h1>文学资料</h1>
+  `}</style><h2>作品资料检索</h2>
     <p>检索抽象模式、作品参考资料与 Bridge 索引。资料用于参考；采用情节与设定仍由作者决定。</p>
-    <label>作品 <select value={path} disabled={busy || showCards} onChange={event => { setSelected([]); setPath(event.target.value); setResult(null); setSource(null); setError('') }}>
+    <div className="lgl-tools"><label>作品 <select value={path} disabled={busy || showCards} onChange={event => { setSelected([]); setPath(event.target.value); setResult(null); setSource(null); setError('') }}>
       <option value="">请选择已登记作品</option>{books.map(book => <option key={book.path} value={book.path} disabled={!!book.error}>{book.name ?? book.path}</option>)}
     </select></label>
+    {!showCards && <button disabled={busy || !path} onClick={() => setShowCards(true)}>分析所选资料／审阅卡片（已选 {selected.length}/3）</button>}</div>
     {showCards ? <Cards key={path} path={path} references={selected} request={request} onClose={() => { setShowCards(false); setResult(null); setSource(null) }}/> : <>
-    <button disabled={busy || !path} onClick={() => setShowCards(true)}>分析所选资料／审阅卡片（已选 {selected.length}/3）</button>
     <form onSubmit={event => { event.preventDefault(); void run({ action: 'search', query, limit: 8 }) }}>
-      <input aria-label="检索词" value={query} maxLength={500} placeholder="例如：身份揭露、信任冲突、情绪转折" onChange={event => setQuery(event.target.value)}/>
+      <input type="search" aria-label="检索词" value={query} maxLength={500} placeholder="例如：身份揭露、信任冲突、情绪转折" onChange={event => setQuery(event.target.value)}/>
       <button disabled={busy || !path || !query.trim()}>{busy ? '读取中…' : '检索资料'}</button>
       {busy && <button type="button" onClick={() => { active.current?.abort(); setBusy(false) }}>取消</button>}
     </form>
@@ -62,7 +73,21 @@ function Library() {
     {source && <aside><h2>已校验来源 · {source.id}</h2><small>{source.file} · SHA-256 {source.sha256.slice(0, 12)}</small><pre>{source.text}</pre>
       <details><summary>引用标识</summary><pre>{source.citation}</pre></details></aside>}
     </>}
-  </main>
+  </section>
+}
+
+function Library() {
+  const [tab, setTab] = useState('abstract'), [visitedBooks, setVisitedBooks] = useState(false)
+  return <main className="lgl-reference"><style>{referenceStyle}</style><div className="lgl-canvas">
+    <header className="lgl-header"><h1>文学参考库</h1>
+      <nav className="lgl-tabs" aria-label="资料视图">
+        <button type="button" aria-pressed={tab === 'abstract'} onClick={() => setTab('abstract')}>抽象资料库</button>
+        <button type="button" aria-pressed={tab === 'book'} onClick={() => { setVisitedBooks(true); setTab('book') }}>作品检索与分析卡</button>
+      </nav>
+    </header>
+    <div hidden={tab !== 'abstract'}><AbstractBrowser request={request}/></div>
+    {visitedBooks && <div hidden={tab !== 'book'}><BookReferences/></div>}
+  </div></main>
 }
 export function apply(ctx) {
   ctx.effect(() => ctx.locale.register('lg-library', { zh: { title: '文学资料' }, en: { title: 'Literary References' } }), 'lg-library: locale')

@@ -1,6 +1,12 @@
 # lg-storydata
 
-左栏 **Story Data** 在同一页展示书架存储、信息协议和已审查条目。**Information Protocol** 标题栏右侧可切换 **Compact / Extend**。Extend 默认打开，可在 Characters、Plots、Environment 之间切换，左栏选择大类，中栏列出细分项，右栏显示用途、词项和示例。Compact 将这三个板块依次向下排列，每行的大类及其浅色实底标签使用同一色系，点击标签可直接进入该板块对应的 Extend 讲解。窄面板自动换行。顶部统计包含已登记的归档书。展开 **Book Records** 选择作品，可按模块和类别读取条目、标签与适用范围，每页最多 30 条。
+**Story Data → Information Protocol** 按资料域、一级分类、填写示例从左到右浏览。人物显示同一份示例档案的字段和值，情节与环境可在示例卡中切换主题。鼠标滑过即可选中，斜向下一级移动时保留原选择；键盘方向键与触屏点选也可切换。旁边的 **Protocol Assistant** 在同一段聊天中解释现有协议、澄清意图和预览新增提议。两块面板的高度跟随上方统计区，长示例、目录和聊天记录在各自面板内滚动。窄窗口中助手排在协议下方。对话保存在本机，Enter 发送，Shift+Enter 换行。
+
+**Book Records** 默认展示当前所选书的章节趋势和存储用量。可在标题行切换作品，逐条资料在 **Record Details** 中按需展开。
+
+- **Words per Chapter** 按 Books 的当前章节顺序绘制，每页最多 12 章，全书共用纵轴刻度。指向、点按或键盘聚焦一根柱即可查看章节标题与准确字数。均值包含空章。只读动作 `chapters` 返回 `lg.storydata.chapters.v1`，包含全书字数及各章的 ID、标题和字数。计数沿用 Books 的当前正文，优先取章节正文，空章取所属场景，未采纳候选版本不计入。
+- **Book Storage** 用书架同一次测量返回的 `byBook`，按登记路径匹配作品，展示文件总字节、文件数及非零分类。跨书硬链接只归入按路径排序时先测到的书，因此各书明细可相加。未能测量的书显示不可用。
+- **Record Details** 可按模块、类别查看已审查条目与适用范围，每页最多 30 条，另可查看人物分类覆盖与提取记录。
 
 ## 情节与环境的创作目录
 
@@ -16,7 +22,7 @@
 | Environment · 自然与物质条件、制度与日常 | 追踪人物用到的一项资源怎样取得、谁能通行、谁负责执行。天气、交易或习俗对当前选择有影响时，再补相应细节。 | Wrede 从交通、技术、贸易与公共生活推演世界设定的日常后果。[地理与资源](https://pcwrede.com/fantasy-worldbuilding-questions-physical-and-historical-features/) · [商业与公共生活](https://pcwrede.com/pcw-wp/fantasy-worldbuilding-questions-commerce-trade-and-public-life/) |
 | Environment · 世界规则与边界 | 区分触发条件、能力上限、使用成本和有效期。可用于现实政策、虚构技术或超自然设定。 | Wrede 的魔法设计问题明确区分能力限制、代价和例外。将这组问题推广到其他规则是 LG 的设计选择。[Magic and Magicians](https://pcwrede.com/pcw-wp/fantasy-worldbuilding-questions-magic-and-magicians/) |
 
-**与已有数据的关系。** 两种布局读取[同一份创作目录](src/plot-environment-protocol.js)。Plots 的「情节资料字段」和 Environment 的「环境资料字段」另从 Books 目录读取实际字段。以封渡为例，通行规则的适用条件可查世界设定记录，某次错过渡船的行动与后果可查事件记录，何时向读者交代原因可查揭示记录。氛围、节奏与因果解释属于审读判断。本次新增的是只读参考词表，采纳作品资料仍走现有版本、来源和审查流程。
+**与已有数据的关系。** 内置主题及示例取自[创作目录](src/plot-environment-protocol.js)。Plots 的「情节资料字段」和 Environment 的「环境资料字段」另从 Books 目录读取实际字段。以封渡为例，通行规则的适用条件可查世界设定记录，某次错过渡船的行动与后果可查事件记录，何时向读者交代原因可查揭示记录。氛围、节奏与因果解释属于审读判断。协议助手可以扩展创作目录；采纳作品资料仍走现有版本、来源和审查流程。
 
 ## 书架存储
 
@@ -42,7 +48,17 @@
 - 来源改变时只读接口会标出 `stale`。审查期间 Main 版本或新证据变动会阻止提交。来源纠正可保留相同的摘要，重新绑定证据并生成修订。
 - 每次更新可同时变更多个板块。服务在单笔书级事务里检查版本、来源与关联，并一起推进各模块版本。相同提交重试返回原收据。History 保留每一版完整条目、审查理由和候选标识。
 
-## 人物 core v1
+## 人物登记 v2
+
+人物内在包括简介、能力、性格，人物外在包括状态、经历、关系。单项或多项由每个字段的 `many` 指定。称谓保存一个主称谓和一个别称数组。身份每条都有自己的过去／当前标记。年龄存为非负整数，未知时省略。每项目标将意图、动机和进展放在一起。经历将梗概与详述放在一起。面板示例仅用于解释字段。
+
+Story Data 和 Agent Teams 共用 [登记协议](src/registration.js)。新人物条目写入对应的 `core@2.<类别 id>` 模块。沿用现有候选、独立审查、证据与版本检查。例如，简介的一个条目可写为 `{"key":"age","facet":"age","structured":26,"sources":[1]}`。一条身份则可写为 `{"key":"doctor","facet":"identity","structured":{"name":"渡口医师","period":"当前"},"sources":[1]}`。一次候选提交该模块完整的有效条目集，每个来源序号指向本次模块证据。读取用 `literaryStoryData.registeredCharacter(path,{id})`，返回结构值。Book Records 同时支持按模块、字段筛选。
+
+协议助手使用 App 默认模型。每次发送结合草稿开始时选中的分类、该资料域的有效协议和近期对话，一次模型请求即可解释、追问或生成提议。人物可以新增类别、字段或枚举值；情节、环境的创作目录可以新增类别、主题或词项。模型生成提议后，由作者预览并点击 **Apply**。服务核对操作范围、提议与当前版本，将增量修订存入 App 配置目录的 `lg-storydata/registration.sqlite3`，作用于该配置下的协议。情节与环境的目录修订用于浏览和解释，Books 的作品资料字段由其自身协议定义。人物的新字段可登记到 Main，沿用原有来源和审查流程。本地 CLI 用 `registered-character ID` 读取新版人物，通过 `LG_STORYDATA_PROFILE` 选择同一配置目录。
+
+## 兼容读取与维护人物 core v1
+
+目录按作者查找资料的习惯分组。人物内在收身份、性格、目标、认知与能力，人物外在收当前处境、关系与关键经历。交付信件可记入情节，产生持续影响时可关联关键经历；信件仍由谁持有可查资源，收信人相信什么归认知。客观事实、角色判断、公开说法等沿用条目的信息性质。
 
 人物 Main 内置八个独立版本的模块。稳定标识、40 个二级类别与起步词表见 [人物目录](src/character-core.json)。宿主用 `characterProtocol()` 取得同一目录、条目 Schema 和审查规则。专业题材继续用按书启用的扩展。
 
@@ -60,7 +76,7 @@ DSH 提供 `literaryOutline` 服务，依赖 `literaryBooks`。作品登记和�
 2. 用 `propose(path,proposal,actor)` 提交符合 [更新 Schema](src/contract.json) 的对象。新模块填 `expected_revision: 0`。同批可引用新建档案。服务返回不可变的候选 token，或 `no_change`。
 3. 审查员用 `inspect(path,token)` 比较每项 before / after 及原文，判断信息是否值得保留。用 `review(path,token,{decision,reason},reviewer)` 提交 approved 或 rejected。调用方从实际会话身份绑定 actor 与 reviewer。两者必须不同。此接口信任宿主插件身份，不是操作系统的身份认证。
 4. `commit(path,token)` 只应用通过审查的精确候选。按条目溯源使用 `history(path,{id,module,offset,limit})`。
-5. Dashboard 的三个板块有「当前档案 Main」入口，按需调用只读 `POST /api/lg/outline`，请求为 `{action:"main",path,options}`，响应标识为 `lg.outline.read.v1`。此接口只支持作者当前视图。人物受限视角与历史截止章需要独立的投影。
+5. Novel Dashboard 的人物卡按当前 Story Data 协议分为人物内在与人物外在。每个栏目优先显示已审查的新版登记，缺少该模块时可查看对应的旧版资料。人物卡展示适用范围与候选状态。资料服务可通过 `entrySources` 按人物、模块、修订和条目标识查阅引文。情节与环境的已审查摘要位于各自板块末尾。
 
 宿主或本地调用方可用 `enablePack(path,{id,version,modules})` 启用书级扩展，例如 `{"id":"example","version":1,"modules":{"note":["people"]}}`。之后该书的人物档案可选填 `example@1.note`。每本书固定包定义，`packs(path)` 可读取。首版扩展复用同一摘要结构，新的字段类型和包升级迁移可随实际内容 core 增加。
 

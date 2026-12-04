@@ -5,7 +5,7 @@ import {categories,sumParts} from './space-categories.js'
 import {RollingShare,StorageField} from './storage-meter.jsx'
 
 const decimals=new Intl.NumberFormat('en-US',{maximumFractionDigits:1})
-const bytes=value=>{
+export const bytes=value=>{
   const units=['B','KiB','MiB','GiB','TiB']
   let i=0,n=Math.abs(value)
   while(n>=1024 && i<units.length-1){n/=1024;i++}
@@ -23,8 +23,11 @@ function StorageIcon({trend=false}){
   </svg>
 }
 
-export function PanelHeader({title,trend=false,children}){
-  return <header><h2><StorageIcon trend={trend}/>{title}</h2>{children}</header>
+export function PanelHeader({title,trend=false,icon,children}){
+  return <header className="lg-panel-header">
+    <h2>{icon??<StorageIcon trend={trend}/>}<span>{title}</span></h2>
+    {children&&<div className="lg-panel-actions">{children}</div>}
+  </header>
 }
 
 function TrendPlot({samples,unit,mode,highlight,caption}){
@@ -70,7 +73,7 @@ export function UsageCard({storage}){
   const [unit,setUnit]=useState('chapter'),[mode,setMode]=useState('total'),[view,setView]=useState('bar')
   const [hover,setHover]=useState(null),[focus,setFocus]=useState(null),highlight=hover??focus
   const data=storage.value
-  if(!data)return <section className="lg-space-card"><h2>Storage Usage</h2><p role={storage.error?'alert':'status'}>{storage.error||'Measuring book folders…'}</p></section>
+  if(!data)return <section className="lg-space-card"><PanelHeader title="Storage Usage"/><p role={storage.error?'alert':'status'}>{storage.error||'Measuring book folders…'}</p></section>
   const total=sumParts(data.parts),history=data.history[unit]
   const incomplete=data.unavailable.length>0
   const active=(!incomplete||data.bookCount>0)&&categories.find(c=>c.key===highlight)

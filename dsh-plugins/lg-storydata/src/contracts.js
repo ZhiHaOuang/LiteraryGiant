@@ -1,3 +1,4 @@
+import {baseRegistration,checkRegistrationItem} from './registration.js'
 import Ajv from 'ajv'
 import {createHash} from 'node:crypto'
 import contract from './contract.json' with {type:'json'}
@@ -24,9 +25,15 @@ export function validatePack(pack) {
   }
 }
 
-export function validateChange(input) {
+export function validateChange(input,catalog=baseRegistration) {
   if (!validate(input)) throw Error('更新协议无效 ' + validate.errors[0].instancePath + ' ' + validate.errors[0].message)
-  input.changes.forEach(validateCharacterItem)
+  for(const item of input.changes){
+    if(item.module.startsWith('core@2.'))checkRegistrationItem(item,catalog)
+    else {
+      if(item.entries?.some(e=>Object.hasOwn(e,'structured')))throw Error('结构值只适用于新版人物登记模块')
+      validateCharacterItem(item)
+    }
+  }
 }
 
 // Fingerprints and comparisons must survive JSON object key reordering.

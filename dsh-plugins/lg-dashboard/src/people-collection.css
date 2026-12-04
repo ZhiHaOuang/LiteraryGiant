@@ -26,7 +26,6 @@
 .lgd-person-name strong,.lgd-person-name small { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .lgd-person-name strong { font-size:14px; font-weight:600; line-height:19px; }
 .lgd-person-name small { font-size:11px; color:var(--dsw-alias-label-secondary); }
-.lgd-person-open { margin-left:auto; color:var(--dsw-alias-label-tertiary); font:15px/1 system-ui,sans-serif; }
 .lgd-person-bio {
  grid-row:2; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
  overflow-wrap:anywhere; font-size:12px; line-height:1.55;
@@ -40,8 +39,8 @@
 .lgd-page .lgd-people-collection[data-view=list] .lgd-person-row { display:block; padding:4px 6px; }
 .lgd-people-collection[data-view=list] .lgd-person-avatar { width:32px; height:32px; }
 .lgd-people-collection[data-view=list] .lgd-person-name strong { font-size:13px; line-height:17px; }
-.lgd-people-collection[data-view=list] :is(.lgd-person-open,.lgd-person-bio,.lgd-person-labels) { display:none; }
-.lgd-people-collection[data-view=pack] .lgd-people-layout{grid-template-columns:minmax(130px,1fr) minmax(180px,230px) minmax(130px,1fr);gap:24px;align-items:center;padding:3px}
+.lgd-people-collection[data-view=list] :is(.lgd-person-bio,.lgd-person-labels) { display:none; }
+.lgd-people-collection[data-view=pack] .lgd-people-layout{overflow-x:clip;overflow-clip-margin:3px;grid-template-columns:minmax(130px,1fr) minmax(180px,230px) minmax(130px,1fr);gap:24px;align-items:center;padding:3px}
 .lgd-people-collection[data-view=pack] .lgd-people-main{width:100%;min-width:0;min-height:0}
 .lgd-people-collection[data-view=pack] .lgd-people-grid{grid-template-columns:minmax(0,1fr);padding:12px 12px 22px}
 .lgd-page .lgd-people-collection[data-view=pack] .lgd-person-row{grid-area:1/1;align-self:stretch;opacity:1;box-shadow:0 3px 10px #00000008}

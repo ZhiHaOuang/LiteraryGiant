@@ -5,9 +5,25 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {createBook} from '../../lg-books/tests/fixture.mjs'
 import {accessState} from '../../lg-books/src/state.js'
+import {readBook} from '../../lg-books/src/read.js'
 import {digest} from '../src/contracts.js'
 import {createOutline} from '../src/service.js'
-import {bookInventory,overview} from '../src/inventory.js'
+import {bookInventory,chapterInventory,overview} from '../src/inventory.js'
+
+test('chapter chart follows current manuscript order and counts scene-backed, mixed-language and empty chapters',()=>{
+  const path=mkdtempSync(join(tmpdir(),'lg-chapter-inventory-'))
+  const {db,document}=createBook(path)
+  document(10,'scene','后来','又见 two words.','draft',3)
+  document(11,'chapter','旧章','已归档','archived')
+  document(12,'chapter','待定','不计入','candidate')
+  db.exec('UPDATE documents SET sequence=0 WHERE id=5')
+  db.close()
+  assert.deepEqual(chapterInventory({snapshot:readBook},path),{
+    version:'lg.storydata.chapters.v1',words:22,chapters:[
+      {id:5,title:'第三章 未寄出的信',words:0},{id:1,title:'第一章 旧码头',words:9},{id:3,title:'第二章 潮汐来信',words:13}
+    ]
+  })
+})
 
 test('cross-book totals count only readable books; custom summary modules and second-page details are counted once',()=>{
   const root=mkdtempSync(join(tmpdir(),'lg-inventory-')),paths=['a','b'].map(n=>join(root,n))

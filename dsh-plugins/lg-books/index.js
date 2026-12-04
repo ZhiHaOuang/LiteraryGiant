@@ -78,7 +78,7 @@ export function apply(ctx, config) {
     readState(path, callback) { return accessState(registered(path), false, callback) },
     changeState(path, callback) { return accessState(registered(path), true, callback) },
     list: shelf.list,
-    libraryRoot() { const state=shelf.snapshot();if(state.error)throw Error(state.error);return state.libraryPath || '' },
+    libraryRoot: shelf.libraryRoot,
     shelf: shelf.sync,
     async configureDirectories(input) {
       if(!ctx.fiber.entry)throw Error('当前宿主不支持保存插件配置。')

@@ -1,0 +1,58 @@
+.lg-reg-chat {
+  --chat-orange:#d97757;--chat-green:#6b8a6f;--chat-gutter:clamp(9px,1.1cqi,15px);
+  padding-top:var(--lg-panel-top);display:grid;grid-template-rows:auto minmax(0,1fr) auto;
+  border:1px solid var(--line);border-radius:6px;background:var(--surface);overflow:hidden;
+}
+.lg-reg-chat>.lg-panel-header {margin-inline:12px}
+.lg-reg-log {
+  min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  display:flex;flex-direction:column;gap:9px;padding:3px var(--chat-gutter) var(--chat-gutter)
+}
+.lg-reg-log>* {flex:none;min-width:0}
+.lg-reg-turn {display:flex;flex-direction:column;align-items:flex-start;gap:5px;font-size:13px;line-height:19px;overflow-wrap:anywhere}
+.lg-reg-chat p {margin:0;white-space:pre-wrap}
+.lg-reg-request,.lg-reg-answer {
+  position:relative;max-width:93%;min-width:0;width:fit-content;padding:4px 10px;border-radius:16px;
+  background:color-mix(in srgb,var(--bubble-tone) 14%,var(--surface));
+  border:0
+}
+.lg-reg-request {--bubble-tone:var(--chat-green);align-self:flex-end;border-bottom-right-radius:5px}
+.lg-reg-answer {--bubble-tone:var(--chat-orange);border-bottom-left-radius:5px}
+.lg-reg-preview {margin-top:7px;border-top:1px solid var(--line);padding-top:7px;min-width:0}
+.lg-reg-proposed-field {margin-top:6px}
+.lg-reg-preview-sample,.lg-reg-actions {display:flex;flex-wrap:wrap;gap:5px;align-items:baseline;margin-top:6px}
+.lg-data .lg-reg-actions button {font-size:12px;padding:2px 8px;border-radius:5px}
+.lg-reg-preview .lg-reg-outcome {margin-top:7px;color:var(--muted);font-size:12px}
+.lg-reg-chat>footer {padding:7px var(--chat-gutter) 8px}
+.lg-reg-chat>footer>p {margin:0 0 6px;color:var(--muted);font-size:11px}
+
+.lg-reg-composer {
+  --ring:var(--dsw-alias-label-primary,currentColor);position:relative;
+  display:flex;align-items:center;padding:6px 12px;min-width:0;min-height:34px;
+  border-radius:13px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ring) 24%,var(--surface));
+  background:var(--surface);transition:box-shadow 200ms;
+}
+.lg-reg-composer:has(textarea:focus) {box-shadow:inset 0 0 0 1.5px var(--ring)}
+.lg-input-caption,.lg-input-notch {position:absolute;pointer-events:none;white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
+.lg-input-caption {
+  left:12px;top:50%;padding-block:4px;color:var(--muted);font-size:13px;line-height:1;transform:translateY(-50%);transform-origin:left center;
+  transition:top 300ms,transform 300ms,color 200ms;
+}
+.lg-input-caption span {display:inline-block}
+.lg-input-notch {
+  top:0;left:7px;padding:0 5px;height:2px;background:var(--surface);color:transparent;font-size:10.14px;
+  transform:scaleX(0);transition:transform 320ms cubic-bezier(.22,1,.36,1);overflow:hidden
+}
+.lg-reg-composer:is(:has(textarea:focus),[data-filled]) .lg-input-caption {top:0;transform:translateY(-50%) scale(.78);color:var(--ring)}
+.lg-reg-composer:is(:has(textarea:focus),[data-filled]) .lg-input-notch {transform:scaleX(1)}
+@keyframes lg-label-hop {38% {transform:translateY(-3px)}}
+@media (prefers-reduced-motion:no-preference){
+  body:not([data-dsh-claude-motion=reduced]) .lg-reg-composer:has(textarea:focus) .lg-input-caption span {animation:lg-label-hop 430ms both;animation-delay:calc(20ms * var(--letter))}
+}
+@media (prefers-reduced-motion:reduce){.lg-input-caption,.lg-input-notch,.lg-reg-composer {transition:none}}
+body[data-dsh-claude-motion=reduced] :is(.lg-input-caption,.lg-input-notch,.lg-reg-composer) {transition:none}
+.lg-reg-composer textarea {
+  display:block;flex:1;min-width:0;field-sizing:content;min-height:20px;max-height:80px;padding:0;
+  resize:none;overflow:auto;border:0;border-radius:0;background:transparent;color:inherit;font:inherit;font-size:13px;line-height:20px;
+}
+.lg-reg-composer textarea:focus-visible {outline:0}

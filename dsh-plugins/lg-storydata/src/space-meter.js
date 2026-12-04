@@ -81,7 +81,7 @@ export async function measureShelf(books,segments) {
           if(Number.isSafeInteger(n)&&n>=0)plots=n
         } catch { /* The storage and chapter measurements remain available. */ }
       }
-      measured.push({id:book.id||book.path,chapters,plots})
+      measured.push({id:book.id||book.path,path:book.path,chapters,plots,files:stats.files,parts:stats.parts})
       for(const key of Object.keys(parts))parts[key]+=stats.parts[key]
       for(const id of stats.links)links.add(id)
       files+=stats.files
@@ -92,6 +92,7 @@ export async function measureShelf(books,segments) {
     if(!measured.length||measured.some(book=>book[field]===null))return null
     return {mark:keyOf(measured.map(b=>[b.id,b[field]])),position:measured.reduce((sum,b)=>sum+b[field],0)}
   }
-  return {parts,files,bookCount:measured.length,unavailable,shelfKey:keyOf(measured.map(b=>b.id)),
+  const byBook=measured.map(({path,files,parts})=>({path,files,parts}))
+  return {parts,files,byBook,bookCount:measured.length,unavailable,shelfKey:keyOf(measured.map(b=>b.id)),
     chapter:position('chapters'),plot:position('plots')}
 }

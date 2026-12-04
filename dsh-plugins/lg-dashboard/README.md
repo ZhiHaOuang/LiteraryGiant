@@ -92,4 +92,4 @@ People grids follow pointer width immediately; row changes retain their existing
 
 `tests/resize-desktop.mjs` uses the same three desktop environment variables and a marked isolated profile. It supplies synthetic character/Agent records, checks held-pointer and released-pointer bubble layout, pointer alignment, avatar dimensions, preserved chart totals, card row transitions and reduced motion, then records all three resize paths in `LG_PREVIEW_DIR` (default: the test profile's `perf-audit` directory). Timing is reported, not used as a machine-dependent pass/fail threshold; layout counts guard against reintroducing candidate-by-candidate browser reflow.
 
-人物详情默认展开「当前档案 Main」。八组及二级类别名称、顺序、范围、标签和关联均从作者只读接口 `lg.outline.character.v1` 读取。视图扩展入口是 `src/character-main.jsx`；插件契约和返回结构见 [lg-storydata](../lg-storydata/README.md)。
+人物详情和 Pack View 共用 Story Data 的人物登记目录。内在包括简介、能力、性格，外在包括状态、经历、关系，作者已采用的协议扩展随目录显示。角色卡一次展示一个栏目，优先使用本书已审查的结构化条目，旧版条目保留原文措辞与范围。人物页复用 Story Data 的分类选择和字段排版，从上至下为分组、栏目、人物内容。点击 Characters 标题或导航返回原来的人物列表页。

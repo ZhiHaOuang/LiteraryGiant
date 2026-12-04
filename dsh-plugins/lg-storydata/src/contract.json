@@ -145,9 +145,25 @@
           "type": "array",
           "maxItems": 24,
           "items": {
-            "$ref": "#/$defs/characterEntry"
+            "oneOf": [{"$ref":"#/$defs/characterEntry"},{"$ref":"#/$defs/registrationEntry"}]
           }
         }
+      }
+    },
+    "registrationEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "facet", "structured", "sources"],
+      "properties": {
+        "key": {"$ref":"#/$defs/id"},
+        "facet": {"type":"string","pattern":"^[a-z][a-z0-9-]{0,39}$"},
+        "structured": {},
+        "sources": {"$ref":"#/$defs/characterEntry/properties/sources"},
+        "scope": {"$ref":"#/$defs/characterEntry/properties/scope"},
+        "nature": {"$ref":"#/$defs/characterEntry/properties/nature"},
+        "event_id": {"$ref":"#/$defs/id"},
+        "target_id": {"$ref":"#/$defs/id"},
+        "target": {"$ref":"#/$defs/characterEntry/properties/target"}
       }
     },
     "characterEntry": {

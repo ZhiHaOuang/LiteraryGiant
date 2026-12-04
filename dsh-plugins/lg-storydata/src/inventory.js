@@ -31,6 +31,11 @@ export function overview(books,{locale,includeArchived=false}={}) {
   return {version:'lg.storydata.inventory.v1',protocol:characterProtocol(locale),books:shelf,totals}
 }
 
+export function chapterInventory(books,path) {
+  const {chapters,words}=books.snapshot(path)
+  return {version:'lg.storydata.chapters.v1',words,chapters:chapters.map(({id,title,words})=>({id,title,words}))}
+}
+
 export function bookInventory(books,path,{offset=0,module,facet:category,section}={}) {
   if(!Number.isSafeInteger(offset)||offset<0 || [module,category].some(v=>v!==undefined&&(typeof v!=='string'||v.length>100))
       || (section!==undefined&&!['people','plot','world'].includes(section))) throw Error('条目筛选或分页参数无效')
@@ -43,10 +48,10 @@ export function bookInventory(books,path,{offset=0,module,facet:category,section
     }
     const where=filters.length?'WHERE '+filters.join(' AND ')+' ':''
     const items=total ? db.prepare(`SELECT h.id,h.module,h.revision,r.section,json_extract(r.item,'$.title') AS title,
-      json_extract(e.value,'$.key') AS key,`+facet+` AS facet,json_extract(e.value,'$.value') AS value,
-      json_extract(e.value,'$.tags') AS tags,json_extract(e.value,'$.scope') AS scope`+entries+where+
+      json_extract(e.value,'$.key') AS key,`+facet+` AS facet,coalesce(json_extract(e.value,'$.value'),json_extract(e.value,'$.structured')) AS value,
+      e.value -> '$.structured' AS structured,json_extract(e.value,'$.tags') AS tags,json_extract(e.value,'$.scope') AS scope`+entries+where+
       'ORDER BY r.section,h.id,h.module,e.key LIMIT ? OFFSET ?').all(...args,limit,offset)
-      .map(row=>({...row,tags:JSON.parse(row.tags??'[]')})) : []
+      .map(({structured,...row})=>({...row,...(structured!=null&&{structured:JSON.parse(structured)}),tags:JSON.parse(row.tags??'[]')})) : []
     return {version:'lg.storydata.inventory.v1',...summary,packs:packList(db),items,total,limit,offset}
   })
 }

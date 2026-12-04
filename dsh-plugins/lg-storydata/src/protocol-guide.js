@@ -1,6 +1,6 @@
 // Display copy only. Each pair contains a purpose and an illustrative example.
 // The inventory and the Books catalog supply the actual groups, facets and terms.
-export const protocolGuide = {
+const characterGuide = {
   'core@1.identity': {
     name: ['区分人物的名字和不同场合下的称呼。', '城里人称她林大夫，师父仍叫她阿枝。'],
     identifiers: ['记录足以区分人物的基本信息。', '兄长出生在渡口，妹妹出生在迁居后的山城。'],
@@ -57,6 +57,9 @@ export const protocolGuide = {
     transition: ['对照经历之前和之后，辨别改变、延续或首次先例。', '这是她第一次把钥匙交给徒弟，此后是否信任他仍待观察。'],
     sequence: ['连接两段经历，说明先后、促成、阻碍或修正关系。', '学会辨认水痕在前，这项经验后来帮她找到了搁浅的船。'],
   },
+}
+
+export const recordGuide = {
   plot: {
     event: ['交代一次行动的参与者、地点和结果。', '更鼓响过后，守门人落锁，送药的车被留在城外。'],
     thread: ['追踪未解问题从铺垫到回收的进展。', '首章缺了一把库房钥匙；直到伙计交出当票，它的去向才清楚。'],
@@ -71,3 +74,5 @@ export const protocolGuide = {
     scene: ['记录场景的视角、地点、在场者与首尾状态。', '从徒弟的视角写渡口交接；开场时船已靠岸，收场时货箱仍未开封。'],
   },
 }
+
+export const protocolGuide = {...characterGuide,...recordGuide}

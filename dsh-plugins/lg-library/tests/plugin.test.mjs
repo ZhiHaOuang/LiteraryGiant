@@ -40,3 +40,35 @@ test('Cordis API and native DSH tools share book scope and unload together', asy
   assert.equal(ctx.get('literaryLibrary'), undefined); assert.equal(routes.size, 0); assert.equal(tools.definitions().length, 0)
   await registry.dispose(); await deps.dispose()
 })
+
+test('abstract browser opens without a bookshelf, dashboard or tool services and follows the current Library setting', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'lg-abstract-host-')), other = join(root, 'other')
+  for (const [path, id] of [[root, 'first'], [other, 'second']]) {
+    mkdirSync(join(path, 'AbstractLibrary'), { recursive: true })
+    writeFileSync(join(path, 'AbstractLibrary/pattern_index.jsonl'), JSON.stringify({ library: 'Worldview', pattern_id: id }) + '\n')
+  }
+  const ctx = new Context(), routes = new Map()
+  const connection = ctx.plugin(c => c.provide('connection', { fetch: { register(route) {
+    routes.set(route.path, route); return () => routes.delete(route.path)
+  } } }))
+  await connection.await()
+  const fiber = ctx.plugin(plugin, { libraryRoot: root }); await fiber.await()
+  const overview = async () => {
+    const route = routes.get('/api/lg/library/abstract')
+    const response = await route.fetch(new Request('http://localhost/api/lg/library/abstract', {
+      method: 'POST', body: JSON.stringify({ action: 'overview', path: other, libraryRoot: other }),
+    }))
+    assert.equal(response.status, 200)
+    return (await response.json()).value.patterns[0].id
+  }
+  try {
+    assert.equal(await overview(), 'first')
+    assert.equal(routes.has('/api/lg/library'), false)
+    const bookService = ctx.plugin(c => c.provide('literaryBooks', { list: () => [], libraryRoot: () => other }))
+    await bookService.await()
+    assert.equal(await overview(), 'second')
+    await bookService.dispose()
+    assert.equal(await overview(), 'first')
+  } finally { await fiber.dispose(); await connection.dispose() }
+  assert.equal(routes.size, 0)
+})

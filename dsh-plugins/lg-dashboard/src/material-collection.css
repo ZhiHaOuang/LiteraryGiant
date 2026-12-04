@@ -1,0 +1,23 @@
+.lgd-story-pixel { background:var(--lgd-track); }
+.lgd-pixel-small { flex:none; width:20px; height:20px; }
+.lgd-material-tags,.lgd-page .lgd-material-tags,.lgd-material-tag { display:flex; align-items:center; gap:4px; min-width:0; }
+.lgd-material-tags { flex-wrap:wrap; }
+.lgd-material-tag { display:inline-flex; gap:2px; padding:0 4px 0 0; max-width:100%; border:1px solid var(--dsw-alias-border-l3); border-radius:3px; font-size:10px; line-height:16px; }
+.lgd-extra-tags { color:var(--dsw-alias-label-secondary); font-size:10px; padding:1px 3px; }
+.lgd-people-collection:not([data-collection="人物"]) .lgd-person-labels { align-items:center; }
+.lgd-people-collection:not([data-collection="人物"])[data-view=card] .lgd-person-name strong {
+ white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere;
+}
+.lgd-people-collection:not([data-collection="人物"])[data-view=pack] .lgd-material-guide { align-content:center; }
+.lgd-material-guide dl { display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:10px; row-gap:6px; }
+.lgd-material-guide dt,.lgd-material-guide dd { font-size:11px; overflow-wrap:anywhere; }
+.lgd-material-guide dt { color:var(--dsw-alias-label-secondary); }
+.lgd-page .lgd-material-guide button { width:fit-content; padding:4px 8px; font-size:11px; }
+.lgd-material-guide h4,.lgd-vocabulary-facets h4 { font-size:12px; margin:0; }
+.lgd-material-vocabulary { margin-top:12px; min-width:0; }
+.lgd-material-vocabulary>label { display:flex; gap:6px; align-items:center; margin:8px 0; font-size:12px; }
+.lgd-vocabulary-facets { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); gap:8px; }
+.lgd-vocabulary-facets>section { padding:8px; border:1px solid var(--dsw-alias-border-l3); border-radius:var(--lgd-panel-radius); }
+.lgd-vocabulary-facets h4 { display:flex; align-items:center; gap:5px; margin-bottom:6px; }
+.lgd-vocabulary-facets h4 svg { width:28px; height:28px; }
+.lgd-story-detail .lgd-material-detail-tags { margin:8px 0; }

@@ -1,0 +1,32 @@
+{
+  "name": "lg-narrative-consistency",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "description": "Opt-in closed-text narrative consistency review for DSH",
+  "files": [
+    "index.js",
+    "tools.js",
+    "prompt.txt",
+    "cordis.patch.yml",
+    "README.md",
+    "EVALUATION.md",
+    "tests"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=24.9",
+    "dsh": ">=0.2.2-rc.1 <0.2.3-0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

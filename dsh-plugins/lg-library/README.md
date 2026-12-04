@@ -2,6 +2,14 @@
 
 LiteraryGiant 的文学资料检索插件。提供资料面板、Cordis 服务、作者 API，以及 DSH 原生 `literary_search` / `literary_reference` 工具；不依赖旧 Python Backend 或 Codex Core。
 
+## 浏览抽象资料库
+
+从侧栏 **Literary References → 抽象资料库** 进入。人物收录 CharacterArc，情节收录 EventsLibrary、PayoffAngst 和 EmotionRhythm，环境收录 Worldview。点选板块可筛选模式，展开条目可阅读分类结构、来源作品及情节编号、实例卡和有方向的跨库关联。资料中的候选及复核状态随条目显示。
+
+浏览器与作品选择独立，可单独启用。优先使用目录设置中选择的 Library，其次使用插件的 `libraryRoot`。源码链接加载且未配置目录时使用仓库内的 `Library`。浏览入口也支持直接指定 `AbstractLibrary`。作者接口 `POST /api/lg/library/abstract` 接受 `overview` 或 `pattern` 加索引内的 `id`。概览从 `pattern_index.jsonl`、`instance_index.jsonl` 统计模式、去重实例与来源作品；详情按需读取分类下的模式文件、实例和 `cross_library_relations.jsonl`。空的占位目录不会生成模式。目录与详情均为只读。
+
+原有的作品检索、引用校验和分析卡审阅位于 **作品检索与分析卡**。
+
 ## 资料范围
 
 - 作品必须先通过 `lg-books` 登记。

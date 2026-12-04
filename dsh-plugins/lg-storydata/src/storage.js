@@ -1,3 +1,4 @@
+import {baseRegistration,moduleFor,checkRegistrationItem} from './registration.js'
 import {readFileSync} from 'node:fs'
 import {core, digest, fingerprint} from './contracts.js'
 
@@ -38,11 +39,12 @@ export function sourceCheck(db) {
   }
 }
 
-export function compareBatch(db, proposal) {
+export function compareBatch(db, proposal, catalog=baseRegistration) {
   const allowed = new Map()
   for (const pack of packList(db)) for (const [name, sections] of Object.entries(pack.modules)) {
     allowed.set(pack.id+'@'+pack.version+'.'+name, sections)
   }
+  for(const c of catalog.categories)allowed.set(moduleFor(c.id),['people'])
   const dossiers = new Map()
   const find = db.prepare('SELECT r.section, json_extract(r.item,\'$.title\') AS title' + heads + 'WHERE h.id=? LIMIT 1')
   for (const item of proposal.changes) {
@@ -53,6 +55,7 @@ export function compareBatch(db, proposal) {
   const seen = new Set(), changed = [], check = sourceCheck(db)
   const current = db.prepare('SELECT r.item,h.revision' + heads + 'WHERE h.id=? AND h.module=?')
   for (const item of proposal.changes) {
+    if(item.module.startsWith('core@2.'))checkRegistrationItem(item,catalog)
     if (!allowed.get(item.module)?.includes(item.section)) throw Error('本书尚未为该板块启用此模块')
     const key = item.id + '/' + item.module
     if (seen.has(key)) throw Error('同一更新内重复的档案模块')
@@ -77,7 +80,7 @@ export function compareBatch(db, proposal) {
     }
     // New citations alone do not cause Main to grow. The reviewer compares meaning.
     const meaning = value => fingerprint([value.text.trim(),value.basis,[...value.links].sort(),
-      value.entries?.map(({sources,tags,...fields})=>({...fields,tags:[...tags].sort()})).sort((a,b)=>a.key.localeCompare(b.key))])
+      value.entries?.map(({sources,tags,...fields})=>({...fields,...(tags&&{tags:[...tags].sort()})})).sort((a,b)=>a.key.localeCompare(b.key))])
     const previous = prior && JSON.parse(prior.item)
     if (!previous || meaning(previous) !== meaning(item) || !previous.evidence.every(check)) changed.push(item)
   }

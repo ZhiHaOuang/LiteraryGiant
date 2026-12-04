@@ -1,6 +1,5 @@
 import React,{useEffect,useState} from 'react'
 
-import {CharacterMain} from './character-main.jsx'
 
 function MainPage({path,section,id,onFollow,otherModules=false}) {
   const [offset,setOffset] = useState(0), [page,setPage] = useState(null), [error,setError] = useState('')
@@ -11,7 +10,7 @@ function MainPage({path,section,id,onFollow,otherModules=false}) {
       setPage(null)
       const response = await fetch('api/lg/outline',{
         method:'POST',headers:{'content-type':'application/json'},signal:controller.signal,
-        body:JSON.stringify({action:'main',path,options:{section,id,offset,limit:12,...otherModules && {other_modules:true}}})
+        body:JSON.stringify({action:'main',path,options:{section,id,offset,limit:12,...otherModules && {other_modules:'extensions'}}})
       })
       if (response.status===404) throw Error('启用 lg-storydata 后可读取 Main。')
       const {ok,value,error} = await response.json()
@@ -46,28 +45,15 @@ function MainPage({path,section,id,onFollow,otherModules=false}) {
   </div>
 }
 
-function OtherModules(props) {
-  const [open,setOpen]=useState(false)
-  return <details open={open} onToggle={e=>setOpen(e.currentTarget.open)}>
-    <summary>摘要与按书扩展</summary>
-    {open && <MainPage {...props} section="people" otherModules/>}
-  </details>
-}
-
-export function OutlineMain(props) {
-  const character=props.section==='people' && Boolean(props.id)
-  const [open,setOpen] = useState(character)
-  const [target,setTarget] = useState(null)
-  const id=target?.id??props.id, section=target?.section??(target?undefined:props.section)
-  const follow=(id,section)=>setTarget(id===props.id?null:{id,section})
-  return <details open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary>当前档案 Main</summary>
+export function OutlineMain({path,section,id,otherModules=false,label}) {
+  const [open,setOpen]=useState(false),[target,setTarget]=useState(null)
+  return <details className="lgd-dossier-fold" onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>{label}</summary>
     {open && <>
       {target && <button type="button" onClick={()=>setTarget(null)}>返回当前档案</button>}
-      {section==='people' && id ? <>
-        <CharacterMain key={id} path={props.path} id={id} onFollow={follow}/>
-        <OtherModules key={id+'/extras'} path={props.path} id={id} onFollow={follow}/>
-      </> : <MainPage key={id??section} path={props.path} section={section} id={id} onFollow={follow}/>}
+      <MainPage key={target?.id??id??section} path={path} id={target?.id??id}
+        section={target?target.section:section} otherModules={!target&&otherModules}
+        onFollow={(id,section)=>setTarget({id,section})}/>
     </>}
   </details>
 }

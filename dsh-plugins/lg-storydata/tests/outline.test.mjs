@@ -16,12 +16,13 @@ const person = {id:'lin',section:'people',title:'林澈',module:'core@1.summary'
 const plot = {...person,id:'light',title:'熄灯',section:'plot',text:'灯已熄灭。',links:[]}
 const world = {...plot,id:'wind',section:'world',title:'海风',text:'风已停。',evidence:[{...evidence,quote:'海风停了。'}]}
 const change = (...changes)=>({schema:'lg.outline.change.v1',book_id:'test-book',beat:'关灯之后',changes})
-async function host(t) {
+async function host(t,services={}) {
   const path = realpathSync(mkdtempSync(join(tmpdir(),'lg-outline-')))
   createBook(path).db.close()
   const ctx = new Context(), routes = new Map()
   t.after(()=>ctx.fiber.dispose())
   await ctx.plugin(c=>{
+    for(const [id,service] of Object.entries(services))c.provide(id,service)
     c.provide('configEditor',{edit(){throw Error('unexpected config write')}})
     c.provide('connection',{fetch:{register(route){routes.set(route.path,route);return ()=>routes.delete(route.path)}}})
   })
@@ -231,4 +232,86 @@ test('inventory measures current entries, distinguishes unused facets and legacy
   assert.equal(api.book(path,{offset:31}).items.length,0)
   assert.equal((await read({action:'book',path:tmpdir()})).ok,false)
   assert.equal((await read({action:'commit',path,token})).ok,false)
+})
+test('App protocol proposals and typed Main share the effective catalog while approvals stay separate',async t=>{
+  const profile=realpathSync(mkdtempSync(join(tmpdir(),'lg-registration-profile-')))
+  const op={type:'add_field',category:'profile',field:{id:'lang2',label:'语言',many:true,shape:'label',example:'官话'}}
+  let reply=op
+  const {api,path,routes,fiber,mount,ctx,books}=await host(t,{
+    profileContext:{dir:profile},agentDefaultModel:{currentSelection:()=>({provider:'test',model:'fixture'})},
+    llm:{async *stream(options){
+      assert.deepEqual(options.tools,[])
+      const payload=JSON.parse(options.messages[0].content[0].text)
+      if(payload.reference){
+        assert.deepEqual(payload.selection,{section:'people',group:'profile'})
+        assert.equal(payload.reference.fields[0].label,'称谓')
+        assert.match(options.system,/只返回.*explanation/)
+      }else if(payload.selection){
+        assert.deepEqual(Object.keys(payload).sort(),['catalog','context','message','selection'])
+        assert.match(options.system,/clarification/)
+      }else assert.deepEqual(Object.keys(payload).sort(),['catalog','context','message'])
+      yield {type:'text-delta',text:JSON.stringify(reply)}
+      yield {type:'finish',reason:{kind:'stop'}}
+    }}
+  })
+  const post=async(action,options,extra={})=>(await routes.get('/api/lg/storydata').fetch(new Request('http://localhost/api/lg/storydata',
+    {method:'POST',body:JSON.stringify({action,options,...extra})}))).json()
+  const request={revision:0,message:'给简介增加语言'}
+  assert.equal((await post('protocolPropose',request,{path})).ok,false)
+  const question={...request,message:'主称谓和其他称呼怎么填？',selection:{section:'people',group:'profile'}}
+  reply={type:'explanation',text:'主称谓填一个，其他称呼可填多个。'}
+  assert.equal((await post('protocolExplain',question)).value.text,reply.text)
+  assert.deepEqual((await post('protocolChat',question)).value,reply)
+  assert.equal((await post('protocolChat',question,{path})).ok,false)
+  assert.equal((await post('protocolExplain',question,{path})).ok,false)
+  reply=op
+  assert.equal((await post('protocolExplain',question)).ok,false)
+  assert.equal((await post('overview')).value.registration.revision,0)
+  for(const invalid of [{type:'reject'},{type:'change_manuscript'}, {...op,execute:'anything'}]){
+    reply=invalid
+    assert.equal((await post('protocolPropose',request)).ok,false)
+  }
+  reply=op
+  const {value:preview}=await post('protocolPropose',request)
+  assert.deepEqual(preview.operation,op)
+  assert.equal((await post('overview')).value.registration.revision,0)
+  assert.equal((await post('protocolApply',{token:preview.token})).value.revision,1)
+  assert.equal(api.main(path).total,0)
+  const content='林澈二十六岁，别称阿澈。过去是船工，现在任渡口医师，会说官话。'
+  const version=books.changeState(path,db=>{
+    const id=Number(db.prepare("INSERT INTO document_versions(document_id,version_number,state,content,reason,created_at) VALUES(1,3,'draft',?,'fixture','now')").run(content).lastInsertRowid)
+    db.prepare('UPDATE documents SET active_version_id=? WHERE id=1').run(id)
+    return id
+  })
+  const entry=(key,facet,structured)=>({key,facet,structured,sources:[1]})
+  const rows=[entry('age','age',26),entry('name','names',{primary:'林澈',aliases:['阿澈']}),
+    entry('old','identity',{name:'船工',period:'过去'}),entry('new','identity',{name:'渡口医师',period:'当前'}),entry('lang','lang2','官话')]
+  const typed={...person,module:'core@2.profile',text:'林澈，曾是船工，现为渡口医师。',links:[],entries:rows,
+    evidence:[{...evidence,version_id:version,sha256:digest(content),quote:content}]}
+  const propose=entries=>api.propose(path,change({...typed,entries}),'analyst')
+  for(const invalid of [[rows[0],entry('another','age',27)],[entry('a','age','26')],[entry('n','names',{primary:['林澈'],aliases:[]})],
+    [entry('i','identity',{name:'船工'})],[{...rows[0],sources:[2]}]])assert.throws(()=>propose(invalid))
+  const {token}=propose(rows.slice(0,2))
+  assert.throws(()=>api.commit(path,token),/审查/)
+  assert.throws(()=>api.review(path,token,{decision:'approved',reason:'ok'},'analyst'),/独立/)
+  api.review(path,token,{decision:'approved',reason:'已核对当场引文。'},'reviewer')
+  api.commit(path,token)
+  api.commit(path,approved(api,path,change({...typed,expected_revision:1})))
+  assert.equal(api.propose(path,change({...typed,expected_revision:2}),'analyst').status,'no_change')
+  await fiber.dispose();await mount()
+  assert.equal(ctx.literaryStoryData.registration().revision,1)
+  const registered=await post('registeredCharacter',{id:'lin'},{path})
+  assert.deepEqual(registered.value.items[0].entries.map(e=>e.structured),rows.map(e=>e.structured))
+  assert.equal((await post('registeredCharacter',{id:'lin',audience:'character'},{path})).ok,false)
+  const reference={id:'lin',module:typed.module,revision:2,key:'old'}
+  const citation=await post('entrySources',reference,{path})
+  assert.equal(citation.value[0].quote,content)
+  assert.equal(citation.value[0].current,true)
+  for(const mismatch of [{revision:1},{id:'someone-else'},{key:'missing'},{audience:'character'}]){
+    assert.equal((await post('entrySources',{...reference,...mismatch},{path})).ok,false)
+  }
+  assert.equal(ctx.literaryStoryData.main(path,{section:'people',id:'lin',other_modules:'extensions'}).total,0)
+  assert.deepEqual(ctx.literaryStoryData.history(path,{id:'lin',module:typed.module}).map(r=>r.item.entries.length),[5,2])
+  assert.deepEqual((await post('book',{module:typed.module,facet:'names'},{path})).value.items[0].structured,rows[1].structured)
+  assert.equal((await post('book',{module:typed.module,facet:'age'},{path})).value.items[0].structured,26)
 })

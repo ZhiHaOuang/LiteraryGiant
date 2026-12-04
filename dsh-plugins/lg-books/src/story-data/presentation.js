@@ -129,6 +129,8 @@ export function sortStoryRecords(records,sort='recommended',type=''){
 }
 
 export function validatePresentationOptions(options){
+ if(options.participant!==undefined && (typeof options.participant!=='string'||!options.participant||
+    !['knowledge','portrait','state','relation'].includes(options.type)))throw Error('人物栏目需要资料类型和人物标识')
  if(options.dimension&&(!['summary','rhythm','emotion','style','theme','logic'].includes(options.dimension)||options.type!=='analysis'))throw Error('分析维度无效')
  if(options.thread_kind&&(!['conflict','mystery','foreshadowing','relationship','goal'].includes(options.thread_kind)||options.type!=='thread'))throw Error('线索类别无效')
  if(options.reader_visibility&&(!['revealed','unrevealed','unmarked'].includes(options.reader_visibility)||options.type!=='world_rule'))throw Error('读者揭露筛选无效')
