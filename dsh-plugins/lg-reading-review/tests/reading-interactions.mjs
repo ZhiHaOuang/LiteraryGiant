@@ -1,7 +1,27 @@
 import assert from 'node:assert/strict'
 
+export async function selectEdition(page,ui,title) {
+  const group=ui.getByRole('group',{name:'Version',exact:true})
+  const edition=group.getByTitle(title,{exact:true})
+  const menu=group.getByRole('button',{name:'Choose historical version'})
+  if (await menu.isVisible()) {
+    await menu.click()
+    const historical=page.getByRole('menuitem',{name:new RegExp('^'+title+'(?: ·|$)')}).first()
+    if(await historical.isVisible()){await historical.click();return}
+    await page.keyboard.press('Escape')
+  }
+  await edition.click()
+}
+
+export async function selectBook(page,ui,title) {
+  const group=ui.getByRole('group',{name:'Book',exact:true})
+  if(await group.getByRole('button',{name:title,exact:true}).isVisible()) return
+  await group.getByRole('button').click()
+  await page.getByRole('menuitem',{name:title,exact:true}).click()
+  await group.getByRole('button',{name:title,exact:true}).waitFor()
+}
+
 export async function checkNavigation(page,ui) {
-  const choose = (group,name) => ui.getByRole('group',{name:group,exact:true}).getByRole('button',{name,exact:true})
   const prose = ui.locator('.lgrv-prose')
   const first = await ui.locator('.lgrv-list button[aria-current]').textContent()
   const second = await ui.locator('.lgrv-list button').nth(1).textContent()
@@ -35,16 +55,17 @@ export async function checkNavigation(page,ui) {
     }
   })
   try {
-    await choose('Font size','20 px').click()
+    await ui.getByRole('spinbutton',{name:'Font size'}).press('ArrowUp')
     await ui.locator('.lgrv-list button[aria-current]').click()
     assert.deepEqual(await page.evaluate(()=>readingProbe.requests),[])
     assert.ok(await page.evaluate(()=>readingProbe.paper.isConnected))
+    await ui.getByRole('button',{name:'Expand notes',exact:true}).click()
     await page.evaluate(()=>{readingProbe.holdNotes=true})
-    await choose('Version','v2 · Candidate').click()
+    await selectEdition(page,ui,'Candidate')
     await page.waitForFunction(()=>!!window.readingProbe.release)
     assert.equal(await prose.innerText(),original)
     assert.ok(await page.evaluate(()=>readingProbe.paper.isConnected))
-    assert.ok(await ui.getByRole('button',{name:'+ Add note'}).isDisabled())
+    assert.ok(await ui.getByRole('button',{name:'Annotate chapter'}).isDisabled())
     await ui.getByRole('button',{name:second,exact:true}).click()
     await ui.getByRole('heading',{name:second,exact:true}).waitFor()
     await page.evaluate(()=>readingProbe.release())
@@ -53,7 +74,7 @@ export async function checkNavigation(page,ui) {
     await ui.getByRole('button',{name:first,exact:true}).click()
     await ui.getByRole('heading',{name:first,exact:true}).waitFor()
     await page.evaluate(()=>{readingProbe.failNext=true})
-    await choose('Version','v2 · Candidate').click()
+    await selectEdition(page,ui,'Candidate')
     await ui.getByRole('alert').filter({hasText:'Synthetic read failure'}).waitFor()
     assert.equal(await prose.innerText(),original)
     await page.evaluate(()=>{readingProbe.failNotes=true})
@@ -61,9 +82,9 @@ export async function checkNavigation(page,ui) {
     await prose.getByText('候选文本不能计入正式正文',{exact:true}).waitFor()
     await ui.getByRole('alert').filter({hasText:'Synthetic notes failure'}).waitFor()
     await ui.getByRole('button',{name:'Reload notes',exact:true}).click()
-    await ui.getByText('Select a passage to annotate it, or add a note for the whole chapter.',{exact:true}).waitFor()
-    await choose('Version','v1 · Current manuscript').click()
-    await ui.getByRole('group',{name:'Version',exact:true}).getByRole('button',{name:'v1 · Current manuscript',pressed:true}).waitFor()
+    await ui.getByRole('alert').filter({hasText:'Synthetic notes failure'}).waitFor({state:'hidden'})
+    await selectEdition(page,ui,'Current manuscript')
+    await ui.getByRole('button',{name:'History',pressed:true}).waitFor()
     assert.equal(await prose.innerText(),original)
     assert.ok(await page.evaluate(()=>readingProbe.blanks===0 && readingProbe.origin===performance.timeOrigin))
   } finally {
@@ -98,6 +119,13 @@ export async function saveNewNote(page,ui) {
   return card
 }
 
+export async function openSavedNote(ui,card) {
+  await card.waitFor({state:'attached'})
+  const expand=ui.getByRole('button',{name:'Expand notes',exact:true})
+  if (await expand.isVisible()) await expand.click()
+  await card.waitFor()
+}
+
 export async function checkStickers(page,ui,first,original) {
   const firstNumber=await first.locator('.lgrv-sticker').getAttribute('data-note-number')
   const inline=n=>ui.getByRole('button',{name:'Open note '+n,exact:true})
@@ -106,7 +134,6 @@ export async function checkStickers(page,ui,first,original) {
   assert.ok(await ui.locator('.lgrv-prose mark').count()>=2)
   const note=ui.getByRole('textbox',{name:'Note',exact:true})
   await selectPassage(ui,0,4,0,9)
-  await ui.getByRole('button',{name:'Annotate selection'}).click()
   assert.equal(await ui.locator('.lgrv-draft blockquote').textContent(),original[0].slice(4,9))
   await note.fill('这处动作可以再具体一点。')
   const overlapping=await saveNewNote(page,ui)
@@ -118,7 +145,9 @@ export async function checkStickers(page,ui,first,original) {
   assert.deepEqual(await ui.locator('.lgrv-prose p').allTextContents(),original)
   await selectPassage(ui,0,0,0,original[0].length)
   assert.equal(await page.evaluate(()=>getSelection().toString()),original[0])
-  await page.evaluate(()=>getSelection()?.removeAllRanges())
+  await ui.locator('.lgrv-draft').getByRole('button',{name:'Cancel'}).click()
+  await ui.getByRole('button',{name:'Collapse notes',exact:true}).click()
+  await first.waitFor({state:'hidden'})
   await page.getByRole('button',{name:'Hide review',exact:true}).click()
   await inline(firstNumber).press('Enter')
   await page.waitForFunction(id=>document.activeElement.matches('.lgrv-card.selected') && document.activeElement.dataset.note===id,await first.getAttribute('data-note'))
@@ -127,8 +156,8 @@ export async function checkStickers(page,ui,first,original) {
   await inline(next).press('Space')
   await page.waitForFunction(id=>document.activeElement.matches('.lgrv-card.selected') && document.activeElement.dataset.note===id,await overlapping.getAttribute('data-note'))
   await page.evaluate(()=>getSelection()?.removeAllRanges())
-  await ui.getByRole('button',{name:'+ Add note'}).click()
-  await ui.locator('.lgrv-draft strong').filter({hasText:'Chapter note'}).waitFor()
+  await ui.getByRole('button',{name:'Annotate chapter'}).click()
+  await ui.getByRole('form',{name:'Chapter note',exact:true}).waitFor()
   await note.fill('这一章的海港氛围已经立住了。')
   const chapter=await saveNewNote(page,ui)
   const chapterNumber=await chapter.locator('.lgrv-sticker').getAttribute('data-note-number')

@@ -1,0 +1,83 @@
+/* Literary chat uses the installed Claude typefaces and LG's warm accent.
+   Keep reader typography, status colours and model controls with their owners. */
+body[data-lg-ui] {
+  --lg-chat-accent: #a64f32;
+  --lg-chat-hover: rgba(166, 79, 50, 0.1);
+}
+body[data-lg-ui][data-ds-dark-theme] {
+  --lg-chat-accent: #df9b7b;
+  --lg-chat-hover: rgba(223, 155, 123, 0.14);
+}
+body[data-lg-ui] [data-chat-flow] {
+  --dsh-claude-link: var(--lg-chat-accent);
+  --dsh-claude-link-underline: color-mix(in srgb, var(--lg-chat-accent) 55%, transparent);
+  --dsh-claude-link-hover: var(--lg-chat-accent);
+  --dsw-alias-link: var(--lg-chat-accent);
+}
+body[data-lg-ui] [data-chat-flow] [data-chat-group-part="response"],
+body[data-lg-ui] [data-chat-flow] [data-chat-flow-kind="turn-process"] {
+  --dsh-chat-flow-gap: 8px !important;
+}
+
+/* Each action owns a complete painted target. The old negative inset clipped
+   the first hover plate against the transcript's left edge. */
+body[data-lg-ui] [data-chat-flow] [data-clock] {
+  gap: 2px;
+  height: auto;
+  min-height: calc(30px + var(--dsh-content-font-delta, 0px));
+  margin-left: 0;
+  flex-wrap: wrap;
+  overflow: visible;
+}
+body[data-lg-ui] [data-chat-flow] [data-clock="end"] { margin-top: 2px; }
+body[data-lg-ui] [data-chat-flow] [data-clock] > button,
+body[data-lg-ui] [data-chat-flow] [data-clock] [data-slot="conversation.chat.assistant-actions"] button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: calc(30px + var(--dsh-content-font-delta, 0px));
+  height: calc(30px + var(--dsh-content-font-delta, 0px));
+  padding: 6px;
+  border-radius: 6px;
+  corner-shape: round;
+  color: var(--dsw-alias-label-secondary);
+}
+body[data-lg-ui] [data-chat-flow] [data-clock] > button svg,
+body[data-lg-ui] [data-chat-flow] [data-clock] [data-slot="conversation.chat.assistant-actions"] button svg {
+  width: calc(13px + var(--dsh-content-font-delta, 0px));
+  height: calc(13px + var(--dsh-content-font-delta, 0px));
+}
+body[data-lg-ui] [data-chat-flow] [data-clock] button:not(:disabled):not([aria-disabled="true"]):is(:hover,:focus-visible,[aria-pressed="true"]) {
+  color: var(--lg-chat-accent);
+  background: var(--lg-chat-hover);
+}
+body[data-lg-ui] [data-chat-flow] [data-clock] button:focus-visible {
+  outline: 2px solid var(--lg-chat-accent);
+  outline-offset: -2px;
+}
+
+/* Remove the coding toolbox dock from LG's conversation surface. The plugin's
+   file viewers remain available through explicit source-link navigation. */
+body[data-lg-ui] [data-dsh-bottom-panel],
+body[data-lg-ui] [data-dsh-bottom-toggle],
+body[data-lg-ui] [data-slot="conversation.session.header.actions"] > span[title] {
+  display: none !important;
+}
+body[data-lg-ui] #root [data-dsh-center-col] { margin-bottom: 0 !important; transition: none; }
+
+/* Hide the empty Start launcher only. Explicitly opened source documents keep
+   their native viewer, close control and keyboard navigation. */
+body[data-lg-ui] [data-rightbar-col]:has([data-sidebar-right-guide]):not(:has([data-dockkit-column="1"], [data-dockkit-float])),
+body[data-lg-ui] [data-sidebar-right-expand],
+body[data-lg-ui] [data-slot="conversation.session.header"] [class*="_viewsMoreAnchor"] {
+  display: none !important;
+}
+body[data-lg-ui] [data-dsh-claude-part~="layout-frame"]:has(> [data-rightbar-col] [data-sidebar-right-guide]):not(:has(> [data-rightbar-col] [data-dockkit-column="1"], > [data-rightbar-col] [data-dockkit-float])) > [data-dsh-claude-part~="center-column"] {
+  grid-column: 2 / -1;
+}
+body[data-lg-ui] [data-dsh-claude-part~="layout-frame"]:has(> [data-rightbar-col] [data-sidebar-right-guide]):not(:has(> [data-rightbar-col] [data-dockkit-column="1"], > [data-rightbar-col] [data-dockkit-float])) > [data-side="rightbar"],
+body[data-lg-ui]:has([data-rightbar-col] [data-sidebar-right-guide]):not(:has([data-rightbar-col] [data-dockkit-column="1"], [data-rightbar-col] [data-dockkit-float])) .dsh-claude-rightbar-close {
+  display: none !important;
+}

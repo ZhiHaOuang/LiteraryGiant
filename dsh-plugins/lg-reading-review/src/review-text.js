@@ -1,4 +1,4 @@
-export const defaultType = { font: 'serif', size: 18, line: 1.9, gap: 0.75 }
+export const defaultType = { font: 'serif', size: 18, line: 1.9, gap: 0.75, width: 38 }
 
 export function paragraphs(text, notes) {
   const spans = notes.filter(note => note.end > note.start && text.slice(note.start, note.end) === note.quote)

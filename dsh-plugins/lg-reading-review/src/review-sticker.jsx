@@ -39,12 +39,17 @@ const stickers = [
   </>],
 ]
 
+export function StickerArt({number}) {
+  const [,angle,art] = stickers[(number - 1) % stickers.length]
+  return <svg aria-hidden="true" focusable="false" viewBox="-4 -4 72 72" style={{transform:'rotate('+angle+'deg)'}}>{art}</svg>
+}
+
 export function NoteSticker({number,action,onClick,disabled}) {
-  const [shape,angle,art] = stickers[(number - 1) % stickers.length]
+  const [shape] = stickers[(number - 1) % stickers.length]
   const label = action + ' note ' + number
   return <button type="button" className="lgrv-sticker" data-sticker={shape} data-note-number={number}
     aria-label={label} title={label} disabled={disabled}
     onClick={event=>{event.stopPropagation();onClick()}}>
-    <svg aria-hidden="true" focusable="false" viewBox="-4 -4 72 72" style={{transform:'rotate('+angle+'deg)'}}>{art}</svg>
+    <StickerArt number={number}/>
   </button>
 }

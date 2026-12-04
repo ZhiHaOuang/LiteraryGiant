@@ -1,0 +1,8 @@
+Lieflat Less AI Tone static rule subset
+Copyright (c) 2026 shiujan
+Source: https://github.com/larashero3-dotcom/lieflat-less-ai-tone
+Commit: 53160078a04926d98de57a233549612d1b89bdc9
+Source file: scripts/detect.py (REGEX_HITS, A/B entries only)
+License: CC BY-NC 4.0; see LICENSE. Commercial licensing requires contacting the upstream author.
+
+LG adaptation: serializes eight rules as JSON and uses them only as optional static hints. No upstream rewrite Skill, model judgment, research thresholds or AI-authorship score is executed. The adapter limits long modifiers to 120 characters, excludes quoted/code/Markdown structural passages, reports scan limits, and binds suggestions to an exact editor snapshot. This subset and derivatives retain the upstream noncommercial terms; they do not relicense unrelated LG files.

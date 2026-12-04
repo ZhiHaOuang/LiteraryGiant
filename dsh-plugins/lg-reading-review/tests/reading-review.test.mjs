@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { reviewNotes } from '../src/review-notes.js'
 import { paragraphs } from '../src/review-text.js'
+import { highlightBands } from '../src/passage-highlights.js'
 
 const source = '潮汐😀\r\n\n海风停了。'
 const id='8b05e654-6fa1-4545-a116-408bece3201c'
@@ -61,4 +62,31 @@ test('each passage gets one sticker, including adjacent, overlapping and paragra
   assert.deepEqual(pieces.find(piece=>piece.text==='甲').ids.sort(),['long','short'])
   assert.deepEqual(pieces.find(piece=>piece.ids.includes('break')).text,'')
   assert.deepEqual(rows.map(row=>row.pieces.map(piece=>piece.text).join('')),['甲乙','丙丁'])
+})
+
+test('each pixel has one highlight, with selection above active and saved notes',()=>{
+  const fragments = [[0,40,1],[10,25,2],[18,32,3],[29,35,3],[45,50,1]]
+    .map(([left,right,tone])=>({left,right,tone,middle:12}))
+  const bands=highlightBands(fragments,16,22)
+  assert.deepEqual(bands.map(b=>[b.left,b.right,b.tone]),[
+    [0,10,'note'],[10,18,'active'],[18,35,'selection'],[35,40,'note'],[45,50,'note'],
+  ])
+  assert.deepEqual(highlightBands(fragments.reverse(),16,22),bands)
+})
+
+test('saved highlights take precedence over suggestions while a new selection stays visible over both',()=>{
+  const bands=highlightBands([[0,20,4],[5,35,5],[10,25,1],[18,22,3]].map(([left,right,tone])=>({left,right,tone,middle:12})),16,22)
+  assert.deepEqual(bands.map(({left,right,tone})=>[left,right,tone]),[
+    [0,5,'suggestion'],[5,10,'active-suggestion'],[10,18,'note'],[18,22,'selection'],[22,25,'note'],[25,35,'active-suggestion'],
+  ])
+})
+
+test('adjoining text runs share a fill and wrapped lines have a visible gap',()=>{
+  const bands=highlightBands([
+    {left:4,right:20,middle:12,tone:3},{left:20,right:48,middle:13,tone:3},
+    {left:6,right:40,middle:31,tone:3},
+  ],20,28)
+  assert.deepEqual(bands.map(b=>[b.left,b.right]),[[4,48],[6,40]])
+  assert.ok(bands[1].top-(bands[0].top+bands[0].height)>=2)
+  assert.deepEqual(highlightBands([],20,28),[])
 })

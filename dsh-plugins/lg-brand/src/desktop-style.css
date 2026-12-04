@@ -1,11 +1,4 @@
 /* LG density on the existing DSH/Claude skin: no replacement controls. */
-body[data-lg-ui][data-dsh-claude-style] {
-  --dsw-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --dsh-claude-font-prose: var(--dsw-font-family);
-  --dsh-claude-font-brand: var(--dsw-font-family);
-  --dsh-claude-font-serif: var(--dsw-font-family);
-}
-
 /* Keep the native menu material, shadows, keyboard navigation and danger ink. */
 body[data-lg-ui] [role="menu"] {
   border-radius: 8px;
@@ -39,18 +32,18 @@ body[data-lg-ui] [data-chat-flow] {
   font-size: var(--dsh-content-font-size, 14px);
 }
 body[data-lg-ui] [data-chat-flow] [data-dsh-claude-part~="markdown"] {
-  font-family: var(--dsw-font-family);
+  font-family: var(--dsh-claude-font-prose, var(--dsw-font-family));
   line-height: calc(22px + var(--dsh-content-font-delta, 0px));
 }
-body[data-lg-ui] [data-chat-flow] [data-dsh-claude-part~="markdown"] p { margin-block: 8px; }
+body[data-lg-ui] [data-chat-flow] [data-dsh-claude-part~="markdown"] p { margin-block: 6px; }
 body[data-lg-ui] [data-chat-flow] [data-dsh-claude-part~="markdown"] :is(h1,h2,h3,h4) {
-  font-family: var(--dsw-font-family);
-  margin-top: 16px;
-  margin-bottom: 8px;
+  font-family: var(--dsh-claude-font-prose, var(--dsw-font-family));
+  margin-top: 12px;
+  margin-bottom: 6px;
 }
-body[data-lg-ui] [data-chat-flow] [data-dsh-claude-part~="markdown"] :is(ul,ol) { margin-block: 8px; }
-body[data-lg-ui] [data-chat-flow] [data-dsh-claude-part~="markdown"] li { margin-block: 3px; }
-body[data-lg-ui] [data-chat-flow] [data-dsh-claude-part~="markdown"] :is(th,td) { padding-block: 8px; }
+body[data-lg-ui] [data-chat-flow] [data-dsh-claude-part~="markdown"] :is(ul,ol) { margin-block: 6px; }
+body[data-lg-ui] [data-chat-flow] [data-dsh-claude-part~="markdown"] li { margin-block: 2px; }
+body[data-lg-ui] [data-chat-flow] [data-dsh-claude-part~="markdown"] :is(th,td) { padding-block: 6px; }
 body[data-lg-ui] [data-message-bubble] {
   border-radius: 10px;
   padding: 8px 12px;
@@ -59,3 +52,9 @@ body[data-lg-ui] [data-message-bubble] {
 }
 body[data-lg-ui] [data-chat-flow] :is([data-dsh-claude-part~="table-scroll"], .md-code-block) { border-radius: 8px; }
 
+/* Reuse DockLayout focus for the two main columns only. Opacity preserves
+   crisp text and pointer/keyboard input without blur or resize animation. */
+body[data-lg-ui] [data-lg-pages] > [data-dockkit-surface] > [data-dockkit-split]
+  > [data-dockkit-host="dock"] > [data-dockkit-pane]:not([data-dockkit-pane-active]) {
+  opacity: 0.7;
+}

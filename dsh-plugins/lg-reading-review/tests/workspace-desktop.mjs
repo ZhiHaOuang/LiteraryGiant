@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {writeFileSync} from 'node:fs'
+import {openSavedNote,selectBook,selectEdition} from './reading-interactions.mjs'
 const {_electron}=await import(process.env.LG_PLAYWRIGHT_MODULE)
 const root=process.env.LG_PAGES_TEST_ROOT
 assert.ok(root?.includes('/LitIsLand/lg-pages-'),'Requires the isolated synthetic two-book fixture')
@@ -12,8 +13,30 @@ try {
  const menu=name=>p.getByRole('menuitem',{name,exact:true})
  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1400,950))
  await p.locator('[data-lg-pages]').waitFor()
- await button('Reading Review').click()
  const ui=p.locator('.lgrv:visible')
+ const appearance=locator=>locator.evaluate(async el=>{
+   getComputedStyle(el).backgroundColor
+   await Promise.allSettled(el.getAnimations().map(animation=>animation.finished))
+   const style=getComputedStyle(el)
+   return {fill:style.backgroundColor,ink:style.color,radius:style.borderRadius,height:style.height}
+ })
+ const dashboardStyle={}
+ for(const theme of ['dark','light']){
+   await app.evaluate(({nativeTheme},theme)=>{nativeTheme.themeSource=theme},theme)
+   await p.emulateMedia({colorScheme:theme})
+   await p.waitForFunction(theme=>document.documentElement.style.colorScheme===theme,theme)
+   await button('Global Dashboard').click()
+   const week=p.getByRole('group',{name:'Statistics time range'}).getByRole('button',{name:'近7天',exact:true})
+   await week.click()
+   dashboardStyle[theme]=await appearance(week)
+   await button('Reading Review').click()
+   const spacing=ui.getByRole('group',{name:'Paragraph spacing'}).getByRole('spinbutton')
+   await spacing.press('ArrowDown')
+   assert.deepEqual(await appearance(spacing),dashboardStyle[theme])
+   await p.mouse.move(8,70)
+   assert.deepEqual(await appearance(spacing),dashboardStyle[theme])
+ }
+ console.log('Dashboard and Reading Review',JSON.stringify(dashboardStyle))
  await ui.getByRole('group',{name:'Book',exact:true}).waitFor()
  assert.equal(await button('文学编辑台').count(),0)
  for(const name of ['Literary Tasks','Author Preferences','Revision Impact','Manuscript Export'])assert.equal(await button(name).count(),0)
@@ -21,13 +44,9 @@ try {
  for(const name of ['Literary Tasks','Author Preferences','Revision Impact','Manuscript Export'])await menu(name).waitFor()
  await p.keyboard.press('Escape')
  const choices=name=>ui.getByRole('group',{name,exact:true})
- await choices('Font size').getByRole('button',{name:'18 px',exact:true}).click()
- const otherBook=choices('Book').getByRole('button').filter({hasNotText:'潮汐来信'}).first()
- await otherBook.click()
- await choices('Book').getByRole('button',{name:await otherBook.textContent(),exact:true,pressed:true}).waitFor()
- const book=choices('Book').getByRole('button',{name:'潮汐来信',exact:true})
- await book.click()
- await choices('Book').getByRole('button',{name:'潮汐来信',exact:true,pressed:true}).waitFor()
+ await choices('Font size').getByRole('spinbutton').press('ArrowUp')
+ await selectBook(p,ui,'雪落山庄')
+ await selectBook(p,ui,'潮汐来信')
  assert.equal(await p.locator('[data-lg-page-title]:visible').textContent(),'Reading Review')
  await ui.locator('.lgrv-list button').first().click()
  await ui.locator('.lgrv-prose').waitFor()
@@ -36,13 +55,16 @@ try {
  await ui.locator('.lgrv-prose p').first().evaluate(e=>{
   const range=document.createRange();range.selectNodeContents(e);const selection=getSelection();selection.removeAllRanges();selection.addRange(range)
  })
- await button('Annotate selection').click()
  const note='Synthetic review '+Date.now()
  await ui.getByLabel('Note',{exact:true}).fill(note)
  await button('Global Dashboard').click()
- assert.ok(await ui.isVisible(),'dirty note prevents replacing its page')
+ await ui.waitFor({state:'hidden'})
+ await button('Reading Review').click()
+ await ui.getByLabel('Note',{exact:true}).waitFor()
+ assert.equal(await ui.getByLabel('Note',{exact:true}).inputValue(),note)
  await button('Save note').click()
  const card=ui.locator('.lgrv-card').filter({hasText:note});await card.waitFor()
+ assert.deepEqual(await appearance(choices('Show notes').getByRole('button',{name:'All notes',exact:true})),dashboardStyle.light)
  await card.getByRole('button',{name:'Resolve',exact:true}).click();await card.getByText('Resolved',{exact:true}).waitFor()
  await card.getByRole('button',{name:'Locate',exact:true}).click()
  assert.ok(await ui.locator('mark.active').count()>0)
@@ -52,9 +74,9 @@ try {
  await ui.getByLabel('Reason for this edit').fill('Verify candidate isolation')
  await button('Preview candidate').click();await button('Confirm save').click()
  await ui.locator('.lgrv-prose').getByText('A synthetic candidate sentence.').waitFor()
- await choices('Version').getByRole('button',{name:/Current manuscript$/}).click()
- await card.waitFor();assert.equal(await ui.locator('.lgrv-prose').innerText(),original)
- await button('Next ›').click();await ui.locator('.lgrv-sheet h3').filter({hasNotText:title}).waitFor()
+ await selectEdition(p,ui,'Current manuscript')
+ await openSavedNote(ui,card);assert.equal(await ui.locator('.lgrv-prose').innerText(),original)
+ await ui.locator('.lgrv-list button').nth(1).click();await ui.locator('.lgrv-sheet h3').filter({hasNotText:title}).waitFor()
  await button('Global Dashboard').click({button:'right'});await menu('打开方式').hover();await menu('分栏打开').click()
  await p.locator('[data-lg-page-title]').filter({hasText:'Global Dashboard'}).waitFor()
  assert.equal(await p.locator('[data-lg-page]').count(),2)
@@ -78,7 +100,7 @@ try {
  await p.screenshot({path:root+'/round4/workspace-dark.png'})
  assert.ok(await p.locator('[data-lg-pages]').evaluate(e=>e.scrollWidth<=e.clientWidth+1))
  assert.deepEqual(errors,[])
- writeFileSync(root+'/round4/workspace-result.json',JSON.stringify({hiddenSecondaryEntries:true,englishReview:true,versionedNotes:true,candidateIsolation:true,dirtyNoteProtected:true,splitClose:true,menuMetrics:menus,headers,darkNarrow:true,errors},null,2))
- console.log('PASS workspace: native More, English reader, notes, candidate save, dirty-page lock, split close, menus, dark/narrow')
+ writeFileSync(root+'/round4/workspace-result.json',JSON.stringify({hiddenSecondaryEntries:true,englishReview:true,versionedNotes:true,candidateIsolation:true,restoredNoteDraft:true,splitClose:true,menuMetrics:menus,headers,darkNarrow:true,errors},null,2))
+ console.log('PASS workspace: native More, English reader, notes, candidate save, draft restoration, split close, menus, dark/narrow')
 } catch(e){if(p)await p.screenshot({path:root+'/round4/workspace-failure.png'});throw e}
 finally{await app.close()}
