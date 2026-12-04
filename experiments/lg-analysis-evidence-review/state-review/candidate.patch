@@ -1,0 +1,11 @@
+diff --git a/dsh-plugins/lg-agent-teams/presets/prompts/closed-check.md b/dsh-plugins/lg-agent-teams/presets/prompts/closed-check.md
+index ff03c63..4c03852 100644
+--- a/dsh-plugins/lg-agent-teams/presets/prompts/closed-check.md
++++ b/dsh-plugins/lg-agent-teams/presets/prompts/closed-check.md
+@@ -3,3 +3,5 @@
+ 用 lg_analysis_submit 提交 summary、findings、unknowns。summary 给作者一至三句判断和依据。findings 只列实际相斥的事实，并引用两侧依据；排除的疑点无需列出。先检验普通读法能否成立。两句可自洽，且没有原文指出它们相斥时，findings 和 unknowns 都交空数组。只有原文支持两种读法、一种冲突而另一种可自洽时，才将决定结论的缺口写入 unknowns；这种疑点不计入 findings。未交代的生活过渡和假设的第三种情节无需列举。确有问题和仍有未知可以并存。提交成功即结束。
+ 
+ 提交前核对 summary 和两个数组：若指出了两处具体原句，且是否冲突就取决于第二句所指的人、事件或时点，则把那一个未定的联系列入 unknowns。写得出一种自洽的可能性，仍需保留另一种同样有原文依据的读法。若原文已经明确是不同场合，直接放行。
++
++把提交的判据落到一次可复核的比较：从原文确定前一个动作使哪一个人或物进入什么状态，再确定后一个动作需要什么前提；数量按同一单位实际算出，排序按明写的顺序实际排出。日常物理后果可以作为依据（例如动作要求物体仍可用），不以作者没有重复说明状态变化为由放行，也不虚构修复或替换。反过来，缺少决定能否比较的身份、零点或时刻，只能报缺口。先得出这项比较，再写 summary；核实 findings、unknowns 与这个判断能同时成立。引文分别定位改变状态和需要该状态的句子。
+\ No newline at end of file

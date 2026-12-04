@@ -1,0 +1,26 @@
+{
+  "revision": "dev-ab-v1",
+  "split": "dev",
+  "selector": "preassigned from the visible task only",
+  "provider": "deepseek-account",
+  "model": "deepseek-flash",
+  "reasoning": "off",
+  "httpRetries": 0,
+  "maxOutput": 6000,
+  "maxRequestsPerOutput": 3,
+  "maxRequests": 54,
+  "trialOrder": "alternate AB and BA for successive frozen dev packets",
+  "commonPromptFile": "dsh-plugins/lg-agent-teams/presets/prompts/analysis.md",
+  "specialist": {
+    "style": "逐段判断比较在句中起什么作用。先找实际被描写的本体和借来呈现它的喻体，再判断能否指出二者共享的具体特征。留意假设、举例、同类辨认与猜测等普通用法。报告时说清本体、喻体和联系，用该段最能看出比较关系的原句作第一条证据。",
+    "narrative": "先定位目标章的具体断言，标清谁在叙述、谁在说或猜，以及事件发生在何时。将断言和获准的设定或视角依据对照，确认两者确实无法同时成立再报告。回忆、传闻和有来源的推测要按说话人的认知理解。第一条引文保留能定位冲突的动作或断言；另外的依据可随后引用。",
+    "clue": "站在读到此处的读者位置，优先挑值得日后回看的具体动作、物件或言语。为每处细节指出原文的异常之处，分别交代它能支持的推测和目前仍说不准的地方。如果一种日常解释仍成立，保留这种可能。先给原文短引，再说明为什么值得记住，不提前替作者解谜。"
+  },
+  "rules": [
+    "同一成员预设、上下文工具、校验器与资料路径。A 保持原提示词；B 在成员系统说明后追加对应专项提示。",
+    "每份首次提交失败且收到校验反馈，才允许第三次真实请求；无 HTTP 自动重试、无付费主 Agent 或裁判。",
+    "调试集每组逐题运行一次。缺失、错误、首提和修正分别计量；不因答得差重抽。",
+    "中文用冻结定位评分并人工复核替代引文及解释；英文只做匿名审读。费用无确切账单时只报告用量。",
+    "结果分任务解释，先看误报、漏报、语义与交付，再看每份交付的资源消耗。调试结果为探索性，不在本预算中开启保留集。"
+  ]
+}

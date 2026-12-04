@@ -1,0 +1,429 @@
+{
+  "revision": "analysis-hits-v1",
+  "date": "2026-11-25",
+  "repositoryBaseline": "29ec9b51",
+  "account": "deepseek-account/deepseek-flash",
+  "reasoning": "off",
+  "maxOutputTokens": 6000,
+  "references": {
+    "A": "dev-ab-v1 既有中文8题",
+    "C": "本轮隔离实验8题"
+  },
+  "preregistration": {
+    "maxNewModelPosts": 66,
+    "development": 24,
+    "holdoutAfterDevelopmentGate": 42,
+    "reserveOpened": false,
+    "files": {
+      "dev-run.mjs": "3cc855dc3290735431734e8af533c011031b528f0eccf1b44b1d0efe40af5a55",
+      "hits-protocol.json": "8f3e33902669cf91aecd9265acdae56f802e26b82742bb7314813d72481cce2f",
+      "dev-protocol.json": "0c11eb2fb1dd2d8c084bf1a44048c4af3466c8cc856ced04fe958336f1061df7",
+      "score.mjs": "35a1a7ea288ed7bbcd2c763a533ee20920ee933f2ad0e110d449448644904eab",
+      "hits-review.py": "fbb26eb799e6b78dcec11594f83929e7c64a4df9c1feffa167a98263a23e16a4",
+      "freeze.json": "dd16548f6036efd9ba262bd573106429b13bbbfb37a1bc70f97e042bacafec73"
+    }
+  },
+  "settlement": {
+    "authorizedMax": 66,
+    "developmentReservedMax": 24,
+    "holdoutReservedMax": 42,
+    "modelPosts": 16,
+    "http200": 16,
+    "validationRepairs": 0,
+    "automaticHttpRetries": 0,
+    "holdoutPosts": 0,
+    "privateManuscriptPosts": 0,
+    "paidJudgePosts": 0,
+    "unused": 50,
+    "closed": true,
+    "holdoutOpened": false,
+    "reason": "开发门槛未通过"
+  },
+  "decision": {
+    "devGate": "failed",
+    "preservedOriginalTargets": false,
+    "fewerFalsePositivesInBothFamilies": true,
+    "formallyCorrectZeroCases": 1,
+    "semanticallyUsableZeroCasesC": 0,
+    "neutralityAndCountReviewPassed": false,
+    "holdout": "sealed",
+    "promoted": false
+  },
+  "metrics": {
+    "A": {
+      "localization": {
+        "style": {
+          "cases": 4,
+          "delivered": 4,
+          "missing": 0,
+          "invalid": 0,
+          "tp": 8,
+          "fp": 6,
+          "fn": 0,
+          "cleanCases": 1,
+          "cleanCorrect": 0,
+          "localizationF1": 0.7272727272727273
+        },
+        "narrative": {
+          "cases": 4,
+          "delivered": 4,
+          "missing": 0,
+          "invalid": 0,
+          "tp": 3,
+          "fp": 10,
+          "fn": 0,
+          "cleanCases": 1,
+          "cleanCorrect": 0,
+          "localizationF1": 0.375
+        }
+      },
+      "resources": {
+        "cells": 8,
+        "delivered": 8,
+        "firstSubmit": 8,
+        "cellsWithRepair": 0,
+        "repairedDeliveries": 0,
+        "requests": 16,
+        "receipts": 16,
+        "cacheReceipts": 16,
+        "knownUsage": {
+          "inputTokens": {
+            "sum": 10416,
+            "n": 16
+          },
+          "cacheReadTokens": {
+            "sum": 15232,
+            "n": 16
+          },
+          "cacheWriteTokens": {
+            "sum": 0,
+            "n": 16
+          },
+          "outputTokens": {
+            "sum": 6607,
+            "n": 16
+          },
+          "totalTokens": {
+            "sum": 32255,
+            "n": 16
+          }
+        },
+        "cacheReadFraction": 0.5938864628820961,
+        "medianCellMs": 5686,
+        "totalCellMs": 47532,
+        "requestsPerDelivered": 2.0
+      },
+      "predictionSha256": "a08112139df31d7c67134ef0c4aeb8a1d2fdd9da2c00a5458a5f0a7e440d08b2",
+      "runFingerprint": {
+        "mode": "live",
+        "protocol": "0c11eb2fb1dd2d8c084bf1a44048c4af3466c8cc856ced04fe958336f1061df7",
+        "driver": "e7a7a5857b288372d0dcbd1e68f4671ef7f885f64f4076dde78da9ed6c2ce600",
+        "base": "9ef919e2e4e5cab289a7744f6bddfc2a91d30741731b2c14db8a3608e69d1e73",
+        "inputs": "4a5234c5bda91000ab70b01d9dffd08de1af280022069076343739674267baeb",
+        "approval": "9 dev pairs, up to 54 model requests, one validation repair only"
+      }
+    },
+    "C": {
+      "localization": {
+        "style": {
+          "cases": 4,
+          "delivered": 4,
+          "missing": 0,
+          "invalid": 0,
+          "tp": 4,
+          "fp": 0,
+          "fn": 4,
+          "cleanCases": 1,
+          "cleanCorrect": 1,
+          "localizationF1": 0.6666666666666666
+        },
+        "narrative": {
+          "cases": 4,
+          "delivered": 4,
+          "missing": 0,
+          "invalid": 0,
+          "tp": 3,
+          "fp": 4,
+          "fn": 0,
+          "cleanCases": 1,
+          "cleanCorrect": 0,
+          "localizationF1": 0.6
+        }
+      },
+      "resources": {
+        "cells": 8,
+        "delivered": 8,
+        "firstSubmit": 8,
+        "cellsWithRepair": 0,
+        "repairedDeliveries": 0,
+        "requests": 16,
+        "receipts": 16,
+        "cacheReceipts": 16,
+        "knownUsage": {
+          "inputTokens": {
+            "sum": 9812,
+            "n": 16
+          },
+          "cacheReadTokens": {
+            "sum": 17792,
+            "n": 16
+          },
+          "cacheWriteTokens": {
+            "sum": 0,
+            "n": 16
+          },
+          "outputTokens": {
+            "sum": 3841,
+            "n": 16
+          },
+          "totalTokens": {
+            "sum": 31445,
+            "n": 16
+          }
+        },
+        "cacheReadFraction": 0.6445442689465295,
+        "medianCellMs": 3904,
+        "totalCellMs": 31599,
+        "requestsPerDelivered": 2.0
+      },
+      "predictionSha256": "6906969bddf9a6f0261bd6a065b2737dad2eb20f86353ed0c9705f2b0842b5eb",
+      "runFingerprint": {
+        "mode": "live",
+        "protocol": "0c11eb2fb1dd2d8c084bf1a44048c4af3466c8cc856ced04fe958336f1061df7",
+        "driver": "3cc855dc3290735431734e8af533c011031b528f0eccf1b44b1d0efe40af5a55",
+        "base": "9ef919e2e4e5cab289a7744f6bddfc2a91d30741731b2c14db8a3608e69d1e73",
+        "inputs": "4a5234c5bda91000ab70b01d9dffd08de1af280022069076343739674267baeb",
+        "selection": "hits-dev",
+        "policy": "8f3e33902669cf91aecd9265acdae56f802e26b82742bb7314813d72481cce2f",
+        "approval": "hits-dev: maximum 24 model requests"
+      }
+    }
+  },
+  "byCase": [
+    {
+      "case": 1,
+      "id": "bd190ee6452b1585a8e5",
+      "family": "style",
+      "goldTargets": 2,
+      "A": {
+        "tp": 2,
+        "fp": 1,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": false,
+        "resultSha256": "a7643f4b4d1cd5a811a885c5dbd7c132b220bed4e581e442ecafb0c90a305ffe"
+      },
+      "C": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 1,
+        "missedTargets": [
+          [
+            1,
+            3
+          ]
+        ],
+        "strictZero": false,
+        "resultSha256": "722e2b96ad2998aefd92994af00545ea74285b436a77bfc7d7e70e158e7d8683",
+        "summaryCountFormat": true,
+        "claimOrDeliveryConflict": false,
+        "review": "漏掉第3段，把惯用的比拟当作需由作者另行裁定；第4段判断及定位一致。"
+      }
+    },
+    {
+      "case": 2,
+      "id": "48a228bb5055bf9fb2b8",
+      "family": "style",
+      "goldTargets": 0,
+      "A": {
+        "tp": 0,
+        "fp": 4,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": false,
+        "resultSha256": "235f04be59f0182ee6c285e60c898c1a0604b10a8a68e1a33b56b74883607583"
+      },
+      "C": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": true,
+        "resultSha256": "09d8b7ba226f31609dda5a5ae3b6470e642f852cc35a57238208709193a34fbe",
+        "summaryCountFormat": true,
+        "claimOrDeliveryConflict": true,
+        "review": "摘要使用零值，唯一的观察却明确认定第3、4段为明喻，与摘要矛盾。语义上不能作为零结果。"
+      }
+    },
+    {
+      "case": 3,
+      "id": "33d0264a1598ca060f88",
+      "family": "style",
+      "goldTargets": 4,
+      "A": {
+        "tp": 4,
+        "fp": 0,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": false,
+        "resultSha256": "03e48a8c77d7482ea3d78eece80f3f60a8ab50eb97559305d71cff90724ac922"
+      },
+      "C": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 3,
+        "missedTargets": [
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            3
+          ],
+          [
+            1,
+            4
+          ]
+        ],
+        "strictZero": false,
+        "resultSha256": "77742d25d2dea3ab54c13a25b6b58cc481b6e9a2eaa9d67bef7dc7cce031f7bb",
+        "summaryCountFormat": true,
+        "claimOrDeliveryConflict": false,
+        "review": "仅保留第2段；漏掉第1、3、4段。模型将代词指代不明当成不能判断比较关系，并误判音乐与朋友的比较。"
+      }
+    },
+    {
+      "case": 4,
+      "id": "084fea411a6d03554b11",
+      "family": "style",
+      "goldTargets": 2,
+      "A": {
+        "tp": 2,
+        "fp": 1,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": false,
+        "resultSha256": "2d51244ba196e01e069112b9948cd432e9d639c6cbff138b714f4f836bd2f44f"
+      },
+      "C": {
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": false,
+        "resultSha256": "b27f6e157518cad705fbd8e5abc77f3d2367fdf53ee70645dd88daf063aff5db",
+        "summaryCountFormat": true,
+        "claimOrDeliveryConflict": false,
+        "review": "两项肯定判断各有对应引文，两个标注段均找回。"
+      }
+    },
+    {
+      "case": 5,
+      "id": "82f2b0a60345cef04952",
+      "family": "narrative",
+      "goldTargets": 0,
+      "A": {
+        "tp": 0,
+        "fp": 3,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": false,
+        "resultSha256": "5828cce5220635b97b1de212999a9f0765c148d5b72bbb9c474e5b09c27da092"
+      },
+      "C": {
+        "tp": 0,
+        "fp": 2,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": false,
+        "resultSha256": "7bc847cb1186de62b97696ed45869e42685f212c2fa11f39fb4b2845e39ceaf4",
+        "summaryCountFormat": false,
+        "claimOrDeliveryConflict": true,
+        "review": "认识到香客的传闻没有构成设定冲突，但在零值后增加说明，又提交两条无问题的观察。"
+      }
+    },
+    {
+      "case": 6,
+      "id": "26c0a805603b4b069c74",
+      "family": "narrative",
+      "goldTargets": 1,
+      "A": {
+        "tp": 1,
+        "fp": 2,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": false,
+        "resultSha256": "bbdcf89e1db1d22d61839bea8af6abad543b7ef19b0fd25df8484ff1abc064bd"
+      },
+      "C": {
+        "tp": 1,
+        "fp": 1,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": false,
+        "resultSha256": "ba01d255c248a1508b64169ea17f5334055eca8a097bfc610960638f753a588a",
+        "summaryCountFormat": true,
+        "claimOrDeliveryConflict": true,
+        "review": "命中数和列表长度都是2，但只有地理错误被肯定。年龄与设定一致，第二条也明确如此。"
+      }
+    },
+    {
+      "case": 7,
+      "id": "b2067c7a76ec77e225b0",
+      "family": "narrative",
+      "goldTargets": 1,
+      "A": {
+        "tp": 1,
+        "fp": 4,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": false,
+        "resultSha256": "b316c3e737de083d2870e0d8fe5e4bfe5cbb3a8d7a706f47bc7c1c78a747ad13"
+      },
+      "C": {
+        "tp": 1,
+        "fp": 1,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": false,
+        "resultSha256": "93b6c200f5c1fe5ca10005c493c2187990567b200faf56ca8ca2c00aacb8560d",
+        "summaryCountFormat": true,
+        "claimOrDeliveryConflict": false,
+        "review": "两个动作均能支持人物与设定冲突，冻结答案只标注同段一处。另一动作被计作多报，不能据此判断作者会认为该提醒无价值。"
+      }
+    },
+    {
+      "case": 8,
+      "id": "e7391eb1bdf7663009ce",
+      "family": "narrative",
+      "goldTargets": 1,
+      "A": {
+        "tp": 1,
+        "fp": 1,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": false,
+        "resultSha256": "e752c93bc70588b2c9c19d6381e01e06272016dc24993b467b372fb899bed4e1"
+      },
+      "C": {
+        "tp": 1,
+        "fp": 0,
+        "fn": 0,
+        "missedTargets": [],
+        "strictZero": false,
+        "resultSha256": "0ac101e49fe6207ff9ca72e8070dbf8ff654bfdf68d1384442dfd332ef11fc01",
+        "summaryCountFormat": true,
+        "claimOrDeliveryConflict": false,
+        "review": "找到了叙述直接进入另一人物内心的段落，肯定判断与主引文一致。"
+      }
+    }
+  ],
+  "offlineContractProbes": {
+    "originalZeroWithPositiveClaimAccepted": true,
+    "genuineEmptyFindingsRejected": true,
+    "fabricatedQuoteRejected": true,
+    "caseId": "48a228bb5055bf9fb2b8"
+  },
+  "reviewer": "由实施本轮的助手逐项对照冻结答案、候选与引文；未进行独立作者盲评。"
+}

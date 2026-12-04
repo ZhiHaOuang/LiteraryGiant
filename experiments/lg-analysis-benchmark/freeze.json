@@ -1,0 +1,25 @@
+{
+  "sources": {
+    "ChineseSimile": "ad4ccc3b8e0cfa4337b178ef6c155ed9f3c7be70",
+    "narrative-bench": "4a22d8450edcd1905c9e296f7ef7a313c6b5ee01",
+    "BMDS": "d2825fc8ad25657e0385de716ec92e934b54e597"
+  },
+  "files": {
+    "dev.inputs.jsonl": {
+      "sha256": "4a5234c5bda91000ab70b01d9dffd08de1af280022069076343739674267baeb",
+      "cases": 9
+    },
+    "dev.keys.jsonl": {
+      "sha256": "46d2d1d70962b8b73db0bfb53fe04c8db91258aa9b6addd5c8130969e7f1f455",
+      "cases": 9
+    },
+    "reserve.inputs.jsonl": {
+      "sha256": "45c7252f110523166344442243e64d892dac407c1ecb5e8651252ab3600e84c7",
+      "cases": 8
+    },
+    "reserve.keys.jsonl": {
+      "sha256": "014cf5a303a1e60087f7320af54471a6edbc9bbeedda8454209c7bb7f6694688",
+      "cases": 8
+    }
+  }
+}

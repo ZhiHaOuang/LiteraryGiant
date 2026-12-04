@@ -1,0 +1,210 @@
+[
+  {
+    "item": "Q1",
+    "arm": "G",
+    "selected": [
+      "C7",
+      "C3",
+      "C5"
+    ],
+    "gold": "C5",
+    "rank": 3,
+    "exactQuoteInSelectedLine": [
+      true,
+      false,
+      false
+    ],
+    "delivered": true,
+    "requests": 1,
+    "toolCalls": [],
+    "usage": {
+      "inputTokens": 9881,
+      "outputTokens": 502,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "totalTokens": 10383
+    }
+  },
+  {
+    "item": "Q1",
+    "arm": "S",
+    "selected": [
+      "C7",
+      "C3",
+      "C6"
+    ],
+    "gold": "C5",
+    "rank": null,
+    "exactQuoteInSelectedLine": [
+      true,
+      true,
+      false
+    ],
+    "delivered": true,
+    "requests": 1,
+    "toolCalls": [],
+    "usage": {
+      "inputTokens": 9971,
+      "outputTokens": 576,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "totalTokens": 10547
+    }
+  },
+  {
+    "item": "Q2",
+    "arm": "G",
+    "selected": [
+      "C5",
+      "C3",
+      "C7"
+    ],
+    "gold": "C7",
+    "rank": 3,
+    "exactQuoteInSelectedLine": [
+      true,
+      true,
+      true
+    ],
+    "delivered": true,
+    "requests": 1,
+    "toolCalls": [],
+    "usage": {
+      "inputTokens": 1730,
+      "outputTokens": 290,
+      "cacheReadTokens": 8704,
+      "cacheWriteTokens": 0,
+      "totalTokens": 10724
+    }
+  },
+  {
+    "item": "Q2",
+    "arm": "S",
+    "selected": [
+      "C3",
+      "C5",
+      "C7"
+    ],
+    "gold": "C7",
+    "rank": 3,
+    "exactQuoteInSelectedLine": [
+      true,
+      true,
+      true
+    ],
+    "delivered": true,
+    "requests": 1,
+    "toolCalls": [],
+    "usage": {
+      "inputTokens": 1692,
+      "outputTokens": 353,
+      "cacheReadTokens": 8832,
+      "cacheWriteTokens": 0,
+      "totalTokens": 10877
+    }
+  },
+  {
+    "item": "Q3",
+    "arm": "G",
+    "selected": [
+      "C4",
+      "C1",
+      "C5"
+    ],
+    "gold": "C4",
+    "rank": 1,
+    "exactQuoteInSelectedLine": [
+      true,
+      true,
+      true
+    ],
+    "delivered": true,
+    "requests": 1,
+    "toolCalls": [],
+    "usage": {
+      "inputTokens": 1018,
+      "outputTokens": 319,
+      "cacheReadTokens": 8704,
+      "cacheWriteTokens": 0,
+      "totalTokens": 10041
+    }
+  },
+  {
+    "item": "Q3",
+    "arm": "S",
+    "selected": [
+      "C4",
+      "C1",
+      "C7"
+    ],
+    "gold": "C4",
+    "rank": 1,
+    "exactQuoteInSelectedLine": [
+      true,
+      true,
+      true
+    ],
+    "delivered": true,
+    "requests": 1,
+    "toolCalls": [],
+    "usage": {
+      "inputTokens": 980,
+      "outputTokens": 291,
+      "cacheReadTokens": 8832,
+      "cacheWriteTokens": 0,
+      "totalTokens": 10103
+    }
+  },
+  {
+    "item": "Q4",
+    "arm": "G",
+    "selected": [
+      "C3",
+      "C2",
+      "C4"
+    ],
+    "gold": "C7",
+    "rank": null,
+    "exactQuoteInSelectedLine": [
+      true,
+      true,
+      false
+    ],
+    "delivered": true,
+    "requests": 1,
+    "toolCalls": [],
+    "usage": {
+      "inputTokens": 1317,
+      "outputTokens": 383,
+      "cacheReadTokens": 8704,
+      "cacheWriteTokens": 0,
+      "totalTokens": 10404
+    }
+  },
+  {
+    "item": "Q4",
+    "arm": "S",
+    "selected": [
+      "C3",
+      "C6",
+      "C4"
+    ],
+    "gold": "C7",
+    "rank": null,
+    "exactQuoteInSelectedLine": [
+      false,
+      true,
+      true
+    ],
+    "delivered": true,
+    "requests": 1,
+    "toolCalls": [],
+    "usage": {
+      "inputTokens": 1279,
+      "outputTokens": 497,
+      "cacheReadTokens": 8832,
+      "cacheWriteTokens": 0,
+      "totalTokens": 10608
+    }
+  }
+]

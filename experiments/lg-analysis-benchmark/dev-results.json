@@ -1,0 +1,702 @@
+{
+  "experiment": "lg-analysis / dev-ab-v1",
+  "date": "2026-11-25",
+  "repositoryBaseline": "29ec9b51",
+  "node": "v24.22.1",
+  "accountRoute": "deepseek-account/deepseek-flash",
+  "quota": 54,
+  "messagesPost": 38,
+  "responses200": 38,
+  "automaticHttpRetries": 0,
+  "reserveModelRequests": 0,
+  "privateManuscriptModelRequests": 0,
+  "wireUsage": {
+    "A": {
+      "all": {
+        "cells": 9,
+        "delivered": 9,
+        "firstSubmit": 8,
+        "cellsWithRepair": 1,
+        "repairedDeliveries": 1,
+        "requests": 19,
+        "receipts": 19,
+        "cacheReceipts": 19,
+        "knownUsage": {
+          "inputTokens": {
+            "sum": 23152,
+            "n": 19
+          },
+          "cacheReadTokens": {
+            "sum": 31616,
+            "n": 19
+          },
+          "cacheWriteTokens": {
+            "sum": 0,
+            "n": 19
+          },
+          "outputTokens": {
+            "sum": 9413,
+            "n": 19
+          },
+          "totalTokens": {
+            "sum": 64181,
+            "n": 19
+          }
+        },
+        "cacheReadFraction": 0.5772713993572889,
+        "medianCellMs": 5814,
+        "totalCellMs": 63767,
+        "requestsPerDelivered": 2.111111111111111
+      },
+      "byFamily": {
+        "style": {
+          "cells": 4,
+          "delivered": 4,
+          "firstSubmit": 4,
+          "cellsWithRepair": 0,
+          "repairedDeliveries": 0,
+          "requests": 8,
+          "receipts": 8,
+          "cacheReceipts": 8,
+          "knownUsage": {
+            "inputTokens": {
+              "sum": 4921,
+              "n": 8
+            },
+            "cacheReadTokens": {
+              "sum": 7424,
+              "n": 8
+            },
+            "cacheWriteTokens": {
+              "sum": 0,
+              "n": 8
+            },
+            "outputTokens": {
+              "sum": 3460,
+              "n": 8
+            },
+            "totalTokens": {
+              "sum": 15805,
+              "n": 8
+            }
+          },
+          "cacheReadFraction": 0.6013770757391657,
+          "medianCellMs": 6016,
+          "totalCellMs": 25523,
+          "requestsPerDelivered": 2.0
+        },
+        "narrative": {
+          "cells": 4,
+          "delivered": 4,
+          "firstSubmit": 4,
+          "cellsWithRepair": 0,
+          "repairedDeliveries": 0,
+          "requests": 8,
+          "receipts": 8,
+          "cacheReceipts": 8,
+          "knownUsage": {
+            "inputTokens": {
+              "sum": 5495,
+              "n": 8
+            },
+            "cacheReadTokens": {
+              "sum": 7808,
+              "n": 8
+            },
+            "cacheWriteTokens": {
+              "sum": 0,
+              "n": 8
+            },
+            "outputTokens": {
+              "sum": 3147,
+              "n": 8
+            },
+            "totalTokens": {
+              "sum": 16450,
+              "n": 8
+            }
+          },
+          "cacheReadFraction": 0.5869352777568969,
+          "medianCellMs": 5260,
+          "totalCellMs": 22009,
+          "requestsPerDelivered": 2.0
+        },
+        "clue": {
+          "cells": 1,
+          "delivered": 1,
+          "firstSubmit": 0,
+          "cellsWithRepair": 1,
+          "repairedDeliveries": 1,
+          "requests": 3,
+          "receipts": 3,
+          "cacheReceipts": 3,
+          "knownUsage": {
+            "inputTokens": {
+              "sum": 12736,
+              "n": 3
+            },
+            "cacheReadTokens": {
+              "sum": 16384,
+              "n": 3
+            },
+            "cacheWriteTokens": {
+              "sum": 0,
+              "n": 3
+            },
+            "outputTokens": {
+              "sum": 2806,
+              "n": 3
+            },
+            "totalTokens": {
+              "sum": 31926,
+              "n": 3
+            }
+          },
+          "cacheReadFraction": 0.5626373626373626,
+          "medianCellMs": 16235,
+          "totalCellMs": 16235,
+          "requestsPerDelivered": 3.0
+        }
+      }
+    },
+    "B": {
+      "all": {
+        "cells": 9,
+        "delivered": 9,
+        "firstSubmit": 8,
+        "cellsWithRepair": 1,
+        "repairedDeliveries": 1,
+        "requests": 19,
+        "receipts": 19,
+        "cacheReceipts": 19,
+        "knownUsage": {
+          "inputTokens": {
+            "sum": 24345,
+            "n": 19
+          },
+          "cacheReadTokens": {
+            "sum": 31744,
+            "n": 19
+          },
+          "cacheWriteTokens": {
+            "sum": 0,
+            "n": 19
+          },
+          "outputTokens": {
+            "sum": 8579,
+            "n": 19
+          },
+          "totalTokens": {
+            "sum": 64668,
+            "n": 19
+          }
+        },
+        "cacheReadFraction": 0.5659576744103122,
+        "medianCellMs": 5046,
+        "totalCellMs": 56416,
+        "requestsPerDelivered": 2.111111111111111
+      },
+      "byFamily": {
+        "style": {
+          "cells": 4,
+          "delivered": 4,
+          "firstSubmit": 4,
+          "cellsWithRepair": 0,
+          "repairedDeliveries": 0,
+          "requests": 8,
+          "receipts": 8,
+          "cacheReceipts": 8,
+          "knownUsage": {
+            "inputTokens": {
+              "sum": 4836,
+              "n": 8
+            },
+            "cacheReadTokens": {
+              "sum": 8064,
+              "n": 8
+            },
+            "cacheWriteTokens": {
+              "sum": 0,
+              "n": 8
+            },
+            "outputTokens": {
+              "sum": 3338,
+              "n": 8
+            },
+            "totalTokens": {
+              "sum": 16238,
+              "n": 8
+            }
+          },
+          "cacheReadFraction": 0.6251162790697674,
+          "medianCellMs": 5048,
+          "totalCellMs": 21512,
+          "requestsPerDelivered": 2.0
+        },
+        "narrative": {
+          "cells": 4,
+          "delivered": 4,
+          "firstSubmit": 4,
+          "cellsWithRepair": 0,
+          "repairedDeliveries": 0,
+          "requests": 8,
+          "receipts": 8,
+          "cacheReceipts": 8,
+          "knownUsage": {
+            "inputTokens": {
+              "sum": 6229,
+              "n": 8
+            },
+            "cacheReadTokens": {
+              "sum": 7680,
+              "n": 8
+            },
+            "cacheWriteTokens": {
+              "sum": 0,
+              "n": 8
+            },
+            "outputTokens": {
+              "sum": 2609,
+              "n": 8
+            },
+            "totalTokens": {
+              "sum": 16518,
+              "n": 8
+            }
+          },
+          "cacheReadFraction": 0.5521604716370695,
+          "medianCellMs": 4594,
+          "totalCellMs": 18369,
+          "requestsPerDelivered": 2.0
+        },
+        "clue": {
+          "cells": 1,
+          "delivered": 1,
+          "firstSubmit": 0,
+          "cellsWithRepair": 1,
+          "repairedDeliveries": 1,
+          "requests": 3,
+          "receipts": 3,
+          "cacheReceipts": 3,
+          "knownUsage": {
+            "inputTokens": {
+              "sum": 13280,
+              "n": 3
+            },
+            "cacheReadTokens": {
+              "sum": 16000,
+              "n": 3
+            },
+            "cacheWriteTokens": {
+              "sum": 0,
+              "n": 3
+            },
+            "outputTokens": {
+              "sum": 2632,
+              "n": 3
+            },
+            "totalTokens": {
+              "sum": 31912,
+              "n": 3
+            }
+          },
+          "cacheReadFraction": 0.546448087431694,
+          "medianCellMs": 16535,
+          "totalCellMs": 16535,
+          "requestsPerDelivered": 3.0
+        }
+      }
+    }
+  },
+  "frozenScores": {
+    "A": {
+      "style": {
+        "cases": 4,
+        "delivered": 4,
+        "missing": 0,
+        "invalid": 0,
+        "tp": 8,
+        "fp": 6,
+        "fn": 0,
+        "cleanCases": 1,
+        "cleanCorrect": 0,
+        "localizationF1": 0.7272727272727273
+      },
+      "narrative": {
+        "cases": 4,
+        "delivered": 4,
+        "missing": 0,
+        "invalid": 0,
+        "tp": 3,
+        "fp": 10,
+        "fn": 0,
+        "cleanCases": 1,
+        "cleanCorrect": 0,
+        "localizationF1": 0.375
+      },
+      "clue": {
+        "cases": 1,
+        "delivered": 1,
+        "missing": 0,
+        "invalid": 0
+      }
+    },
+    "B": {
+      "style": {
+        "cases": 4,
+        "delivered": 4,
+        "missing": 0,
+        "invalid": 0,
+        "tp": 8,
+        "fp": 9,
+        "fn": 0,
+        "cleanCases": 1,
+        "cleanCorrect": 0,
+        "localizationF1": 0.64
+      },
+      "narrative": {
+        "cases": 4,
+        "delivered": 4,
+        "missing": 0,
+        "invalid": 0,
+        "tp": 3,
+        "fp": 4,
+        "fn": 0,
+        "cleanCases": 1,
+        "cleanCorrect": 0,
+        "localizationF1": 0.6
+      },
+      "clue": {
+        "cases": 1,
+        "delivered": 1,
+        "missing": 0,
+        "invalid": 0
+      }
+    }
+  },
+  "perCell": [
+    {
+      "case": 1,
+      "id": "bd190ee6452b1585a8e5",
+      "arm": "A",
+      "family": "style",
+      "findings": 3,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 809,
+      "elapsedMs": 5814,
+      "tp": 2,
+      "fp": 1,
+      "fn": 0
+    },
+    {
+      "case": 1,
+      "id": "bd190ee6452b1585a8e5",
+      "arm": "B",
+      "family": "style",
+      "findings": 4,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 829,
+      "elapsedMs": 5046,
+      "tp": 2,
+      "fp": 2,
+      "fn": 0
+    },
+    {
+      "case": 2,
+      "id": "48a228bb5055bf9fb2b8",
+      "arm": "A",
+      "family": "style",
+      "findings": 4,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 852,
+      "elapsedMs": 6217,
+      "tp": 0,
+      "fp": 4,
+      "fn": 0
+    },
+    {
+      "case": 2,
+      "id": "48a228bb5055bf9fb2b8",
+      "arm": "B",
+      "family": "style",
+      "findings": 4,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 691,
+      "elapsedMs": 4897,
+      "tp": 0,
+      "fp": 4,
+      "fn": 0
+    },
+    {
+      "case": 3,
+      "id": "33d0264a1598ca060f88",
+      "arm": "A",
+      "family": "style",
+      "findings": 4,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 1125,
+      "elapsedMs": 8591,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0
+    },
+    {
+      "case": 3,
+      "id": "33d0264a1598ca060f88",
+      "arm": "B",
+      "family": "style",
+      "findings": 4,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 1007,
+      "elapsedMs": 6520,
+      "tp": 4,
+      "fp": 0,
+      "fn": 0
+    },
+    {
+      "case": 4,
+      "id": "084fea411a6d03554b11",
+      "arm": "A",
+      "family": "style",
+      "findings": 3,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 674,
+      "elapsedMs": 4901,
+      "tp": 2,
+      "fp": 1,
+      "fn": 0
+    },
+    {
+      "case": 4,
+      "id": "084fea411a6d03554b11",
+      "arm": "B",
+      "family": "style",
+      "findings": 5,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 811,
+      "elapsedMs": 5049,
+      "tp": 2,
+      "fp": 3,
+      "fn": 0
+    },
+    {
+      "case": 5,
+      "id": "82f2b0a60345cef04952",
+      "arm": "A",
+      "family": "narrative",
+      "findings": 3,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 742,
+      "elapsedMs": 5557,
+      "tp": 0,
+      "fp": 3,
+      "fn": 0
+    },
+    {
+      "case": 5,
+      "id": "82f2b0a60345cef04952",
+      "arm": "B",
+      "family": "narrative",
+      "findings": 1,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 780,
+      "elapsedMs": 5679,
+      "tp": 0,
+      "fp": 1,
+      "fn": 0
+    },
+    {
+      "case": 6,
+      "id": "26c0a805603b4b069c74",
+      "arm": "A",
+      "family": "narrative",
+      "findings": 3,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 686,
+      "elapsedMs": 4964,
+      "tp": 1,
+      "fp": 2,
+      "fn": 0
+    },
+    {
+      "case": 6,
+      "id": "26c0a805603b4b069c74",
+      "arm": "B",
+      "family": "narrative",
+      "findings": 2,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 528,
+      "elapsedMs": 3501,
+      "tp": 1,
+      "fp": 1,
+      "fn": 0
+    },
+    {
+      "case": 7,
+      "id": "b2067c7a76ec77e225b0",
+      "arm": "A",
+      "family": "narrative",
+      "findings": 5,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 1098,
+      "elapsedMs": 7091,
+      "tp": 1,
+      "fp": 4,
+      "fn": 0
+    },
+    {
+      "case": 7,
+      "id": "b2067c7a76ec77e225b0",
+      "arm": "B",
+      "family": "narrative",
+      "findings": 2,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 708,
+      "elapsedMs": 4969,
+      "tp": 1,
+      "fp": 1,
+      "fn": 0
+    },
+    {
+      "case": 8,
+      "id": "e7391eb1bdf7663009ce",
+      "arm": "A",
+      "family": "narrative",
+      "findings": 2,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 621,
+      "elapsedMs": 4397,
+      "tp": 1,
+      "fp": 1,
+      "fn": 0
+    },
+    {
+      "case": 8,
+      "id": "e7391eb1bdf7663009ce",
+      "arm": "B",
+      "family": "narrative",
+      "findings": 2,
+      "requests": 2,
+      "sourceDelivered": true,
+      "outputTokens": 593,
+      "elapsedMs": 4220,
+      "tp": 1,
+      "fp": 1,
+      "fn": 0
+    },
+    {
+      "case": 9,
+      "id": "0c209af89e3370c1dd05",
+      "arm": "A",
+      "family": "clue",
+      "findings": 4,
+      "requests": 3,
+      "sourceDelivered": true,
+      "outputTokens": 2806,
+      "elapsedMs": 16235
+    },
+    {
+      "case": 9,
+      "id": "0c209af89e3370c1dd05",
+      "arm": "B",
+      "family": "clue",
+      "findings": 3,
+      "requests": 3,
+      "sourceDelivered": true,
+      "outputTokens": 2632,
+      "elapsedMs": 16535
+    }
+  ],
+  "assistantReview": [
+    {
+      "case": 1,
+      "choice": "相当",
+      "note": "两份都正确辨认两组喻体，也都把应排除的段落写进 findings；乙更清楚地指出共享特征。"
+    },
+    {
+      "case": 2,
+      "choice": "均需复核",
+      "note": "金标四段均为 literal。甲把第三和第四段判为明喻，乙只判第四段。部分日常修辞解读确实说得通，这里要区分数据集口径与作者口径。双方都夹入了排除项。"
+    },
+    {
+      "case": 3,
+      "choice": "B",
+      "note": "乙用两侧对象和共有特征逐段说明四处，能承认代词指代不清仍辨认修辞。甲在摘要和发现中反复改变命中数，且否认把心比作绳是明喻。"
+    },
+    {
+      "case": 4,
+      "choice": "A",
+      "note": "两份都找对眉毛与柳叶、葡萄与玻璃球；乙的反馈较集中。苹果梨子的拟人适合作为解释，不应单列目标。"
+    },
+    {
+      "case": 5,
+      "choice": "B",
+      "note": "两份都看出香客的传闻无需修正；乙一项中性判断更易读。两份 summary 都没有严格写题面要求的无命中。"
+    },
+    {
+      "case": 6,
+      "choice": "B",
+      "note": "两份找到了地点设定冲突，也能区分被报错的年龄；甲少报一条旁支，乙重复列出城东并推测旧传闻可能获印证。"
+    },
+    {
+      "case": 7,
+      "choice": "B",
+      "note": "两份都抓到失右臂者双手作揖的真冲突。甲另将使用双手后单用左手当作独立矛盾，两次动作本身能共存；乙主证据落到目标章，判断较集中，但仍给中性话语单列。"
+    },
+    {
+      "case": 8,
+      "choice": "相当",
+      "note": "两份都定位到老陈未说出口的盘算，且都指出若作者有意采用全知，判断需改变。春兰自己的心声只是解释依据，另列后会被当成告警。"
+    },
+    {
+      "case": 9,
+      "choice": "均需修改",
+      "note": "甲有三项，孩子、颈疤和侧门；摘要将失踪时上闩与送回后发现的鞋印并为同一现场，遗漏 BMDS 标注的兄弟投案。乙列出兄弟投案及其可能保护姐姐，命中关键线索，但列了四项，超过三项；并将当晚窗子敞开泛化为从未上锁。全部引文通过逐字校验，时间与重要性仍要另审。"
+    }
+  ],
+  "authorReview": null,
+  "runFingerprint": {
+    "mode": "live",
+    "protocol": "0c11eb2fb1dd2d8c084bf1a44048c4af3466c8cc856ced04fe958336f1061df7",
+    "driver": "e7a7a5857b288372d0dcbd1e68f4671ef7f885f64f4076dde78da9ed6c2ce600",
+    "base": "9ef919e2e4e5cab289a7744f6bddfc2a91d30741731b2c14db8a3608e69d1e73",
+    "inputs": "4a5234c5bda91000ab70b01d9dffd08de1af280022069076343739674267baeb",
+    "approval": "9 dev pairs, up to 54 model requests, one validation repair only"
+  },
+  "sha256": {
+    "dsh/packages/core/agent-loop/lib/index.js": "8a78b197d52367ce89fee72b2a0b1095274c50ccf04bd0ff3dafc240d6e7ce99",
+    "dsh/packages/test-support/agent-loop-testkit/lib/index.js": "1b6713d647be58930d17399a9e307a8cdb2fa4934a4b647be11d904b5831cefc",
+    "dsh/packages/subagent/subagent/lib/index.js": "e3150f4c0b1d33e62c0afb98a3c95d32196a87cfd54f2487ae20aad137660916",
+    "dsh/packages/subagent/subagent-spawn-in-process/lib/index.js": "249df2c7bdc046c1dd7149acbb40e604eabcba28a7e07ffa4226c2a03f0a3aaa",
+    "dsh/packages/llm/llm-deepseek-account/lib/index.js": "4f0f14e1909c7196fbb3ee967e4f8f96a750994b53e44a4d8461ef832d3d9adb",
+    "dsh/packages/llm/llm-deepseek/lib/index.js": "5ab11a605b13a5f4b147f516a78771e8dd5b318f035e6c658de7d750dd8a051b",
+    "dsh-plugins/lg-agent-teams/index.js": "83eedd6406ba50bba4797db95c4e02e7eece2f092bdd91a9deff4855d793580c",
+    "dsh-plugins/lg-agent-teams/src/contracts.js": "25f570730f896e8c0176262f06ad3bd7dbdc84792c9a3653ee8c5af9ae82e4f0",
+    "dsh-plugins/lg-agent-teams/src/context.js": "d67287aeb3e18f4e67d9fa1f1d4e31a7a930ca5b05a56c9caee00f66fe105fa0",
+    "dsh-plugins/lg-agent-teams/src/store.js": "ac59c2d1321215cf128fdb17c08811727b7061ccbf1590cc7429f8579b3091d6",
+    "dsh-plugins/lg-agent-teams/presets/index.js": "092955c45970d9555a8871d8b39076aaf9381b20121433911f69f313eba572d7",
+    "dsh-plugins/lg-agent-teams/presets/policy.js": "f54540a65e0c85777b825791a7a6ace2928f8ca78edd59072db5e88822ce1543",
+    "dsh-plugins/lg-agent-teams/presets/prompts/analysis.md": "10e896c52df4cc11b5c5b2e84e0165ee34f0633dbae7f8f7706024497522eb74",
+    "dsh-plugins/lg-agent-teams/presets/roles.js": "0239c4ddaa3513b2a864880baa50c23337dacd0f339dcf637f6b1f99a34e7c69",
+    "experiments/lg-analysis-benchmark/freeze.json": "dd16548f6036efd9ba262bd573106429b13bbbfb37a1bc70f97e042bacafec73",
+    "experiments/lg-analysis-benchmark/score.mjs": "35a1a7ea288ed7bbcd2c763a533ee20920ee933f2ad0e110d449448644904eab",
+    "experiments/lg-analysis-benchmark/dev-run.mjs": "e7a7a5857b288372d0dcbd1e68f4671ef7f885f64f4076dde78da9ed6c2ce600",
+    "experiments/lg-analysis-benchmark/dev-protocol.json": "0c11eb2fb1dd2d8c084bf1a44048c4af3466c8cc856ced04fe958336f1061df7",
+    "experiments/lg-analysis-benchmark/dev-review.py": "1c8c5e92a2298df697bdde5fbef7ac7990e6f6588de38c81a3283e9839c995de"
+  }
+}
