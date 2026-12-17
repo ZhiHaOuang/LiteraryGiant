@@ -10,7 +10,8 @@ from .bridge_llm import BridgeLLMClient, BridgeLLMConfig
 from .bridge_pipeline import run_bridge_first_book, validated_decisions
 from .loader import discover_plot_books
 from .materializer import materialize_abstract_library
-from .pattern_store import commit_validated_decisions, read_jsonl
+from .pattern_store import commit_validated_decisions
+from .record_io import read_jsonl
 from .run_cache import compact_completed_book_cache
 from .semantic_compaction import compact_emerging_patterns
 from .schemas import AUTOMATED_PATTERN_LIBRARIES, canonical_library_name

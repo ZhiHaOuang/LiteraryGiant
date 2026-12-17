@@ -16,6 +16,7 @@ from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 
 from .base import BaseAdapter, ChapterEntry, DiscoverySource
+from .listing import books_by_path, clean_title
 
 logger = logging.getLogger(__name__)
 
@@ -204,30 +205,7 @@ class IxdzsAdapter(BaseAdapter):
     def extract_book_list(
         self, soup: BeautifulSoup, base_url: str
     ) -> list[dict]:
-        """Extract books from listing pages."""
-        books: list[dict] = []
-        seen: set[str] = set()
-        for link in soup.find_all("a"):
-            href = link.get("href", "").strip()
-            if not href:
-                continue
-            m = self._INDEX_RE.search(href)
-            if not m:
-                # Also try full URLs
-                full = urljoin(base_url, href)
-                parsed = urlparse(full)
-                m = self._INDEX_RE.search(parsed.path)
-                if not m:
-                    continue
-            title = link.get_text(strip=True)
-            if not title or len(title) < 2:
-                continue
-            full = urljoin(base_url, href)
-            if full in seen:
-                continue
-            seen.add(full)
-            books.append({"title": title, "url": full})
-        return books
+        return books_by_path(soup, base_url, self._INDEX_RE, strip_href=True)
 
     def is_index_url(self, url: str) -> bool:
         path = urlparse(url).path.rstrip("/")
@@ -243,10 +221,7 @@ class IxdzsAdapter(BaseAdapter):
 
     @staticmethod
     def _clean_title(title: str) -> str:
-        title = re.sub(r"[（(][^)）]*[)）]$", "", title).strip()
-        if title.startswith("《") and title.endswith("》"):
-            title = title[1:-1]
-        return title.strip()
+        return clean_title(title)
 
     def _chapter_page_number(self, url: str) -> int | None:
         m = self._CHAPTER_RE.search(urlparse(url).path)

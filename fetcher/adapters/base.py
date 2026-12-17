@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
@@ -267,3 +269,22 @@ class BaseAdapter(ABC):
         The default implementation returns an empty dict.
         """
         return {}
+
+
+class UnavailableAdapter(BaseAdapter):
+    """Recognise a registered site while its content cannot be read."""
+
+    reason: str
+    _INDEX_RE: re.Pattern[str] | None = None
+
+    def extract_title(self, soup, base_url):
+        raise NotImplementedError(self.reason)
+
+    def extract_chapter_list(self, soup, base_url):
+        raise NotImplementedError(self.reason)
+
+    def extract_content(self, soup, base_url):
+        raise NotImplementedError(self.reason)
+
+    def is_index_url(self, url: str) -> bool:
+        return self._INDEX_RE is not None and bool(self._INDEX_RE.search(urlparse(url).path))

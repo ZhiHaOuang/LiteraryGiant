@@ -1166,12 +1166,6 @@ def _flat_destination(
     return Path(genre) / filename
 
 
-def _versioned_destination(base: Path, version: int) -> Path:
-    if version <= 1:
-        return base
-    return base.with_name(f"{base.stem}_v{version}{base.suffix}")
-
-
 _VISIBLE_LIBRARY_ID_RE = re.compile(r"(?:\d{2}_)?id(\d{1,6})(?!\d)", re.IGNORECASE)
 
 
@@ -2838,11 +2832,6 @@ class _DurableJournal:
 
     def __exit__(self, *_: object) -> None:
         self.close()
-
-
-def _append_journal(path: Path, event: Mapping[str, object]) -> None:
-    with _DurableJournal(path, batch_size=1) as journal:
-        journal.append(event, force=True)
 
 
 def _sha256_file(path: Path) -> str:

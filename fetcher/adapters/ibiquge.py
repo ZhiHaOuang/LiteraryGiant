@@ -15,6 +15,7 @@ from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 
 from .base import BaseAdapter, ChapterEntry, DiscoverySource
+from .listing import books_by_href, clean_title
 
 logger = logging.getLogger(__name__)
 
@@ -295,29 +296,7 @@ class IbiqugeAdapter(BaseAdapter):
     def extract_book_list(
         self, soup: BeautifulSoup, base_url: str
     ) -> list[dict]:
-        """Extract books from listing/ranking pages."""
-        books: list[dict] = []
-        seen_urls: set[str] = set()
-
-        for link in soup.find_all("a"):
-            href = link.get("href", "").strip()
-            if not href:
-                continue
-            test = href if href.startswith("/") else f"/{href}"
-            if not self._INDEX_RE.match(test):
-                continue
-
-            title = link.get_text(strip=True)
-            if not title or len(title) < 2:
-                continue
-
-            full_url = urljoin(base_url, href)
-            if full_url in seen_urls:
-                continue
-            seen_urls.add(full_url)
-            books.append({"title": title, "url": full_url})
-
-        return books
+        return books_by_href(soup, base_url, lambda href: self._INDEX_RE.match(href if href.startswith("/") else "/" + href))
 
     def is_index_url(self, url: str) -> bool:
         """Check if *url* is a book page (chapter list), not a chapter page."""
@@ -340,11 +319,4 @@ class IbiqugeAdapter(BaseAdapter):
 
     @staticmethod
     def _clean_title(title: str) -> str:
-        """Strip site suffixes and bracketed annotations from a title."""
-        title = re.sub(r"[（(][^)）]*[)）]$", "", title).strip()
-        for suffix in _TITLE_SUFFIXES:
-            if title.endswith(suffix):
-                title = title[: -len(suffix)].strip()
-        if title.startswith("《") and title.endswith("》"):
-            title = title[1:-1]
-        return title.strip()
+        return clean_title(title, _TITLE_SUFFIXES, end_only=True)

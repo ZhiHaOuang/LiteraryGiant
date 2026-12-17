@@ -5,9 +5,11 @@ from pathlib import Path
 from typing import Any
 
 from shared import as_list, as_mapping, as_text, dedupe_items
+from shared.type_helpers import dedupe_dicts
 
 from .bridge_llm import BridgeLLMClient, BridgeLLMResponseError
-from .pattern_store import _refresh_pattern_support, read_jsonl, write_jsonl_atomic
+from .pattern_store import _refresh_pattern_support
+from .record_io import read_jsonl, write_jsonl_atomic
 from .schemas import AUTOMATED_PATTERN_LIBRARIES
 
 
@@ -202,7 +204,7 @@ def _apply_groups(
             [book for member in members for book in as_list(member.get("supported_books"))]
         )
         canonical["supported_book_count"] = len(canonical["supported_books"])
-        canonical["evidence_refs"] = _dedupe_dicts(
+        canonical["evidence_refs"] = dedupe_dicts(
             [ref for member in members for ref in as_list(member.get("evidence_refs")) if isinstance(ref, dict)]
         )
         curation = dict(as_mapping(canonical.get("curation")))
@@ -238,14 +240,3 @@ def _remapped_instance_id(value: str, pattern_id: str) -> str:
     if len(parts) == 4:
         return f"{parts[0]}:{parts[1]}:{pattern_id}:{parts[3]}"
     return value
-
-
-def _dedupe_dicts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    seen: set[str] = set()
-    result: list[dict[str, Any]] = []
-    for row in rows:
-        key = json.dumps(row, ensure_ascii=False, sort_keys=True)
-        if key not in seen:
-            result.append(row)
-            seen.add(key)
-    return result

@@ -8,7 +8,7 @@ from typing import Any
 
 from shared import as_list, as_text
 
-from .pattern_store import read_jsonl, write_jsonl_atomic
+from .record_io import read_jsonl, write_jsonl_atomic
 
 
 ALLOWED_REVIEW_ACTIONS = {

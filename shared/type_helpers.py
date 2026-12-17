@@ -6,6 +6,7 @@ and returns a well-defined Python type, filtering out junk where needed.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 # ── strings ──────────────────────────────────────────────────────────
@@ -109,3 +110,23 @@ def as_bool(value: object) -> bool:
         return value
     normalized = as_text(value).lower()
     return normalized in {"true", "1", "yes", "y", "是"}
+
+
+def flatten_text(value: object) -> list[str]:
+    if isinstance(value, dict):
+        return [text for child in value.values() for text in flatten_text(child)]
+    if isinstance(value, list):
+        return [text for child in value for text in flatten_text(child)]
+    text = as_text(value)
+    return [text] if text else []
+
+
+def dedupe_dicts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    result: list[dict[str, Any]] = []
+    for row in rows:
+        key = json.dumps(row, ensure_ascii=False, sort_keys=True)
+        if key not in seen:
+            result.append(row)
+            seen.add(key)
+    return result

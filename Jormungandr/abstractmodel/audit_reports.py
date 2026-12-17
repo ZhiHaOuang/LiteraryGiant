@@ -8,7 +8,8 @@ from typing import Any
 
 from shared import as_list, as_mapping, as_text
 
-from .pattern_store import _worldview_evidence_reason, read_jsonl
+from .pattern_store import _worldview_evidence_reason
+from .record_io import read_jsonl
 
 
 def build_worldview_threshold_report(

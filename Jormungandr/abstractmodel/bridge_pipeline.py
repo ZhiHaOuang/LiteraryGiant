@@ -8,6 +8,7 @@ from typing import Any
 
 from shared import as_text
 
+from .record_io import read_jsonl, write_json_atomic, write_jsonl_atomic
 from .bridge_index import build_book_bridge_index, build_evidence_windows
 from .bridge_llm import BridgeLLMClient, BridgeLLMResponseError
 from .bridge_prompts import (
@@ -41,9 +42,9 @@ def run_bridge_first_book(
     index = build_book_bridge_index(book_dir)
     book_slug = index["book_slug"]
     index_path = Path(bridge_index_root) / "books" / f"{book_slug}.jsonl"
-    _write_jsonl(index_path, index["chunks"])
+    write_jsonl_atomic(index_path, index["chunks"])
     stats_path = Path(bridge_index_root) / "books" / f"{book_slug}.stats.json"
-    _write_json(
+    write_json_atomic(
         stats_path,
         {key: value for key, value in index.items() if key != "chunks"},
     )
@@ -65,12 +66,12 @@ def run_bridge_first_book(
     if "Worldview" in libraries:
         scheduled_tasks.append(_worldview_book_task(index["chunks"], candidate_budget=candidate_budget))
     active_task_ids = {as_text(row.get("task_id")) for row in scheduled_tasks}
-    _write_jsonl(book_root / "tasks.jsonl", sorted(scheduled_tasks, key=lambda row: as_text(row.get("task_id"))))
-    existing_extractions = _read_jsonl(book_root / "extractions.jsonl")
+    write_jsonl_atomic(book_root / "tasks.jsonl", sorted(scheduled_tasks, key=lambda row: as_text(row.get("task_id"))))
+    existing_extractions = read_jsonl(book_root / "extractions.jsonl")
     extraction_by_task = {
         as_text(row.get("task_id")): row for row in existing_extractions if as_text(row.get("task_id"))
     }
-    reconciliations: list[dict[str, Any]] = _read_jsonl(book_root / "reconciliations.jsonl")
+    reconciliations: list[dict[str, Any]] = read_jsonl(book_root / "reconciliations.jsonl")
     usage: list[dict[str, Any]] = []
     existing = load_existing_patterns(abstract_library_root)
 
@@ -111,7 +112,7 @@ def run_bridge_first_book(
                     task_id, row, task_usage = future.result()
                     extraction_by_task[task_id] = row
                     usage.append({"stage": "extraction", "window_id": row["window_id"], **task_usage})
-                    _write_jsonl(
+                    write_jsonl_atomic(
                         book_root / "extractions.jsonl",
                         [
                             extraction_by_task[active_id]
@@ -131,7 +132,7 @@ def run_bridge_first_book(
                 )
                 extraction_by_task[task_id] = row
                 usage.append({"stage": "extraction", "window_id": row["window_id"], **task_usage})
-                _write_jsonl(
+                write_jsonl_atomic(
                     book_root / "extractions.jsonl",
                     [
                         extraction_by_task[active_id]
@@ -212,7 +213,7 @@ def run_bridge_first_book(
             }
             reconciliation_by_signature[signature] = row
             usage.append({"stage": "reconciliation", "window_id": reconcile_id, **dict(client.last_usage)})
-            _write_jsonl(
+            write_jsonl_atomic(
                 book_root / "reconciliations.jsonl",
                 [
                     reconciliation_by_signature[active_signature]
@@ -227,9 +228,9 @@ def run_bridge_first_book(
         ]
 
     if extractions:
-        _write_jsonl(book_root / "extractions.jsonl", extractions)
+        write_jsonl_atomic(book_root / "extractions.jsonl", extractions)
     if reconciliations:
-        _write_jsonl(book_root / "reconciliations.jsonl", reconciliations)
+        write_jsonl_atomic(book_root / "reconciliations.jsonl", reconciliations)
     manifest = {
         "schema_version": "bridge_first_book_manifest.v1",
         "book_id": index["book_id"],
@@ -258,7 +259,7 @@ def run_bridge_first_book(
         "bridge_index_path": str(index_path),
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
-    _write_json(book_root / "manifest.json", manifest)
+    write_json_atomic(book_root / "manifest.json", manifest)
     return manifest
 
 
@@ -373,6 +374,11 @@ def _emotion_book_task(chunks: list[dict[str, Any]], *, candidate_budget: int) -
     }
 
 
+def _signal_count(chunk: dict[str, Any], terms: tuple[str, ...]) -> int:
+    text = json.dumps(chunk, ensure_ascii=False)
+    return sum(term in text for term in terms)
+
+
 def _emotion_book_window(chunks: list[dict[str, Any]]) -> dict[str, Any]:
     anchor_count = min(12, len(chunks))
     anchor_indexes = {
@@ -382,7 +388,7 @@ def _emotion_book_window(chunks: list[dict[str, Any]]) -> dict[str, Any]:
     signal_terms = ("转折", "危机", "死亡", "背叛", "揭露", "释放", "高潮", "牺牲", "反转")
     scored = sorted(
         (
-            (sum(term in json.dumps(chunk, ensure_ascii=False) for term in signal_terms), index)
+            (_signal_count(chunk, signal_terms), index)
             for index, chunk in enumerate(chunks)
         ),
         key=lambda row: (-row[0], row[1]),
@@ -411,8 +417,7 @@ def _worldview_window(chunks: list[dict[str, Any]]) -> dict[str, Any]:
     stable_rule_terms = ("规则", "法则", "制度", "权限", "等级", "系统", "宗门", "门派", "契约", "修炼", "资源分配", "代价", "惩罚")
     scored: list[tuple[int, dict[str, Any]]] = []
     for chunk in chunks:
-        text = json.dumps(chunk, ensure_ascii=False)
-        score = sum(term in text for term in stable_rule_terms)
+        score = _signal_count(chunk, stable_rule_terms)
         if score:
             scored.append((score, chunk))
     selected = [row for _, row in sorted(scored, key=lambda pair: (-pair[0], pair[1]["plot_index"]))[:6]]
@@ -622,34 +627,3 @@ def _decision_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
 
 def _dict_rows(value: object) -> list[dict[str, Any]]:
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
-
-
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-    rows: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(value, dict):
-            rows.append(value)
-    return rows
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(path.suffix + ".tmp")
-    temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    temp.replace(path)
-
-
-def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(path.suffix + ".tmp")
-    text = "\n".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) for row in rows)
-    temp.write_text(text + ("\n" if text else ""), encoding="utf-8")
-    temp.replace(path)

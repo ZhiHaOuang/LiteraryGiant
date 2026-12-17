@@ -15,6 +15,7 @@ from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 
 from .base import BaseAdapter, ChapterEntry, DiscoverySource
+from .listing import books_by_path, clean_title
 from .ordering import sort_chapters_by_title_number
 
 logger = logging.getLogger(__name__)
@@ -198,28 +199,7 @@ class Dingdian365Adapter(BaseAdapter):
     def extract_book_list(
         self, soup: BeautifulSoup, base_url: str
     ) -> list[dict]:
-        books: list[dict] = []
-        seen: set[str] = set()
-        for link in soup.find_all("a"):
-            href = link.get("href", "").strip()
-            if not href:
-                continue
-            m = self._INDEX_RE.search(href)
-            if not m:
-                full = urljoin(base_url, href)
-                parsed = urlparse(full)
-                m = self._INDEX_RE.search(parsed.path)
-                if not m:
-                    continue
-            title = link.get_text(strip=True)
-            if not title or len(title) < 2:
-                continue
-            full = urljoin(base_url, href)
-            if full in seen:
-                continue
-            seen.add(full)
-            books.append({"title": title, "url": full})
-        return books
+        return books_by_path(soup, base_url, self._INDEX_RE, strip_href=True)
 
     def is_index_url(self, url: str) -> bool:
         path = urlparse(url).path.rstrip("/")
@@ -231,10 +211,4 @@ class Dingdian365Adapter(BaseAdapter):
 
     @staticmethod
     def _clean_title(title: str) -> str:
-        title = re.sub(r"[（(][^)）]*[)）]$", "", title).strip()
-        suffixes = ["最新章节", "全文阅读", "顶点小说", "-顶点小说", "txt下载"]
-        for s in suffixes:
-            title = title.replace(s, "").strip()
-        if title.startswith("《") and title.endswith("》"):
-            title = title[1:-1]
-        return title.strip()
+        return clean_title(title, ("最新章节", "全文阅读", "顶点小说", "-顶点小说", "txt下载"))

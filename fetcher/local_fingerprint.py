@@ -23,7 +23,7 @@ import re
 import unicodedata
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable, Iterator, Sequence
+from typing import Iterator, Sequence
 
 READ_CHUNK_BYTES = 1024 * 1024
 FINGERPRINT_VERSION = 4
@@ -233,14 +233,6 @@ def iter_decoded_chunks(
             yield tail
 
 
-def _logical_text(text: str) -> str:
-    """Normalize representational differences, retaining actual punctuation."""
-
-    text = unicodedata.normalize("NFKC", text).replace("\ufeff", "").replace("\x00", "")
-    # Formatting-only differences should not prevent exact logical matching.
-    return _SPACE_RE.sub("", text)
-
-
 def _decode_window(raw: bytes, encoding: str) -> str:
     """Decode a seeked byte window; broken boundary bytes are safely ignored."""
 
@@ -299,66 +291,6 @@ def read_head_text(
     resolved_encoding = encoding or detect_file_encoding(source)
     with source.open("rb") as handle:
         return _decode_window(handle.read(max_bytes), resolved_encoding)
-
-
-def _sentence_features(windows: Iterable[str]) -> tuple[list[int], int]:
-    """Return robust sentence hashes from sampled text windows."""
-
-    features: list[int] = []
-    sampled_chars = 0
-    for window in windows:
-        normalized = unicodedata.normalize("NFKC", window).replace("\ufeff", "")
-        sampled_chars += len(normalized)
-        for sentence in _SENTENCE_SPLIT_RE.split(normalized):
-            sentence = _SPACE_RE.sub("", sentence).strip("-_=*~·—…|【】[]()（）《》<>『』「」")
-            if len(sentence) < 18 or _URL_RE.search(sentence) or _NOISE_RE.search(sentence):
-                continue
-            # Extremely long lines are usually missing punctuation.  Stable
-            # overlapping blocks still provide anchors when line wrapping differs.
-            blocks: Iterable[str]
-            if len(sentence) > 320:
-                blocks = (sentence[i : i + 160] for i in range(0, len(sentence) - 79, 80))
-            else:
-                blocks = (sentence,)
-            for block in blocks:
-                digest = hashlib.blake2b(block.encode("utf-8"), digest_size=8).digest()
-                features.append(int.from_bytes(digest, "big"))
-    return features, sampled_chars
-
-
-def _bottom_k(values: Iterable[int], k: int) -> tuple[str, ...]:
-    """Keep the k smallest unique 64-bit values with bounded memory."""
-
-    if k <= 0:
-        return ()
-    heap: list[int] = []  # negative values make this a max-heap
-    selected: set[int] = set()
-    for value in values:
-        if value in selected:
-            continue
-        if len(heap) < k:
-            heapq.heappush(heap, -value)
-            selected.add(value)
-            continue
-        largest = -heap[0]
-        if value >= largest:
-            continue
-        removed = -heapq.heapreplace(heap, -value)
-        selected.remove(removed)
-        selected.add(value)
-    return tuple(f"{value:016x}" for value in sorted(selected))
-
-
-def _ordered_subset(values: Iterable[int], selected: Sequence[str]) -> tuple[str, ...]:
-    selected_set = set(selected)
-    seen: set[str] = set()
-    ordered: list[str] = []
-    for value in values:
-        encoded = f"{value:016x}"
-        if encoded in selected_set and encoded not in seen:
-            seen.add(encoded)
-            ordered.append(encoded)
-    return tuple(ordered)
 
 
 class _StreamingSentenceSketch:

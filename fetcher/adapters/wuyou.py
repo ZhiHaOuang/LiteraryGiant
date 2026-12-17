@@ -13,6 +13,7 @@ from urllib.parse import urldefrag, urljoin, urlparse
 from bs4 import BeautifulSoup
 
 from .base import BaseAdapter, ChapterEntry, DiscoverySource
+from .listing import clean_title
 
 logger = logging.getLogger(__name__)
 
@@ -177,9 +178,4 @@ class WuyouShuchengAdapter(BaseAdapter):
 
     @staticmethod
     def _clean_title(title: str) -> str:
-        title = re.sub(r"[（(][^)）]*[)）]$", "", title).strip()
-        for suffix in _TITLE_SUFFIXES:
-            title = title.replace(suffix, "").strip()
-        if title.startswith("《") and title.endswith("》"):
-            title = title[1:-1]
-        return title.strip()
+        return clean_title(title, _TITLE_SUFFIXES)

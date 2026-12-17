@@ -22,9 +22,24 @@ from Jormungandr.abstractmodel.pattern_refinement import (
 )
 from Jormungandr.abstractmodel.pattern_store import commit_validated_decisions, validate_reconciliation
 from Jormungandr.abstractmodel.review_apply import apply_review_results
+from Jormungandr.abstractmodel.record_io import read_jsonl, write_jsonl_atomic
 from Jormungandr.abstractmodel.run_cache import compact_completed_book_cache
 from Jormungandr.abstractmodel.semantic_compaction import _apply_groups, _remap_instances, _validated_groups
 from Jormungandr.abstractmodel.variation import clean_variation_axes
+
+
+class RecordIOTest(unittest.TestCase):
+    def test_missing_malformed_and_non_object_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rows.jsonl"
+            self.assertEqual(read_jsonl(path), [])
+            write_jsonl_atomic(path, [{"标题": "灯塔"}])
+            self.assertEqual(path.read_bytes(), '{"标题":"灯塔"}\n'.encode())
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write('bad\n[]\n\n{"n":2}\n')
+            self.assertEqual(read_jsonl(path), [{"标题": "灯塔"}, {"n": 2}])
+            write_jsonl_atomic(path, [])
+            self.assertEqual(path.read_bytes(), b"")
 
 
 class ReconciliationGateTest(unittest.TestCase):

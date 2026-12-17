@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Any
 
 from shared import as_list, as_mapping, as_text, canonical_book_slug, dedupe_items
+from shared.type_helpers import flatten_text
 
+from .record_io import read_jsonl, write_jsonl_atomic
 from .instance_cards import build_source_ref, normalize_instance_card, upgrade_reference_instance
 from .schemas import AUTOMATED_PATTERN_LIBRARIES
 
@@ -349,30 +351,6 @@ def commit_validated_decisions(
     return counts
 
 
-def read_jsonl(path: Path) -> list[dict[str, Any]]:
-    if not path.exists():
-        return []
-    rows: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(value, dict):
-            rows.append(value)
-    return rows
-
-
-def write_jsonl_atomic(path: Path, rows: list[dict[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(path.suffix + ".tmp")
-    text = "\n".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) for row in rows)
-    temp.write_text(text + ("\n" if text else ""), encoding="utf-8")
-    temp.replace(path)
-
-
 def _pattern_brief(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "pattern_id": row.get("pattern_id", ""),
@@ -390,21 +368,12 @@ def _pattern_brief(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _terms(value: object) -> set[str]:
-    text = "".join(_flatten_text(value))
+    text = "".join(flatten_text(value))
     result = {token.lower() for token in re.findall(r"[A-Za-z0-9_]{2,}", text)}
     chinese = "".join(char for char in text if "\u4e00" <= char <= "\u9fff")
     for size in (2, 3):
         result.update(chinese[index:index + size] for index in range(max(0, len(chinese) - size + 1)))
     return result
-
-
-def _flatten_text(value: object) -> list[str]:
-    if isinstance(value, dict):
-        return [text for child in value.values() for text in _flatten_text(child)]
-    if isinstance(value, list):
-        return [text for child in value for text in _flatten_text(child)]
-    text = as_text(value)
-    return [text] if text else []
 
 
 def _jaccard(left: set[str], right: set[str]) -> float:
@@ -446,7 +415,7 @@ def _worldview_evidence_reason(candidate: dict[str, Any]) -> str:
         return "worldview_requires_two_distinct_plot_evidence"
     mechanism = candidate.get("mechanism") if isinstance(candidate.get("mechanism"), dict) else {}
     source_text = " ".join(
-        _flatten_text(
+        flatten_text(
             {
                 "candidate_name": candidate.get("candidate_name"),
                 "mechanism": mechanism,

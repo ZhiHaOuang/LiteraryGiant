@@ -16,6 +16,7 @@ from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 
 from .base import BaseAdapter, ChapterEntry, DiscoverySource
+from .listing import clean_title
 
 logger = logging.getLogger(__name__)
 
@@ -313,11 +314,4 @@ class Kanunu8Adapter(BaseAdapter):
 
     @staticmethod
     def _clean_title(title: str) -> str:
-        """Strip site suffixes and annotations."""
-        title = re.sub(r"[（(][^)）]*[)）]$", "", title).strip()
-        for suffix in _TITLE_SUFFIXES:
-            if title.endswith(suffix):
-                title = title[: -len(suffix)].strip()
-        if title.startswith("《") and title.endswith("》"):
-            title = title[1:-1]
-        return title.strip()
+        return clean_title(title, _TITLE_SUFFIXES, end_only=True)

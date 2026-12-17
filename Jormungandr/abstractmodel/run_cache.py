@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .pattern_store import read_jsonl, write_jsonl_atomic
+from .record_io import read_jsonl, write_jsonl_atomic
 
 
 def compact_completed_book_cache(book_root: str | Path) -> dict[str, Any]:

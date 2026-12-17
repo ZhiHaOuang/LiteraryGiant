@@ -6,6 +6,7 @@ from collections import Counter
 from typing import Any
 
 from shared import as_list, as_mapping, as_text
+from shared.type_helpers import flatten_text
 
 from .instance_cards import build_source_ref, normalize_instance_card
 from .variation import clean_variation_axes
@@ -1547,7 +1548,7 @@ def _split_candidates(
 
 
 def _compact_terms(value: object) -> set[str]:
-    text = "".join(_flatten_text(value))
+    text = "".join(flatten_text(value))
     ascii_terms = {token.lower() for token in re.findall(r"[A-Za-z0-9_]{2,}", text)}
     chinese = "".join(char for char in text if "\u4e00" <= char <= "\u9fff")
     chinese_terms = {
@@ -1625,7 +1626,7 @@ def _example_variants(
 
 
 def _instance_axis_value(axis: dict[str, Any], mechanism: dict[str, Any]) -> str:
-    mechanism_text = " ".join(_flatten_text(mechanism))
+    mechanism_text = " ".join(flatten_text(mechanism))
     for value in as_list(axis.get("values")):
         if value and value in mechanism_text:
             return value
@@ -1665,12 +1666,3 @@ def _instance_ref(instance: dict[str, Any]) -> dict[str, Any]:
         "bridge_chunk_ids": as_list(source_ref.get("bridge_chunk_ids")),
         "fit_score": instance.get("fit_score", 0.0),
     }
-
-
-def _flatten_text(value: object) -> list[str]:
-    if isinstance(value, dict):
-        return [text for child in value.values() for text in _flatten_text(child)]
-    if isinstance(value, list):
-        return [text for child in value for text in _flatten_text(child)]
-    text = as_text(value)
-    return [text] if text else []

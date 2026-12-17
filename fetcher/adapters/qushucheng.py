@@ -16,6 +16,7 @@ from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 
 from .base import BaseAdapter, ChapterEntry, DiscoverySource
+from .listing import books_by_href, clean_title
 from .ordering import sort_chapters_by_title_number
 
 logger = logging.getLogger(__name__)
@@ -208,22 +209,7 @@ class QushuchengAdapter(BaseAdapter):
     def extract_book_list(
         self, soup: BeautifulSoup, base_url: str
     ) -> list[dict]:
-        """Extract books from listing pages."""
-        books: list[dict] = []
-        seen: set[str] = set()
-        for link in soup.find_all("a"):
-            href = link.get("href", "").strip()
-            if not href or not self._BOOK_RE.match(href):
-                continue
-            title = link.get_text(strip=True)
-            if not title or len(title) < 2:
-                continue
-            full = urljoin(base_url, href)
-            if full in seen:
-                continue
-            seen.add(full)
-            books.append({"title": title, "url": full})
-        return books
+        return books_by_href(soup, base_url, self._BOOK_RE.match)
 
     def postprocess_content(self, content: str) -> str:
         """Normalise and strip anti-copy garbage text."""
@@ -257,9 +243,4 @@ class QushuchengAdapter(BaseAdapter):
 
     @staticmethod
     def _clean_title(title: str) -> str:
-        title = re.sub(r"[（(][^)）]*[)）]$", "", title).strip()
-        for suffix in _TITLE_SUFFIXES:
-            title = title.replace(suffix, "").strip()
-        if title.startswith("《") and title.endswith("》"):
-            title = title[1:-1]
-        return title.strip()
+        return clean_title(title, _TITLE_SUFFIXES)

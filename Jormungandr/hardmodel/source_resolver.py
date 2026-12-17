@@ -394,35 +394,9 @@ def _resolve_directory(dir_path: Path) -> list[BookSource]:
     raise FileNotFoundError(f"No .txt files or book subdirectories found in {dir_path}")
 
 
-def _resolve_directory_entry(dir_path: Path) -> BookSource:
-    """Resolve a single subdirectory that may be whole or per-chapter."""
-    canonical_story = dir_path / "story.txt"
-    if canonical_story.exists():
-        return _resolve_canonical_story(dir_path, canonical_story)
-
-    # Check if it contains .txt files = per-chapter book
-    direct_txts = list(dir_path.glob("*.txt"))
-    if direct_txts:
-        canonical_source = dir_path / "source.txt"
-        if canonical_source.exists() and len(direct_txts) == 1:
-            return _resolve_canonical_whole_book(dir_path, canonical_source)
-        return _resolve_per_chapter_dir(dir_path)
-
-    canonical_chapter_dir = dir_path / "chapters"
-    if canonical_chapter_dir.is_dir():
-        return _resolve_per_chapter_dir(canonical_chapter_dir, title=dir_path.name)
-
-    raise FileNotFoundError(f"No .txt files in {dir_path}")
-
-
 # ---------------------------------------------------------------------------
 # Index helpers
 # ---------------------------------------------------------------------------
-
-
-def _title_from_index(dir_path: Path) -> str | None:
-    """Try to read the book title from ``index.json`` in *dir_path*."""
-    return _index_payload(dir_path).get("title")
 
 
 def _book_id_from_index(dir_path: Path) -> str | None:

@@ -9,6 +9,7 @@ from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 
 from .base import BaseAdapter, ChapterEntry
+from .listing import books_by_path, clean_title
 from .ordering import sort_chapters_by_title_number
 
 logger = logging.getLogger(__name__)
@@ -92,20 +93,7 @@ class _DeqixsBaseAdapter(BaseAdapter):
         return chapters
 
     def extract_book_list(self, soup: BeautifulSoup, base_url: str) -> list[dict]:
-        books: list[dict] = []
-        seen: set[str] = set()
-        for link in soup.find_all("a", href=True):
-            full = urljoin(base_url, link["href"])
-            if not self._INDEX_RE.search(urlparse(full).path):
-                continue
-            title = link.get_text(strip=True)
-            if not title or len(title) < 2:
-                continue
-            if full in seen:
-                continue
-            seen.add(full)
-            books.append({"title": title, "url": full})
-        return books
+        return books_by_path(soup, base_url, self._INDEX_RE)
 
     def is_index_url(self, url: str) -> bool:
         path = urlparse(url).path.rstrip("/")
@@ -115,12 +103,7 @@ class _DeqixsBaseAdapter(BaseAdapter):
 
     @staticmethod
     def _clean_title(title: str) -> str:
-        title = re.sub(r"[（(][^)）]*[)）]$", "", title).strip()
-        for suffix in ("最新章节", "无错字手打最新章节", "无错精校版"):
-            title = title.replace(suffix, "").strip()
-        if title.startswith("《") and title.endswith("》"):
-            title = title[1:-1]
-        return title.strip()
+        return clean_title(title, ("最新章节", "无错字手打最新章节", "无错精校版"))
 
 
 class DeqixsOrgAdapter(_DeqixsBaseAdapter):

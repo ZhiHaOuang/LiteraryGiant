@@ -7,9 +7,9 @@ only the domain changed and a different clean-title suffix set.
 from __future__ import annotations
 
 import logging
-import re
 
 from .base import DiscoverySource
+from .listing import clean_title
 from .ibiquge import IbiqugeAdapter
 
 logger = logging.getLogger(__name__)
@@ -52,10 +52,4 @@ class SuduguAdapter(IbiqugeAdapter):
 
     @staticmethod
     def _clean_title(title: str) -> str:
-        title = re.sub(r"[（(][^)）]*[)）]$", "", title).strip()
-        for suffix in _TITLE_SUFFIXES:
-            if title.endswith(suffix):
-                title = title[: -len(suffix)].strip()
-        if title.startswith("《") and title.endswith("》"):
-            title = title[1:-1]
-        return title.strip()
+        return clean_title(title, _TITLE_SUFFIXES, end_only=True)

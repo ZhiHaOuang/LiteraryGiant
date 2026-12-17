@@ -9,11 +9,12 @@ from pathlib import Path
 from typing import Any
 
 from shared import as_list, as_mapping, as_text
+from shared.type_helpers import dedupe_dicts
 
 from .audit_reports import build_worldview_threshold_report, write_json_report
 from .instance_cards import upgrade_reference_instance
 from .pattern_refinement import LIBRARY_SPECS, refine_pattern, taxonomy_for_pattern
-from .pattern_store import read_jsonl, write_jsonl_atomic
+from .record_io import read_jsonl, write_json_atomic, write_jsonl_atomic
 from .schemas import AUTOMATED_PATTERN_LIBRARIES
 
 
@@ -87,7 +88,7 @@ def materialize_abstract_library(
                 instances=instances,
             )
             pattern["example_variants"] = [row["description"] for row in variants]
-            pattern["variant_source_refs"] = _dedupe_dicts(
+            pattern["variant_source_refs"] = dedupe_dicts(
                 [
                     ref
                     for row in variants
@@ -107,11 +108,11 @@ def materialize_abstract_library(
             pattern["legacy_path"] = legacy_path
             review["legacy_path"] = legacy_path
             expected_folders.add(folder)
-            _write_json(folder / "pattern.json", pattern)
+            write_json_atomic(folder / "pattern.json", pattern)
             write_jsonl_atomic(folder / "instances.jsonl", normalized_instances)
             write_jsonl_atomic(folder / "variants.jsonl", variants)
             write_jsonl_atomic(folder / "counterexamples.jsonl", counterexamples)
-            _write_json(folder / "review.json", review)
+            write_json_atomic(folder / "review.json", review)
             index_row = _index_row(pattern, review=review, folder=relative_folder)
             library_indexes[library].append(index_row)
             materialized_rows.append(index_row)
@@ -150,7 +151,7 @@ def materialize_abstract_library(
         relations=relations,
         generated_at=generated_at,
     )
-    _write_json(output_root / "library_index.json", _library_index(library_indexes, generated_at=generated_at))
+    write_json_atomic(output_root / "library_index.json", _library_index(library_indexes, generated_at=generated_at))
     legacy_rows = [
         {
             "source_pattern_id": row.get("source_pattern_id", ""),
@@ -618,7 +619,7 @@ def _add_neighbor_reviews(
         readiness["eligible"] = bool(criteria) and all(bool(value) for value in criteria.values())
         review["promotion_readiness"] = readiness
         folder = output_root / pattern["library"] / "patterns" / pattern_id
-        _write_json(folder / "review.json", review)
+        write_json_atomic(folder / "review.json", review)
 
     merge_rows: list[dict[str, Any]] = []
     ordered = sorted(patterns.values(), key=lambda row: as_text(row.get("pattern_id")))
@@ -983,7 +984,7 @@ def _write_quality_reports(
     paths: dict[str, str] = {}
     for name, payload in reports.items():
         path = report_root / f"{name}.json"
-        _write_json(path, payload)
+        write_json_atomic(path, payload)
         paths[name] = str(path)
     return paths
 
@@ -1129,7 +1130,7 @@ def _write_routing_indexes(
     instance_index_path = routing_root / "pattern_instance_index.jsonl"
     dirty_path = routing_root / "dirty_clusters.jsonl"
     review_queue_path = routing_root / "llm_cluster_review_queue.jsonl"
-    _write_json(manifest_path, manifest)
+    write_json_atomic(manifest_path, manifest)
     write_jsonl_atomic(cluster_registry_path, cluster_registry)
     write_jsonl_atomic(instance_index_path, compact_instance_index)
     write_jsonl_atomic(dirty_path, dirty_clusters)
@@ -1167,23 +1168,5 @@ def _name_overlap(left: str, right: str) -> float:
     return len(left_chars & right_chars) / max(1, len(left_chars | right_chars))
 
 
-def _dedupe_dicts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    seen: set[str] = set()
-    result: list[dict[str, Any]] = []
-    for row in rows:
-        key = json.dumps(row, ensure_ascii=False, sort_keys=True)
-        if key not in seen:
-            result.append(row)
-            seen.add(key)
-    return result
-
-
 def _dedupe_text(values: list[str]) -> list[str]:
     return list(dict.fromkeys(value for value in values if value))
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(path.suffix + ".tmp")
-    temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    temp.replace(path)

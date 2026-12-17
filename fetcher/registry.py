@@ -30,10 +30,6 @@ RAWDATA_BOOKS_ROOT = TACITURN_NOVELS_RAW_ROOT
 CONTENT_IDS_FILENAME = "content_ids.json"
 DEFAULT_NOVEL_CATEGORY_DIR = "20_qita"
 
-def _registry_path(content_type: str = "book") -> Path:
-    return STORIES_PATH if content_type == "story" else REGISTRY_PATH
-
-
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -717,67 +713,6 @@ class BookRegistry:
                 if category.is_dir() and (category / canonical).exists():
                     return True
         return False
-
-    def _initial_id_high_watermark(
-        self,
-        *,
-        content_type: str,
-        roots: tuple[Path, Path],
-        prefix: str,
-    ) -> int:
-        """Return the legacy-safe registry/disk high-water mark.
-
-        This deliberately performs the expensive scan only when the matching
-        entry in ``_id_high_watermarks`` is absent.
-        """
-
-        occupied: set[int] = set()
-        try:
-            occupied.add(int(self.payload.get("last_id", 0)))
-        except (TypeError, ValueError):
-            pass
-        for key, info in self.payload.get("books", {}).items():
-            if info.get("content_type", "book") != content_type:
-                continue
-            candidates = (
-                key,
-                info.get("book_id"),
-                info.get("story_slug"),
-                info.get("book_slug"),
-            )
-            for candidate in candidates:
-                match = re.search(r"(?:^|_)(\d+)$", str(candidate or ""))
-                if match:
-                    occupied.add(int(match.group(1)))
-
-        for root in roots:
-            if not root.exists():
-                continue
-            for path in root.glob(f"{prefix}*"):
-                if not path.is_dir():
-                    continue
-                suffix = path.name.removeprefix(prefix)
-                if suffix.isdigit():
-                    occupied.add(int(suffix))
-        return max(occupied, default=0)
-
-    @staticmethod
-    def _id_candidate_exists(
-        candidate: int,
-        *,
-        prefix: str,
-        roots: tuple[Path, Path],
-        books: dict,
-    ) -> bool:
-        """Check a candidate with O(1) registry/path lookups."""
-
-        if str(candidate) in books:
-            return True
-
-        # Canonical IDs are zero-padded to four places, but also protect old
-        # unpadded directories that may be created after the initial scan.
-        directory_names = {f"{prefix}{candidate:04d}", f"{prefix}{candidate}"}
-        return any((root / name).exists() for root in roots for name in directory_names)
 
     def _touch(self, book_id: str, *, persist: bool = True) -> None:
         info = self.lookup(book_id)
