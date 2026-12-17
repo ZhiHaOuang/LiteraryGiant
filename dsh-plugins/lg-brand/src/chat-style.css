@@ -74,10 +74,12 @@ body[data-lg-ui] [data-sidebar-right-expand],
 body[data-lg-ui] [data-slot="conversation.session.header"] [class*="_viewsMoreAnchor"] {
   display: none !important;
 }
-body[data-lg-ui] [data-dsh-claude-part~="layout-frame"]:has(> [data-rightbar-col] [data-sidebar-right-guide]):not(:has(> [data-rightbar-col] [data-dockkit-column="1"], > [data-rightbar-col] [data-dockkit-float])) > [data-dsh-claude-part~="center-column"] {
+/* Only the adjacent rightbar changes this state. A :has() on the frame or
+   body would also run on each inserted chat message or dashboard card. */
+body[data-lg-ui] [data-dsh-claude-part~="center-column"]:has(+ [data-rightbar-col] [data-sidebar-right-guide]):not(:has(+ [data-rightbar-col] :is([data-dockkit-column="1"], [data-dockkit-float]))) {
   grid-column: 2 / -1;
 }
-body[data-lg-ui] [data-dsh-claude-part~="layout-frame"]:has(> [data-rightbar-col] [data-sidebar-right-guide]):not(:has(> [data-rightbar-col] [data-dockkit-column="1"], > [data-rightbar-col] [data-dockkit-float])) > [data-side="rightbar"],
-body[data-lg-ui]:has([data-rightbar-col] [data-sidebar-right-guide]):not(:has([data-rightbar-col] [data-dockkit-column="1"], [data-rightbar-col] [data-dockkit-float])) .dsh-claude-rightbar-close {
+body[data-lg-ui] [data-rightbar-col]:has([data-sidebar-right-guide]):not(:has([data-dockkit-column="1"], [data-dockkit-float])) ~ [data-side="rightbar"],
+body[data-lg-ui] [data-dsh-claude-part~="center-column"]:has(+ [data-rightbar-col] [data-sidebar-right-guide]):not(:has(+ [data-rightbar-col] :is([data-dockkit-column="1"], [data-dockkit-float]))) .dsh-claude-rightbar-close {
   display: none !important;
 }

@@ -7,11 +7,9 @@ import {ProtocolChat} from './registration-panel.jsx'
 export function InformationProtocolPanel({registration,onApplied,metricsRef}){
   const [section,setSection]=useState('people')
   const [selectedGroups,setSelectedGroups]=useState({})
-  const [selectedFacets,setSelectedFacets]=useState({})
   const workspace=useRef(null)
   const groups=useMemo(()=>protocolGroups(registration,section),[registration,section])
   const group=groups.find(g=>g.id===selectedGroups[section])??groups[0]
-  const facet=group?.facets?.find(f=>f.id===selectedFacets[group.id])??group?.facets?.[0]
 
   useLayoutEffect(()=>{
     const metrics=metricsRef.current,pane=workspace.current
@@ -25,16 +23,14 @@ export function InformationProtocolPanel({registration,onApplied,metricsRef}){
   function reviewSelection(target){
     setSection(target.section)
     if(target.group)setSelectedGroups(prev=>({...prev,[target.section]:target.group}))
-    if(target.facet)setSelectedFacets(prev=>({...prev,[target.group]:target.facet}))
   }
 
   return <div className="lg-protocol-workspace" ref={workspace}>
     <section className="lg-protocol lg-space-card" aria-label="Information Protocol">
       <PanelHeader title="Information Protocol"/>
-      <ProtocolVocabulary section={section} groups={groups} group={group} facet={facet}
-        onSection={setSection} onGroup={id=>setSelectedGroups(prev=>({...prev,[section]:id}))}
-        onFacet={id=>setSelectedFacets(prev=>({...prev,[group.id]:id}))}/>
+      <ProtocolVocabulary section={section} groups={groups} group={group}
+        onSection={setSection} onGroup={id=>setSelectedGroups(prev=>({...prev,[section]:id}))}/>
     </section>
-    <ProtocolChat catalog={registration} onReviewSelection={reviewSelection} selection={{section,group:group?.id,...(facet&&{facet:facet.id})}} onApplied={onApplied}/>
+    <ProtocolChat catalog={registration} onReviewSelection={reviewSelection} selection={{section,group:group?.id}} onApplied={onApplied}/>
   </div>
 }

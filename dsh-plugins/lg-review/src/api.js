@@ -1,10 +1,5 @@
-export async function request(input, signal) {
-  const response = await fetch('api/lg/books', { method: 'POST', signal,
-    headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
-  const result = await response.json()
-  if (!result.ok) throw new Error(result.error ?? 'Request failed')
-  return result.value
-}
+import { requestValue } from '../../shared/client-api.js'
+export const request = (input, signal) => requestValue('books', input, signal, 'Request failed')
 
 export async function reviewAcceptance(input) {
   const review = await request({...input, action:'acceptance-review'})

@@ -30,7 +30,7 @@ export function PanelHeader({title,trend=false,icon,children}){
   </header>
 }
 
-function TrendPlot({samples,unit,mode,highlight,caption}){
+function TrendPlot({samples,unit,mode,highlight,caption,children}){
   const scroller=useRef(null)
   const [point,setPoint]=useState(null)
   useEffect(()=>{
@@ -66,10 +66,27 @@ function TrendPlot({samples,unit,mode,highlight,caption}){
         })}
       </div></div>
     </div>
+    {children}
   </div><p className="lg-space-caption">{part?<>{column.position} · {part.label} · {bytes(part.n)} · <RollingShare part={Math.abs(part.n)} total={column.up+column.down}/></>:caption}</p></>
 }
 
-export function UsageCard({storage}){
+function BookShares({books,measurement,onBook}){
+  const byPath=new Map(books.map(book=>[book.path,book]))
+  const rows=(measurement.byBook??[]).filter(row=>byPath.has(row.path))
+    .map(row=>({...byPath.get(row.path),size:sumParts(row.parts)})).sort((a,b)=>b.size-a.size)
+  if(!rows.length)return null
+  const total=sumParts(measurement.parts)
+  return <div className="lg-space-books" role="group" aria-label="Storage by book">
+    <div>Current storage by book</div>
+    {rows.map(row=><button type="button" key={row.path} onClick={()=>onBook(row.path)}>
+      <span>{row.name}{row.archived?' (archived)':''}</span>
+      <i aria-hidden="true"><b style={{width:(total?100*row.size/total:0)+'%'}}/></i>
+      <strong>{bytes(row.size)}</strong>
+    </button>)}
+  </div>
+}
+
+export function UsageCard({storage,books,onBook}){
   const [unit,setUnit]=useState('chapter'),[mode,setMode]=useState('total'),[view,setView]=useState('bar')
   const [hover,setHover]=useState(null),[focus,setFocus]=useState(null),highlight=hover??focus
   const data=storage.value
@@ -101,7 +118,9 @@ export function UsageCard({storage}){
         <Modes name="Narrative Position" items={[['chapter','Chapters'],['plot',storySectionLabels.plot]]} value={unit} onChange={setUnit}/>
         <Modes name="Measurement" items={[['total','Total'],['delta','Delta']]} value={mode} onChange={setMode}/>
       </div></PanelHeader>
-      {history.length>0&&<TrendPlot key={unit+mode} samples={history} unit={unit} mode={mode} highlight={highlight} caption={notice}/>}
+      {history.length>0&&<TrendPlot key={unit+mode} samples={history} unit={unit} mode={mode} highlight={highlight} caption={notice}>
+        {history.length===1&&mode==='total'&&<BookShares books={books} measurement={data} onBook={onBook}/>}
+      </TrendPlot>}
       {!history.length&&notice&&<p className="lg-space-empty">{notice}</p>}
       {data.historyStatus==='session'&&<small>History is available for this session.</small>}
     </section>

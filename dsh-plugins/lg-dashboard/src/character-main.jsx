@@ -1,13 +1,16 @@
-import React,{useEffect,useId,useRef,useState} from 'react'
+import React,{useContext,useEffect,useState} from 'react'
+import {StoryPages} from './story-preload.js'
 import {RegistrationField,RegistrationValue} from '../../lg-storydata/src/registration-value.jsx'
-import {characterSection,previousKnowledge,readDossier} from './character-sections.js'
+import {characterAreas,characterSection,previousKnowledge,readDossier} from './character-sections.js'
 import {cardIntro,chapterRange,characterRoleView,term} from './story-fields.js'
+import {CharacterRelations,RelationDetails,useCharacterRelations} from './character-relations.jsx'
+import {DossierBack,DossierTabs} from './dossier-reader.jsx'
+import {useStoryReady} from './story-slide.jsx'
 import {PersonAvatar} from './person-avatar.jsx'
 import {StoryBrowser} from './story-browser.jsx'
 import {Pager,TemporalView} from './temporal-view.jsx'
 import {pageSlice} from './temporal-view-model.js'
-import {ProtocolRail} from '../../lg-storydata/src/protocol-rail.jsx'
-import protocolStyles from '../../lg-storydata/src/protocol-fields.css'
+import {StoryTabs} from './story-tabs.jsx'
 
 const bands=[{id:'inner',label:'人物内在'},{id:'outer',label:'人物外在'}]
 
@@ -15,7 +18,7 @@ const meanings={observation:'原文所见',belief:'人物判断','public-claim':
  interpretation:'解释性推断',scene:'当场',phase:'阶段','long-term':'长期',active:'进行中',blocked:'受阻',paused:'搁置',achieved:'达成',
  outgoing:'本人物对对方',incoming:'对方对本人物',mutual:'双向',public:'公开',private:'私下',triggers:'触发',impedes:'阻碍',revises:'修正',after:'后于'}
 
-export function useDossierRead(action,path,options){
+export function useDossierRead(action,path,options,stamp){
  const query=JSON.stringify(options),[result,setResult]=useState(null),[attempt,setAttempt]=useState(0)
  useEffect(()=>{
   const controller=new AbortController()
@@ -23,18 +26,12 @@ export function useDossierRead(action,path,options){
    if(!controller.signal.aborted)setResult({value})
   }).catch(error=>{if(!controller.signal.aborted)setResult({error:error.message})})
   return ()=>controller.abort()
- },[action,path,query,attempt])
+ },[action,path,query,attempt,stamp])
  return {...result,retry:()=>{setResult(null);setAttempt(n=>n+1)}}
 }
 
 function ReadError({request}){
  return request.error?<p role="alert">{request.error} <button type="button" onClick={request.retry}>重试</button></p>:null
-}
-function Fold({label,children}){
- const [open,setOpen]=useState(false)
- return <details className="lgd-dossier-fold" onToggle={event=>setOpen(event.currentTarget.open)}>
-  <summary>{label}</summary>{open&&children}
- </details>
 }
 function FieldValues({field}){
  const [page,setPage]=useState(0),slice=pageSlice(field.rows,page,3)
@@ -44,9 +41,9 @@ function FieldValues({field}){
   const meta=[entry.scope,entry.time,item.basis==='inference'&&'分析推断',item.freshness==='stale'&&'来源已变化，待复核',
    entry.nature!=='observation'&&meanings[entry.nature],term(entry.stance),meanings[entry.status],meanings[entry.direction],
    eventTitle(entry.event_id),meanings[entry.event_relation]??term(entry.event_relation),eventTitle(entry.related_event_id)].filter(Boolean)
-  return <div className="lg-example-value" key={item.module+'/'+entry.key}>
+  return <div className="lg-example-value" key={item.module+'/'+entry.key} data-shared-label={typed&&field.shape?.members?.[0]?.label===field.label||undefined}>
    {!typed&&entry.target&&<strong className="lgd-dossier-target">{entry.target}</strong>}
-   <RegistrationValue shape={typed?field.shape:'text'} value={typed?entry.structured:entry.value} compact/>
+   <RegistrationValue shape={typed?field.shape:'text'} value={typed?entry.structured:entry.value}/>
    {meta.length>0&&<small className="lgd-dossier-meta">{meta.join(' · ')}</small>}
   </div>
  })}
@@ -54,13 +51,14 @@ function FieldValues({field}){
 }
 function Extracted({path,person,section}){
  const [mode,setMode]=useState('experience')
- if(section==='experience')return <><div role="group" aria-label="人物经历内容" className="lgd-segment">
-  {[['experience','经历事件'],['character','事件前后状态']].map(([v,label])=><button key={v} aria-pressed={mode===v} onClick={()=>setMode(v)}>{label}</button>)}
- </div><TemporalView key={mode} path={path} mode={mode} subject={person.id}/></>
+ if(section==='experience')return <>
+  <div className="lgd-section-controls"><StoryTabs label="人物经历内容" value={mode} onChange={setMode} items={[['experience','经历事件'],['character','事件前后状态']]}/></div>
+  <TemporalView key={mode} path={path} mode={mode} subject={person.id}/>
+ </>
  const type=section==='personality'?'portrait':section
  return <StoryBrowser path={path} personField={person.id} options={{type,subject:person.id,participant:person.id}} empty="暂无相关资料。"/>
 }
-const relatedLabels={personality:'性格侧写',state:'状态变化',experience:'相关事件',relation:'人物关系'}
+const relatedLabels={personality:'性格侧写',state:'状态变化',experience:'相关事件',knowledge:'人物认知'}
 function ExtractedProfile({person,showNames}){
  const bio=cardIntro(person.payload.description,person.summary)
  const names=new Set(person.payload.aliases??[])
@@ -77,7 +75,7 @@ function ExtractedProfile({person,showNames}){
 
 function DossierPanel({path,person,category,registered,previous}){
  const {current,reviewed,fields}=characterSection(category,registered,previous)
- const id=category.id,knowledge=id==='state'?previousKnowledge(previous):[]
+ const id=category.id,knowledge=id==='knowledge'?previousKnowledge(previous):[]
  const direct=category.fields.length===1&&fields.length===1&&fields[0].shape?.members&&current?.entries.length>0
  return <section className="lgd-dossier-panel" aria-label={category.label+'资料'}>
   {direct?<div className="lg-example-record lgd-dossier-direct" role="group" aria-label={fields[0].label}>
@@ -89,42 +87,45 @@ function DossierPanel({path,person,category,registered,previous}){
   </dl>}
   {!fields.length&&(current?.entries.length>0?<p role="alert">当前目录无法识别这组登记字段。</p>:
    reviewed||registered&&previous&&!relatedLabels[id]&&id!=='profile'?<p className="lgd-muted">尚无{category.label}登记。</p>:null)}
-  {relatedLabels[id]&&(reviewed?<Fold label={relatedLabels[id]}><Extracted path={path} person={person} section={id}/></Fold>:
-   <Extracted path={path} person={person} section={id}/>)}
-  {id==='state'&&<Fold label="人物认知">{knowledge.length>0&&<div className="lg-example-record"><FieldValues field={{label:'人物认知',rows:knowledge}}/></div>}<Extracted path={path} person={person} section="knowledge"/></Fold>}
+  {knowledge.length>0&&<div className="lg-example-record"><FieldValues field={{label:'人物认知',rows:knowledge}}/></div>}
+  {relatedLabels[id]&&<>
+   {(reviewed||knowledge.length>0)&&<h4 className="lgd-extract-heading">{relatedLabels[id]}</h4>}
+   <Extracted path={path} person={person} section={id}/>
+  </>}
  </section>
 }
 
-export function CharacterMain({path,person,areas,initialTab,catalog}){
- const [tab,setTab]=useState(initialTab),groupId=useId(),contentId=useId()
- const lastCategory=useRef({}),active=areas.find(c=>c.id===tab)??areas[0]
- const registered=useDossierRead('registeredCharacter',path,{id:person.id})
- const previous=useDossierRead('character',path,{id:person.id})
+export function CharacterMain({path,person,onBack,backLabel='返回人物'}){
+ const stamp=useContext(StoryPages)?.stamp
+ const catalog=useDossierRead('registration')
+ const [tab,setTab]=useState('profile')
+ const registered=useDossierRead('registeredCharacter',path,{id:person.id},stamp)
+ const previous=useDossierRead('character',path,{id:person.id},stamp)
+ const graph=useCharacterRelations(path,person,registered.value,previous.value,stamp?.data_revision)
+ const areas=characterAreas(catalog.value).filter(c=>c.id!=='relation'||graph.selected)
+ const state=areas.findIndex(item=>item.id==='state')
+ if(state!==-1&&!areas.some(item=>item.id==='knowledge'))areas.splice(state+1,0,{id:'knowledge',band:'outer',label:'认知',colorIndex:6,fields:[]})
+ const active=areas.find(c=>c.id===tab)??areas[0]
  const registeredName=registered.value?.items.find(i=>i.module==='core@2.profile')?.entries.find(e=>e.facet==='names')?.structured?.primary
+ const name=registeredName||person.payload.name,showRelation=active.id==='relation'
  const role=characterRoleView(person.display?.character_role)
  const loaded=(catalog.value||catalog.error)&&(registered.value||registered.error)&&(previous.value||previous.error)
- const options=areas.filter(c=>c.band===active.band)
- function selectBand(band){
-  if(active.band===band)return
-  lastCategory.current[active.band]=active.id
-  const next=areas.find(c=>c.band===band&&c.id===lastCategory.current[band])??areas.find(c=>c.band===band)
-  setTab(next.id)
- }
+ useStoryReady(Boolean(loaded&&(!graph.loading||graph.error)))
  return <article className="lgd-dossier" aria-label={person.payload.name+'的人物卡'}>
-  <style>{protocolStyles}</style>
-  <header className="lgd-section-head"><div className="lgd-dossier-title"><PersonAvatar id={person.id} description={person.payload.description}/>
-   <div><h3>{registeredName||person.payload.name}</h3>{person.display?.character_role?.assignments?.length>0&&<small>{[role.roles,role.label,role.approval,chapterRange(role.scope)||role.scope].filter(Boolean).join(' · ')}</small>}</div>
-  </div></header>
-  <div className="lg-protocol-browser">
-   <nav aria-label="人物资料栏目">
-    <ProtocolRail label="人物分组" items={bands.filter(b=>areas.some(c=>c.band===b.id))} selected={active.band} controls={groupId} onSelect={selectBand} plain horizontal/>
-    <div id={groupId}><ProtocolRail label="人物分类" items={options} selected={active.id} controls={contentId} onSelect={setTab} horizontal/></div>
-   </nav>
-   <div className="lg-protocol-example" id={contentId}>
-    <ReadError request={catalog}/><ReadError request={registered}/>{previous.error!==registered.error&&<ReadError request={previous}/>}
-    {loaded?<DossierPanel key={active.id} path={path} person={person} category={active} registered={registered.value} previous={previous.value}/>:
-     <p role="status">正在读取人物登记…</p>}
+  <header className="lgd-section-head lgd-dossier-head">
+   <DossierBack label={backLabel} onBack={onBack}/>
+   <div className="lgd-dossier-title"><PersonAvatar id={person.id} description={person.payload.description}/>
+    <div><h3>{name}</h3>{person.display?.character_role?.assignments?.length>0&&<small>{[role.roles,role.label,role.approval,chapterRange(role.scope)||role.scope].filter(Boolean).join(' · ')}</small>}</div>
    </div>
+  </header>
+  <div className="lgd-dossier-body">
+   <DossierTabs label="人物" bands={bands} areas={areas} active={active} onSelect={setTab} resetKey={showRelation?graph.selected.key:active.id}>
+    <ReadError request={catalog}/><ReadError request={registered}/>{previous.error!==registered.error&&<ReadError request={previous}/>}
+    {showRelation?<RelationDetails name={name} peer={graph.selected}/>:loaded?<DossierPanel path={path} person={person} category={active} registered={registered.value} previous={previous.value}/>:
+     <p role="status">正在读取人物登记…</p>}
+   </DossierTabs>
+  <CharacterRelations person={person} name={name} graph={graph} graphOnly={showRelation}
+   dossierPending={!loaded} dossierError={registered.error||previous.error}/>
   </div>
  </article>
 }

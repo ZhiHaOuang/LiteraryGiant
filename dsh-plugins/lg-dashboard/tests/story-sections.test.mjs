@@ -14,7 +14,7 @@ test('the measured gallery width controls both tracks and page capacity',()=>{
  assert.deepEqual(peopleLayout(810,'card'),{columns:4,pageSize:8})
  assert.deepEqual(peopleLayout(810,'list'),{columns:5,pageSize:25})
  assert.deepEqual(peopleLayout(310,'list'),{columns:2,pageSize:10})
- assert.deepEqual(peopleLayout(310,'pack'),{columns:1,pageSize:6})
+ assert.deepEqual(peopleLayout(310,'card'),{columns:2,pageSize:4})
 })
 
 test('event display preserves partial order and unplaced events, filtering only registered actors',()=>{

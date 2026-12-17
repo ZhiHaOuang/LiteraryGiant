@@ -1,30 +1,25 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-
-const motionPreference='(prefers-reduced-motion: reduce)'
-function watchMotion(listener) {
-  const media=window.matchMedia(motionPreference)
-  media.addEventListener('change',listener)
-  return ()=>media.removeEventListener('change',listener)
-}
-export function useReducedDeckMotion() {
-  return useSyncExternalStore(watchMotion,()=>window.matchMedia(motionPreference).matches,()=>true)
-}
+import { useLayoutEffect, useRef, useState } from 'react'
+import { useReducedMotion as useReducedDeckMotion } from '../../shared/motion.js'
+export { useReducedDeckMotion }
 
 // Animate the group's occupied height so neighboring stacks follow it in normal flow.
 function deal(body, group, closing, interrupted) {
   const stack=body.querySelector('[data-group="'+group+'"]')
   const face=stack?.querySelector('.lgrv-stack-face')
-  if (!face || !stack.offsetHeight) return []
+  const openHeight=stack?.offsetHeight
+  if (!face || !openHeight) return []
   const cards=[...stack.querySelectorAll(':scope > .lgrv-card')]
   const style=getComputedStyle(stack), gap=parseFloat(style.rowGap)
   const faceHeight=parseFloat(style.getPropertyValue("--preview-height"))
   const foldedHeight=faceHeight+2+Math.min(2,Math.max(0,cards.length-1))*gap
-  const openHeight=stack.offsetHeight
   if (Math.abs(foldedHeight-openHeight)<1) return []
-  const front=cards[0], frontBox=front?.getBoundingClientRect(), viewport=body.getBoundingClientRect()
-  const visible=cards.map(card=>({card,bounds:card.getBoundingClientRect()})).filter(({card,bounds})=>{
-    return card===cards[0] || (bounds.bottom>=viewport.top && bounds.top<viewport.bottom)
-  })
+  const front=cards[0], viewport=body.getBoundingClientRect(), visible=[]
+  for(const card of cards){
+    const bounds=card.getBoundingClientRect()
+    if(card!==front && bounds.top>=viewport.bottom)break
+    if(card===front || bounds.bottom>=viewport.top)visible.push({card,bounds})
+  }
+  const frontBox=visible[0]?.bounds
   const step=Math.min(42,160/Math.max(1,visible.length-1))
   const duration=closing?170:215
   const easing=closing?'cubic-bezier(.4,0,.7,.4)':'cubic-bezier(.2,.7,.25,1)'
@@ -81,14 +76,16 @@ export function useReviewDeck(body, initial, shown) {
     return ()=>{
       current=false
       for(const event of ['pointerdown','focusin','input']) el.removeEventListener(event,startEditing,true)
+      // Read the whole interrupted pose before canceling any height effect.
+      // Interleaving the two forces a fresh layout for each card.
       for (const animation of animations) {
         const node=animation.effect.target
-        if (node.isConnected && animation.playState==='running') {
+        if (node.isConnected && animation.playState!=='idle') {
           const style=getComputedStyle(node)
           interrupted.current.set(node,(node.hasAttribute("data-group") || node.hasAttribute("data-front"))?{height:style.height}:{transform:style.transform,opacity:style.opacity})
         }
-        animation.cancel()
       }
+      animations.forEach(animation=>animation.cancel())
     }
   },[body,group,closing,reduced,shown])
   return {group,requested,select,settled:settledGroup===group && !closing}

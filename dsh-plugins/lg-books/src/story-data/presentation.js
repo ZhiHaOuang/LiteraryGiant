@@ -6,7 +6,7 @@ const entityKinds=['character','group','place','object','concept']
 const prominenceOrder=['core','major','supporting','minor','unknown']
 const typeOrder=Object.keys(catalog)
 const facets={summary:'概括',rhythm:'节奏',emotion:'情绪',style:'文风',theme:'主题',logic:'逻辑',desire:'欲望',value:'价值取向',fear:'恐惧',behavior:'行为倾向',voice:'表达习惯',contradiction:'内在矛盾',growth:'变化'}
-const compareText=(a,b)=>a.localeCompare(b,'zh-CN',{numeric:true})
+const compareText=new Intl.Collator('zh-CN',{numeric:true}).compare
 const short=text=>Array.from(String(text??'').replace(/\s+/gu,' ').trim()).slice(0,56).join('')
 
 function characterRoles(records){

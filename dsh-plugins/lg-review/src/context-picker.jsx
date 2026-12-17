@@ -1,11 +1,11 @@
+import { postJSON } from '../../shared/client-api.js'
 import React, { useEffect, useState } from 'react'
 import {request} from './api.js'
 export function ContextPicker({ path, value, onChange, disabled }) {
   const [documents, setDocuments] = useState([]), [available, setAvailable] = useState(false)
   useEffect(() => {
     const controller = new AbortController(); setAvailable(false); setDocuments([])
-    fetch('api/lg/context', { method: 'POST', signal: controller.signal, headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'documents', path }) }).then(response => response.json()).then(result => {
+    postJSON('context', { action: 'documents', path }, controller.signal).then(response => response.json()).then(result => {
       if (!controller.signal.aborted && result.ok) { setAvailable(true); setDocuments(result.value) }
     }).catch(() => {})
     return () => controller.abort()

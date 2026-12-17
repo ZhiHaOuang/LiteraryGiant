@@ -4,8 +4,10 @@ export const timePresets=[['today','当天'],['24h','近24小时'],['7d','近7�
 // Bencho's supplied Colour palette, with gray reserved for missing composition.
 export const timelineColors={...componentColors,system:'#9d7bf5',schemas:'#5b8def',user:'#9ab8db',developer:'#f2c46d',skill:'#74dcae',assistant:'#e57bb8',tool:'#74dcae',other:'#9ab8db',text:'#9d7bf5',reasoning:'#5b8def',toolarg:'#f2c46d',unknown:'#b6bec8',ttft:'#5b8def',unsegmented:'#b6bec8'}
 export const timelineCapacity=width=>Math.max(1,Math.min(96,Math.floor((Math.max(1,width)+COLUMN_GAP)/(MAX_BAR_WIDTH+COLUMN_GAP))))
-export const timeLabel=(time,step)=>new Intl.DateTimeFormat('en-GB',step<86400000?{hour:'2-digit',minute:'2-digit'}:{month:'2-digit',day:'2-digit'}).format(time)
-export const timeTooltip=time=>new Intl.DateTimeFormat('en-GB',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(time)
+const clock=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit'})
+const day=new Intl.DateTimeFormat('en-GB',{month:'2-digit',day:'2-digit'})
+export const timeLabel=(time,step)=>(step<86400000?clock:day).format(time)
+export const timeTooltip=new Intl.DateTimeFormat('en-GB',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format
 const metricLabels={completed:'Completed',failed:'Failed',pending:'Running',ttft:'TTFT',reasoning:'Reasoning',text:'Answers',toolarg:'Tool args',other:'Other',unsegmented:'Unrecorded'}
 
 function metricPair(total,mode){

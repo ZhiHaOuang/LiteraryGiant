@@ -1,3 +1,5 @@
+import { postJSON } from '../../shared/client-api.js'
+import { registerPanel } from '../../shared/register-panel.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { Cards } from './cards.jsx'
 import { AbstractBrowser } from './abstract-browser.jsx'
@@ -5,8 +7,7 @@ import referenceStyle from './abstract-browser.css'
 
 export const inject = ['slots', 'locale']
 async function request(endpoint, input, signal) {
-  const response = await fetch(`api/lg/${endpoint}`, { method: 'POST', signal,
-    headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
+  const response = await postJSON(endpoint, input, signal)
   if (endpoint === 'books' && response.status === 404) throw new Error('启用作品管理插件后可使用作品检索与分析卡。')
   if (endpoint === 'library/abstract' && response.status === 404) throw new Error('请重新打开 LiteraryGiant，加载新版文学参考库。')
   const result = await response.json()
@@ -90,9 +91,5 @@ function Library() {
   </div></main>
 }
 export function apply(ctx) {
-  ctx.effect(() => ctx.locale.register('lg-library', { zh: { title: '文学资料' }, en: { title: 'Literary References' } }), 'lg-library: locale')
-  const t = ctx.locale.bind('lg-library')
-  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'lg-library', locale: 'lg-library' }, () => <Library/>))
-  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'lg-library', order: 17,
-    locale: 'lg-library', label: () => 'Literary References' }, () => <span aria-hidden="true">▤</span>))
+  registerPanel(ctx, {id: 'lg-library', order: 17, title: 'Literary References', icon: '▤', zh: '文学资料'}, () => <Library/>)
 }

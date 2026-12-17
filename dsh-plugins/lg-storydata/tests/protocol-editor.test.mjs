@@ -7,6 +7,40 @@ import {createProtocolEditor,requestOperation} from '../src/protocol-editor.js'
 import {baseRegistration,applyOperation,checkValue} from '../src/registration.js'
 
 import {extendGuide,protocolGroups,sectionProtocol} from '../src/section-protocol.js'
+import Ajv from 'ajv/dist/2020.js'
+import contract from '../../lg-books/src/story-data/contract.json' with {type:'json'}
+import {checkShape,valueLimits} from '../src/registration.js'
+
+test('guide examples use named, bounded values and Books examples match the actual payload schemas',()=>{
+  const ajv=new Ajv({strict:false,allErrors:true})
+  let guides=0,records=0
+  for(const groups of Object.values(sectionProtocol))for(const group of groups)for(const field of group.facets){
+    if(field.recordType){
+      const validate=ajv.compile({$defs:contract.$defs,$ref:'#/$defs/'+field.recordType})
+      assert.ok(validate(field.example),field.id+' '+ajv.errorsText(validate.errors))
+      records++
+    }else{
+      checkShape(field.shape)
+      checkValue(field.shape,field.example)
+      assert.ok(field.shape.members.length>=2)
+      assert.ok(field.shape.members.every(m=>m.shape!=='text'))
+      guides++
+    }
+  }
+  assert.equal(guides,28)
+  assert.equal(records,9)
+})
+
+test('guide additions validate supplied shapes and still read existing local text examples',()=>{
+  const facet={id:'tide',label:'潮次',purpose:'记录潮次。',terms:['高潮'],shape:{members:[{id:'count',label:'次数',shape:'integer'}]},example:{count:2}}
+  const extend=f=>extendGuide(baseRegistration,{type:'add_guide_facet',section:'world',group:'world.space',facet:f})
+  assert.deepEqual(protocolGroups(extend(facet),'world')[0].facets.at(-1).example,{count:2})
+  for(const example of [{count:-1},{count:'两次'},{count:2,other:1}])assert.throws(()=>extend({...facet,example}))
+  assert.throws(()=>extend({...facet,shape:'sql',example:'x'}))
+  assert.throws(()=>extend({...facet,shape:'label',example:'潮'.repeat(valueLimits.label+1)}))
+  const {shape,...legacy}=facet
+  assert.equal(protocolGroups(extend({...legacy,example:'一日两潮。'}),'world')[0].facets.at(-1).example,'一日两潮。')
+})
 
 const extra={type:'add_category',category:{id:'learning',label:'修习',band:'inner',fields:[
   {id:'stage2',label:'境界',many:false,shape:{choices:['入门']},example:'入门'}]}}

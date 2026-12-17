@@ -6,6 +6,29 @@ import {join} from 'node:path'
 import {TeamStore} from '../src/store.js'
 const setup=(t,limit=100)=>{const directory=mkdtempSync(join(tmpdir(),'lg-team-test-'));const store=new TeamStore(directory,'test',limit);t.after(()=>store.close());return {store,directory}}
 const input={role:'analysis',objective:'分析现场',operation:'a',inputs:[],method:true,prompt_hash:'test'}
+test('chapter usage keeps single-source, shared and unassigned requests disjoint across books and archives',t=>{
+ const {store}=setup(t,null),path='/books/novel',bookId='novel'
+ const usage={inputTokens:50,cacheReadTokens:20,cacheWriteTokens:5,outputTokens:25,reasoningTokens:12}
+ function record(session,usage){
+  const r=store.reserve({sessionId:session})
+  store.finish(r.id,{status:'completed',usage})
+  return r.id
+ }
+ function task(operation,ids,at=path,book_id=bookId){
+  const source_id=store.source(operation,{fingerprint:operation,path:at,book_id,chapters:ids.map(document_id=>({document_id}))})
+  return store.createTask(operation,{...input,operation,source_id}).task.child
+ }
+ const single=task('one',[51]),shared=task('both',[51,82])
+ record(single,usage);record(single,null);record(shared,usage)
+ store.bind('ordinary','coordinator',path);record('ordinary',usage)
+ record(task('old-book',[51],path,'prior-project'),null)
+ record(task('legacy',[51],path,null),null)
+ record(task('other',[51],path+'-other'),usage)
+ const archived=record(single,usage)
+ store.db.prepare('INSERT INTO dashboard_archives VALUES(?,?,?)').run(archived,'fixture',new Date().toISOString())
+ assert.deepEqual(store.chapterUsage(path,bookId),{chapters:{51:{requests:2,measured:1,tokens:100}},
+  multi:{requests:1,measured:1,tokens:100},unassigned:{requests:2,measured:1,tokens:100}})
+})
 test('operations are idempotent and dependencies cannot cross sessions or snapshots',t=>{
  const {store}=setup(t);const source_id=store.source('owner',{fingerprint:'one',path:'/fixture'})
  const first=store.createTask('owner',{...input,source_id});assert.equal(first.created,true)

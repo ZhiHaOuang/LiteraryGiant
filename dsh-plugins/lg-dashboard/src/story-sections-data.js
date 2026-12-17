@@ -1,12 +1,11 @@
 import {storySectionLabels} from '../../lg-books/src/story-data/labels.js'
 
 export const storySections=[
- {id:'people',title:storySectionLabels.people,icon:'person',description:'查看人物的内在特征、当前处境和故事经历。',topics:['简介与能力','性格与状态','经历与关系']},
- {id:'plot',title:storySectionLabels.plot,icon:'plot',description:'沿故事发展整理事件、章节与叙事节奏。',topics:['具体情节','章节梗概','伏笔与线索','读者揭示','节奏与情绪']},
- {id:'world',title:storySectionLabels.world,icon:'world',description:'查看世界的规则，以及情节发生的地点。',topics:['世界设定','读者揭露','地点档案','情节场景']},
+ {id:'people',title:storySectionLabels.people,icon:'person'},
+ {id:'plot',title:storySectionLabels.plot,icon:'plot'},
+ {id:'world',title:storySectionLabels.world,icon:'world'},
 ]
 export function peopleLayout(width,view){
- if(view==='pack')return {columns:1,pageSize:6}
  const compact=view==='list',gap=compact?6:10
  const minimum=compact?(width<400?136:155):(width<400?147:188)
  const columns=Math.max(1,Math.floor((width+gap)/(minimum+gap)))

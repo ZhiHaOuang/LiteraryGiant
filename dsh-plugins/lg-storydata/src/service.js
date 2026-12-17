@@ -30,6 +30,29 @@ function presentRows(db,rows) {
   })
 }
 
+// A text-only bond can point back to this character only if its name identifies one dossier.
+function incomingCharacterRelations(db,id) {
+  if(!db.prepare("SELECT 1 FROM lg_outline_heads WHERE id<>? AND module IN ('core@2.relation','core@1.relationships') LIMIT 1").get(id))return []
+  let names=[]
+  if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='lg_story_data_records'").get()){
+    names=db.prepare(`WITH characters AS (
+      SELECT r.id,json_extract(v.payload_json,'$.payload.name') AS name,json_extract(v.payload_json,'$.payload.aliases') AS aliases
+      FROM lg_story_data_records r JOIN lg_story_data_revisions v ON r.head=v.id
+      WHERE r.type='entity' AND json_extract(v.payload_json,'$.payload.entity_kind')='character'
+    ), names AS (SELECT id,name FROM characters UNION SELECT c.id,a.value FROM characters c,json_each(c.aliases) a)
+    SELECT name FROM names GROUP BY name HAVING count(*)=1 AND min(id)=?`).all(id).map(row=>row.name)
+  }
+  const rows=db.prepare('SELECT r.item,h.revision'+heads+`WHERE h.id<>? AND r.section='people'
+    AND (h.module='core@2.relation' OR (h.module='core@1.relationships' AND NOT EXISTS (
+      SELECT 1 FROM lg_outline_heads newer WHERE newer.id=h.id AND newer.module='core@2.relation')))
+    AND EXISTS (SELECT 1 FROM json_each(r.item,'$.entries') e WHERE json_extract(e.value,'$.target_id')=?
+      OR (json_extract(e.value,'$.target_id') IS NULL AND
+        coalesce(json_extract(e.value,'$.structured.target'),json_extract(e.value,'$.target')) IN (SELECT value FROM json_each(?))))
+    ORDER BY h.id`).all(id,id,JSON.stringify(names))
+  return presentRows(db,rows).map(item=>({...item,entries:item.entries.filter(e=>
+    e.target_id ? e.target_id===id : names.includes(e.structured?.target??e.target))}))
+}
+
 export function createOutline(books,registration=()=>structuredClone(baseRegistration)) {
   return {
     characterProtocol,registration,
@@ -51,7 +74,7 @@ export function createOutline(books,registration=()=>structuredClone(baseRegistr
       if(!options||Object.keys(options).join()!=='id'||typeof id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(id))throw Error('需要人物档案 ID')
       return books.readState(path,db=>{
         const items=initialized(db)?presentRows(db,db.prepare('SELECT r.item,h.revision'+heads+"WHERE h.id=? AND r.section='people' AND h.module LIKE 'core@2.%' ORDER BY h.module").all(id)):[]
-        return {version:'lg.storydata.character.v2',id,book_id:bookId(db),items}
+        return {version:'lg.storydata.character.v2',id,book_id:bookId(db),items,incomingRelations:initialized(db)?incomingCharacterRelations(db,id):[]}
       })
     },
     entrySources(path,options={}) {
@@ -139,19 +162,27 @@ export function createOutline(books,registration=()=>structuredClone(baseRegistr
     },
     main(path,options={}) {
       if (!options || typeof options!=='object' || Array.isArray(options) ||
-          Object.keys(options).some(key=>!['section','id','limit','offset','other_modules'].includes(key))) {
+          Object.keys(options).some(key=>!['section','id','limit','offset','other_modules','relations_only'].includes(key))) {
         throw Error('Main 仅支持作者当前视图，请使用有效的查询条件')
       }
       const {section,id} = options, {limit,offset} = page(options)
       if (section!==undefined && !sections.includes(section)) throw Error('未知板块')
       if (id!==undefined && (typeof id!=='string' || !id.length || id.length>120)) throw Error('档案 ID 无效')
       if (options.other_modules!==undefined && (![true,'extensions'].includes(options.other_modules) || section!=='people' || !id)) throw Error('其他模块需指定人物档案')
+      if (options.relations_only!==undefined && (options.relations_only!==true || section!=='people' || id || options.other_modules))
+        throw Error('关系索引仅支持本书人物栏目')
       return books.readState(path,db=>{
         const result = {api_version:readVersion,book_id:bookId(db),offset,limit,total:0,items:[]}
         if (!initialized(db)) return result
         const filters = [], args = []
         if (section!==undefined) { filters.push('r.section=?'); args.push(section) }
         if (id!==undefined) { filters.push('h.id=?'); args.push(id) }
+        if (options.relations_only) {
+          // A v2 registration supersedes the legacy dossier even if its source
+          // later becomes stale. Do not resurrect the older bond in that case.
+          filters.push(`(h.module='core@2.relation' OR (h.module='core@1.relationships' AND NOT EXISTS (
+            SELECT 1 FROM lg_outline_heads newer WHERE newer.id=h.id AND newer.module='core@2.relation')))`)
+        }
         if (options.other_modules) {
           const modules=characterGroups.map(g=>g.module)
           filters.push('h.module NOT IN ('+modules.map(()=>'?').join(',')+')')

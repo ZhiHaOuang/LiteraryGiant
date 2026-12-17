@@ -6,7 +6,7 @@ export const inject=['tools','systemPrompt','literaryTeams']
 export const Config=z.object({role:z.union(Object.keys(presetIds).map(v=>z.const(v))).required()})
 /** Preset-scoped persona and capability policy; never a second AgentLoop. */
 export function apply(ctx,config){
-  const allow=config.role==='coordinator'?mainPresetTools:[...memberTools(config.role),
+  const allow=config.role==='coordinator'?mainPresetTools:[...memberTools(config.role),'lg_chat_progress',
     ...(config.role==='analysis'?['lg_outline_prior','lg_outline_propose','lg_outline_review']:[])]
   // The host binds the allow-list to agent.ctx after the preset is mounted.
   // Filtering here would also hide preset-local ask_user_question from descendants.

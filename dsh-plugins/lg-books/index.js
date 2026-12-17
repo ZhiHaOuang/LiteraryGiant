@@ -1,9 +1,8 @@
-import {realpathSync} from 'node:fs'
 import {createBookManagement} from './src/book-management.js'
 import {createShelf,prepareDirectories} from './src/bookshelf.js'
 import z from '@deepseek-ai/schemastery'
 import {oldRuns,legacyRun,verifyOldVersion} from './src/legacy-runs.js'
-import { describeBook, openBook, readBook } from './src/read.js'
+import { openBook, readBook } from './src/read.js'
 import { renameBook } from './src/book-title.js'
 import { ensurePolicy } from './src/supervision-policy.js'
 import { readManuscript,document,version,chapterSnapshot } from './src/manuscript.js'
@@ -22,7 +21,9 @@ import {candidateAnalysis} from './src/candidate-analysis.js'
 import {latestPublication,retryAnalyses} from './src/analysis-publication.js'
 import {timelineView} from './src/story-data/temporal.js'
 import {storyRecordHistory} from './src/story-data/store.js'
+import {readStoryTime} from './src/story-data/queries.js'
 import {readStoryPage,readStoryTimeline,readStoryOverview} from './src/story-data/read-model.js'
+import {watchStory} from './src/story-data/watch.js'
 
 export const inject = ['configEditor']
 export const Config = z.object({ projects: z.array(z.string()).default([]), archivedProjects:z.array(z.string()).default([]), removedProjects:z.array(z.string()).default([]), shelvedWorkspaces:z.array(z.object({path:z.string(),title:z.string(),sessionIds:z.array(z.string())})).default([]), rootDirectory: z.string().default(''), booksDirectory:z.string().default(''), libraryDirectory:z.string().default('') })
@@ -37,11 +38,7 @@ export function apply(ctx, config) {
   const shelf=createShelf(config,()=>ctx.get('workspaceRegistry'),persist)
   const management=createBookManagement(shelf,persist)
   ctx.inject(['workspaceRegistry'],scope=>{scope.effect(()=>{void shelf.sync().catch(()=>{});return ()=>{}},'lg-books: load book workspaces')})
-  const registered = path => {
-    path=realpathSync(path)
-    if (!shelf.list({includeArchived:true}).some(book=>!book.error&&book.path===path)) throw new Error('请先在控制台添加此作品。')
-    return path
-  }
+  const {registered}=shelf
   const verifyGeneration = (path, generation) => {
     if (generation.references?.length) {
       const library = ctx.get('literaryLibrary')
@@ -58,6 +55,8 @@ export function apply(ctx, config) {
   }
   const books = {
     storyTimeProjection:records=>timelineView(records),
+    // Internal author-planning view. Avoid the dashboard's whole-book revision scan.
+    storyRecordsAt:(path,through_chapter)=>readStoryTime(registered(path),{through_chapter,include_candidates:true}).records,
     storyTime:(path,options)=>readStoryTimeline(registered(path),options),
     storyData:(path,options)=>readStoryPage(registered(path),options),
     storyOverview:(path,options)=>readStoryOverview(registered(path),options),
@@ -116,12 +115,15 @@ export function apply(ctx, config) {
   books.documents = createDocuments(books, verifyGeneration)
   ctx.effect(() => ctx.provide('literaryBooks', books), 'lg-books: service')
   ctx.inject(['connection'], scope => {
+  const lifetime=new AbortController()
+  scope.effect(()=>()=>lifetime.abort(),'lg-books: close story watches')
   scope.effect(() => scope.connection.fetch.register({
     path: '/api/lg/books', methods: ['POST'], requestBody: 'buffered',
     async fetch(request) {
       try {
         const input = await request.json()
         if (!input || typeof input !== 'object') throw new Error('请求格式错误。')
+        if (input.action === 'story-watch') return watchStory(registered(input.path), AbortSignal.any([request.signal,lifetime.signal]))
         let value
         if (input.action === 'shelf') value = await books.shelf()
         else if (input.action === 'configure-directories') value = await books.configureDirectories(input)
@@ -197,4 +199,3 @@ export function apply(ctx, config) {
   }), 'lg-books: documents API')
   })
 }
-

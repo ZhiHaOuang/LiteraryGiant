@@ -1,0 +1,80 @@
+@import "tailwindcss/theme.css" layer(theme);
+@source "./components/ui/*.tsx";
+@source "./registration-panel.jsx";
+
+/* DSH shares a document between plugins. Keep utilities within the assistant. */
+@scope (.lg-reg-chat) {
+  @tailwind utilities;
+}
+@custom-variant dark (&:where(.dark, .dark *, [data-ds-dark-theme], [data-ds-dark-theme] *));
+
+:root {
+  --ring-duration: 150ms;
+  --bubble-received: #e9e9eb;
+  --bubble-received-foreground: #000000;
+}
+.dark, [data-ds-dark-theme] {
+  --bubble-received: #3b3b3d;
+  --bubble-received-foreground: #ffffff;
+}
+
+.lg-reg-chat {
+  /* Keep the Dashboard’s terracotta on messages across host palettes. */
+  --bubble-sent: #d97757;
+  --bubble-sent-foreground: #fff;
+  --primary: var(--dsw-alias-button-primary-fill, #d97757);
+  --foreground: var(--dsw-alias-label-primary, var(--bubble-received-foreground));
+  --secondary: var(--dsw-alias-bg-layer-2, var(--bubble-received));
+}
+
+@theme inline {
+  --color-bubble-sent: var(--bubble-sent);
+  --color-bubble-sent-foreground: var(--bubble-sent-foreground);
+  --color-bubble-received: var(--bubble-received);
+  --color-bubble-received-foreground: var(--bubble-received-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--dsw-alias-label-primary, var(--bubble-received-foreground));
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-muted: var(--dsw-alias-bg-layer-2, var(--bubble-received));
+  --color-muted-foreground: var(--dsw-alias-label-secondary, #777);
+  --color-background: var(--dsw-alias-bg-base, white);
+  --color-card: var(--dsw-alias-bg-layer-1, white);
+  --color-border: var(--dsw-alias-border-l2, #ccc);
+  --color-input: var(--dsw-alias-border-l2, #ccc);
+  --color-ring: var(--dsw-alias-state-business-primary, var(--bubble-sent));
+  --color-destructive: var(--dsw-alias-state-error-primary, #bc3535);
+}
+
+@utility transition-ring {
+  transition-property: color, background-color, border-color, box-shadow, outline-color, outline-offset;
+  transition-duration: var(--ring-duration);
+  transition-timing-function: var(--ease-out);
+  @media (prefers-reduced-motion: reduce) { transition-duration: 0ms; }
+}
+.t-msg-dots {
+  --msg-dot-cycle: 0.55s;
+  --msg-dot-stagger: 100ms;
+  --msg-dot-lift: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 1lh;
+}
+.t-msg-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.45;
+  animation: msg-dot-bounce var(--msg-dot-cycle) infinite;
+  animation-delay: calc(var(--msg-dot-stagger) * var(--msg-dot-index, 0));
+}
+@keyframes msg-dot-bounce {
+  0%, 90%, 100% { transform: translateY(0); opacity: 0.45; }
+  45% { transform: translateY(calc(var(--msg-dot-lift) * -1)); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-msg-dot { animation: none; opacity: 0.6; }
+}
+body[data-dsh-claude-motion=reduced] .t-msg-dot { animation: none; opacity: 0.6; }

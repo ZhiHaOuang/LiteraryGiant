@@ -1,3 +1,4 @@
+import { postJSON } from '../../shared/client-api.js'
 import React, { useEffect, useRef, useState } from 'react'
 
 export function ReferencePicker({ path, selected, onChange, disabled }) {
@@ -8,8 +9,7 @@ export function ReferencePicker({ path, selected, onChange, disabled }) {
     active.current?.abort(); const controller = new AbortController(); active.current = controller
     setBusy(true); setError(''); setResult(null)
     try {
-      const response = await fetch('api/lg/library', { method: 'POST', signal: controller.signal,
-        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'search', path, query, limit: 5 }) })
+      const response = await postJSON('library', { action: 'search', path, query, limit: 5 }, controller.signal)
       if (response.status === 404) throw new Error('资料选择需要启用 lg-library 插件。')
       const value = await response.json()
       if (!value.ok) throw new Error(value.error)

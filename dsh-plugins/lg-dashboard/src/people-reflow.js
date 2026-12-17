@@ -1,25 +1,27 @@
-// The grid keeps its previous width until the size observer delivers the new one.
-// Read both sets of card bounds in batches, only when a card can change rows.
+// View, sort and column changes share one transform owner. Sample the actual
+// positions before canceling interrupted moves, keyed by the surviving buttons.
 export function createPeopleReflow(grid){
  const active=new Set()
- let previousColumns=0
+ let previousColumns=0,previousWidth=0
  function stop(){
   for(const animation of active)animation.cancel()
   active.clear()
  }
- function resize(width,columns){
+ const snapshot=()=>new Map(Array.from(grid.children,card=>[card,card.getBoundingClientRect()]))
+ function resize(width,columns,before){
   if(width<=0)return
-  const crossing=previousColumns!==0&&previousColumns!==columns
-  const cards=crossing?Array.from(grid.children):[]
-  const before=cards.map(card=>card.getBoundingClientRect())
-  if(crossing)stop()
-  grid.style.width=width+'px'
-  grid.style.setProperty('--people-columns',String(columns))
+  const crossing=previousColumns&&previousColumns!==columns
+  if(crossing&&!before)before=snapshot()
+  if(before)stop()
+  if(previousWidth!==width)grid.style.width=width+'px'
+  previousWidth=width
+  if(previousColumns!==columns)grid.style.setProperty('--people-columns',String(columns))
   previousColumns=columns
-  const after=cards.map(card=>card.getBoundingClientRect())
-  cards.forEach((card,index)=>{
-   const from=before[index],to=after[index]
-   if(!from.width||!to.width||!from.height||!to.height)return
+  if(!before)return
+  const after=snapshot()
+  after.forEach((to,card)=>{
+   const from=before.get(card)
+   if(!from?.width||!to.width||!from.height||!to.height)return
    const dx=from.left-to.left,dy=from.top-to.top
    if(Math.max(Math.abs(dx),Math.abs(dy),Math.abs(from.width-to.width),Math.abs(from.height-to.height))<.5)return
    const animation=card.animate([
@@ -35,5 +37,5 @@ export function createPeopleReflow(grid){
   grid.style.removeProperty('--people-columns')
   grid.style.removeProperty('width')
  }
- return {resize,destroy}
+ return {resize,destroy,snapshot}
 }

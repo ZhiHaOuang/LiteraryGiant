@@ -1,5 +1,6 @@
 import {createOutline} from './src/service.js'
 import {overview,bookInventory,chapterInventory} from './src/inventory.js'
+import {extractedInventory} from './src/extraction-index.js'
 import {createSpaceReader} from './src/space-history.js'
 import {createProtocolEditor,requestOperation} from './src/protocol-editor.js'
 export const inject = ['literaryBooks']
@@ -12,9 +13,9 @@ export function apply(ctx) {
   const service={...createOutline(books,editor.read),storage:space.read,overview:(_path,options)=>({...overview(books,options),registration:editor.read()}),
     book:(path,options)=>{
       const result=bookInventory(books,path,options)
-      result.packs.push({id:'core',version:2,modules:Object.fromEntries(editor.read().categories.map(c=>[c.id,['people']]))})
+      result.packs?.push({id:'core',version:2,modules:Object.fromEntries(editor.read().categories.map(c=>[c.id,['people']]))})
       return result
-    },chapters:path=>chapterInventory(books,path)}
+    },chapters:(path,options)=>chapterInventory(books,path,options),extracted:(path,options)=>extractedInventory(books,path,options)}
   ctx.effect(()=>ctx.provide('literaryStoryData',service),'lg-storydata: story data')
   ctx.effect(()=>ctx.provide('literaryOutline',service),'lg-outline: Main dossiers')
   for(const route of ['outline','storydata']) ctx.inject(['connection'],scope=>scope.effect(()=>scope.connection.fetch.register({
@@ -29,7 +30,7 @@ export function apply(ctx) {
           const value=await editor[method](options)
           return Response.json({ok:true,value},{headers})
         }
-        const allowed=route==='outline'?['main','character']:['overview','book','chapters','storage','main','character','registration','registeredCharacter','entrySources']
+        const allowed=route==='outline'?['main','character']:['overview','book','chapters','extracted','storage','main','character','registration','registeredCharacter','entrySources']
         if (!allowed.includes(action)) throw Error('未知资料读取操作')
         return Response.json({ok:true,value:await service[action](path,options)},{headers})
       } catch (error) {

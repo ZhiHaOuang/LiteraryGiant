@@ -1,9 +1,7 @@
+import { usePanelTask } from '../../shared/use-panel-task.js'
+import { previewChange, requestValue as request } from '../../shared/client-api.js'
 import React, { useEffect, useRef, useState } from 'react'
-import { ContextPicker } from '../../lg-review/src/context-picker.jsx'
-async function request(endpoint,input,signal) {
- const response=await fetch(`api/lg/${endpoint}`,{method:'POST',signal,headers:{'content-type':'application/json'},body:JSON.stringify(input)})
- const result=await response.json();if(!result.ok)throw new Error(result.error);return result.value
-}
+import { ContextPicker } from './context-picker.jsx'
 const labels = {consistency:'一致性检查',manuscript:'正文',scenes:'场景卡',decisions:'创作方向',facts:'正式事实',timeline:'时间线',foreshadowing:'伏笔',context:'上下文',card:'场景约束','fact-source':'事实来源待复核','canonical-conflict':'正式事实取值不一致','scene-plan':'场景计划','scene-length':'场景字数','forbidden-content':'约束内容提及','character-availability':'人物状态提及','scene-identity':'场景关联',error:'数据异常',warning:'待复核',info:'提示',open:'待处理',resolved:'已处理',dismissed:'作者忽略'}
 const label = value => labels[value] ?? ({quality:'章节质量',length:'篇幅',workflow:'场景采用',hook:'章末提示'}[value]) ?? value
 export function ReviewPanel({path,target,onClose,onRevise}) {
@@ -12,35 +10,41 @@ export function ReviewPanel({path,target,onClose,onRevise}) {
  const [instruction,setInstruction]=useState('检查作者约束、人物目标、因果与信息知晓是否一致，引用问题双方的编号。')
  const [context,setContext]=useState(null),[preview,setPreview]=useState(null),[report,setReport]=useState(null),[history,setHistory]=useState({items:[]})
  const [selected,setSelected]=useState([]),[reason,setReason]=useState(''),[decision,setDecision]=useState(null)
- const [busy,setBusy]=useState(false),[error,setError]=useState(''),[result,setResult]=useState(null)
+ const {busy, error, work, setBusy, setError} = usePanelTask()
+ const [result,setResult]=useState(null)
  const [decisions,setDecisions]=useState({})
  const active=useRef(null)
  const api=(action,extra={})=>request('review',{action,path,...extra})
- async function check() {
-  setBusy(true);setError('')
-  try{setReport(await api(target.section,{target,operation:checkOperation}));setSelected([]);setHistory(await api('list',{target}));setCheckOperation(crypto.randomUUID())}
-  catch(error){setError(error.message+'。请求未确认时重试保留同一检查 ID。')}finally{setBusy(false)}
- }
- async function load(run) {setBusy(true);setError('');try{setHistory(await api('list',{target}));if(run){setReport(await api('read',{run}));setSelected([])}}catch(error){setError(error.message)}finally{setBusy(false)}}
+ const check = () => work(async () => {
+  setReport(await api(target.section,{target,operation:checkOperation}))
+  setSelected([])
+  setHistory(await api('list',{target}))
+  setCheckOperation(crypto.randomUUID())
+ }, '。请求未确认时重试保留同一检查 ID。')
+ const load = run => work(async () => {
+  setHistory(await api('list',{target}))
+  if (run) { setReport(await api('read',{run})); setSelected([]) }
+ })
  useEffect(()=>{void load();return()=>{if(active.current){active.current.controller.abort();void request('agents',{action:'cancel',operation:active.current.id}).catch(()=>{})}}},[])
- async function prepare() {
-  setBusy(true);setError('');setResult(null)
+ const prepare = () => work(async () => {
+  setResult(null)
   const input={task:target.section==='manuscript'?'manuscript-review':'plan-review',path,target,context,request:instruction,operation:crypto.randomUUID()}
-  try{setPreview({input,value:await request('agents',{...input,action:'preview'})})}catch(error){setError(error.message)}finally{setBusy(false)}
- }
+  setPreview({input,value:await request('agents',{...input,action:'preview'})})
+ })
  async function run() {
   setBusy(true);setError('');const controller=new AbortController();active.current={id:preview.input.operation,controller}
   try{const value=await request('agents',{...preview.input,action:'run',signature:preview.value.signature},controller.signal);setResult(value);setPreview(null);if(value.report){setReport(value.report);setSelected([]);setHistory(await api('list',{target}))}}
   catch(error){setError('结果未确认：'+error.message+'。重试保留同一任务 ID。')}finally{active.current=null;setBusy(false)}
  }
- async function decide(item,status) {
-  setBusy(true);setError('');const change={id:item.id,expected_token:item.token,status,reason}
-  try{setDecision({change,...await api('preview',{change}),operation:crypto.randomUUID()})}catch(error){setError(error.message)}finally{setBusy(false)}
- }
- async function confirm() {
-  setBusy(true);setError('')
-  try{await api('apply',{change:decision.change,token:decision.token,operation:decision.operation});setDecision(null);setReason('');await load(report.run)}catch(error){setError(error.message)}finally{setBusy(false)}
- }
+ const decide = (item, status) => work(async () => {
+  const change = {id:item.id, expected_token:item.token, status, reason}
+  setDecision(await previewChange(request, 'review', path, change))
+ })
+ const confirm = () => work(async () => {
+  await decision.submit()
+  setDecision(null); setReason('')
+  await load(report.run)
+ })
  const locked=busy||!!preview||!!decision
  return <aside><h2>{quality?'章节质量报告':deterministic?'作品一致性检查':target.section==='manuscript'?'正文审阅与改稿':'规划审阅与改稿'}</h2><p>{deterministic?'以下为程序规则提示，不调用模型。作者判断问题是否成立。':'以下为模型建议。作者判断问题是否成立；'}新报告不会自动关闭旧问题。</p>
   {deterministic&&<>{quality?<p>统计当前章正文和按顺序已采用的场景卡正文。对白占比按双引号匹配，章末信号按标点和词语匹配。</p>:<p>{target.id?'检查所选章节／场景的当前正文及子场景':'检查全书当前章节和场景正文'}，不检查候选版本。正式事实和时间线按全书核对；仅全书检查统计未回收伏笔。</p>}<button disabled={locked} onClick={check}>免费检查并保存报告</button></>}

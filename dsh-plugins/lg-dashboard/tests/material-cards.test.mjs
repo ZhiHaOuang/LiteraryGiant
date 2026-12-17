@@ -4,6 +4,8 @@ import {sectionProtocol} from '../../lg-storydata/src/section-protocol.js'
 import {shapes} from '../src/story-pixel-shapes.js'
 import {shapePaths,markPath} from '../src/story-pixels.js'
 import {materialCard,protocolTag} from '../src/material-cards.js'
+import catalog from '../../lg-books/src/story-data/catalog.json' with {type:'json'}
+import {materialSections} from '../src/material-sections.js'
 
 test('every StoryData facet, term and field has a distinct reachable pixel drawing within its facet',()=>{
  const drawings=new Set()
@@ -27,6 +29,19 @@ test('every StoryData facet, term and field has a distinct reachable pixel drawi
 
 const record=(type,payload,overrides={})=>({id:'test:stable',type,payload,title:'旧门',summary:'旧门仍未打开。',links:[],
  approval:'candidate',freshness:'current',display:{source:{chapter:3}},...overrides})
+
+test('all populated material fields have exactly one reading location, with no empty detail tabs',()=>{
+ for(const type of ['world_rule','scene','entity','event','thread','analysis','plan','requirement','revelation']){
+  const payload=Object.fromEntries(catalog[type].fields.map(key=>[key,'实例']))
+  payload.extension='作者字段'
+  const areas=materialSections(record(type,payload),true)
+  assert.deepEqual(areas.flatMap(a=>a.fields??[]).sort(),Object.keys(payload).sort(),type)
+  assert.equal(areas[0].band,'main')
+  assert.equal(areas.find(item=>item.id==='time').band,'context')
+ }
+ const lean=materialSections(record('event',{action:'出发',actors:[],scene:null}),false)
+ assert.deepEqual(lean.map(a=>a.id),['overview','time','history'])
+})
 
 test('cards use typed fields and the shared vocabulary; a plan or a prose mention never verifies a payoff',()=>{
  const input=record('thread',{question:'钥匙在哪？',thread_kind:'mystery',progress:'open',planned_payoff:'正文回收',setup_records:[],actual_payoff:[]})

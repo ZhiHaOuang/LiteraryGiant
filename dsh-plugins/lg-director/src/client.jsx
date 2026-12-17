@@ -1,3 +1,5 @@
+import { usePanelTask } from '../../shared/use-panel-task.js'
+import { registerPanel } from '../../shared/register-panel.jsx'
 import React,{useEffect,useState} from 'react'
 import {AnalysisReport} from '../../lg-agents/src/analysis-report.jsx'
 
@@ -7,11 +9,11 @@ async function request(endpoint,input){const response=await fetch('/api/lg/'+end
 const labels={proposed:'待确认',running:'执行中',completed:'已有结果',stopped:'已停止',dismissed:'已驳回'}
 function Director({getEditor}){
   const [books,setBooks]=useState([]),[path,setPath]=useState(''),[items,setItems]=useState({items:[]}),[selected,setSelected]=useState(null),[preview,setPreview]=useState(null),[body,setBody]=useState(null)
-  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[reason,setReason]=useState('作者停止本次分派。')
+  const {busy, error, work, setError} = usePanelTask()
+  const [reason,setReason]=useState('作者停止本次分派。')
   const api=(action,args={})=>request('director',{action,path,...args})
   const analysis=selected?.input.task==='candidate-analysis'
   const target=analysis?selected.input.target:selected?.result?.candidate
-  async function work(fn){setError('');setBusy(true);try{await fn()}catch(e){setError(e.message)}finally{setBusy(false)}}
   useEffect(()=>{request('books',{action:'list'}).then(setBooks).catch(e=>setError(e.message))},[])
   async function show(id){
     const value=await api('read',{id});setSelected(value);setPreview(null);setBody(null)
@@ -47,6 +49,5 @@ function Director({getEditor}){
   </main>
 }
 export function apply(ctx){
-  ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:'lg-director'},()=> <Director getEditor={()=>ctx.get('literaryReading')}/>))
-  ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({name:'sidebar.panellist',id:'lg-director',order:20,label:()=>'Literary Tasks'},()=> <span aria-hidden="true">↗</span>))
+  registerPanel(ctx, {id: 'lg-director', order: 20, title: 'Literary Tasks', icon: '↗'}, () => <Director getEditor={()=>ctx.get('literaryReading')}/>)
 }

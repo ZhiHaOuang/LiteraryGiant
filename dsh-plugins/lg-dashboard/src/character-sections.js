@@ -1,3 +1,4 @@
+import { postJSON } from '../../shared/client-api.js'
 import {baseRegistration,moduleFor} from '../../lg-storydata/src/registration.js'
 
 const icons={profile:'person',ability:'tool',personality:'data',state:'gauge',experience:'clock',relation:'agent'}
@@ -46,14 +47,15 @@ export function previousKnowledge(previous){
 }
 
 export async function readDossier(action,path,options,signal){
- const res=await fetch('api/lg/storydata',{method:'POST',headers:{'content-type':'application/json'},signal,body:JSON.stringify({action,path,options})})
+ const res=await postJSON('storydata', {action,path,options}, signal)
  if(res.status===404)throw Error('Story Data 插件未启用')
  const result=await res.json()
  if(!res.ok||!result.ok)throw Error(result.error||'人物资料读取失败')
  const v=result.value
  const entries=item=>Array.isArray(item?.entries)&&Array.isArray(item.related)&&item.entries.every(e=>typeof e?.key==='string'&&typeof e.facet==='string')
  const valid=action==='registration'?v?.version==='lg.storydata.registration.v2'&&Array.isArray(v.categories)&&v.categories.length>0&&v.categories.every(c=>Array.isArray(c.fields)&&['inner','outer'].includes(c.band)):
-  action==='registeredCharacter'?v?.version==='lg.storydata.character.v2'&&v.id===options.id&&Array.isArray(v.items)&&v.items.every(i=>entries(i)&&i.id===v.id&&i.entries.every(e=>Object.hasOwn(e,'structured'))):
+  action==='registeredCharacter'?v?.version==='lg.storydata.character.v2'&&v.id===options.id&&Array.isArray(v.items)&&v.items.every(i=>entries(i)&&i.id===v.id&&i.entries.every(e=>Object.hasOwn(e,'structured')))
+   &&(v.incomingRelations===undefined||Array.isArray(v.incomingRelations)&&v.incomingRelations.every(i=>entries(i)&&i.id!==v.id)):
   action==='character'?v?.api_version==='lg.outline.character.v1'&&v.id===options.id&&Array.isArray(v.groups)&&v.groups.every(g=>Array.isArray(g.facets)&&(g.item===null||entries(g.item)&&g.item.id===v.id)):
   false
  if(!valid)throw Error('人物资料格式与当前版本不匹配')

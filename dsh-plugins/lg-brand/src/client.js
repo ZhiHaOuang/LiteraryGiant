@@ -1,4 +1,6 @@
+import { postJSON } from '../../shared/client-api.js'
 import {bindWorkspaceBooks,bindBookActions} from './workspace-navigation.js'
+import {scopePreviewLayout} from './preview-layout.js'
 import workspaceStyles from './workspace-sidebar.css'
 import desktopStyles from './desktop-style.css'
 import chatStyles from './chat-style.css'
@@ -18,8 +20,9 @@ export function apply(ctx) {
     document.body.setAttribute('data-lg-ui','')
     return ()=>{style.remove();document.body.removeAttribute('data-lg-ui')}
   },'lg-brand: desktop styles')
+  ctx.effect(()=>scopePreviewLayout(document),'lg-brand: local preview layout')
   ctx.inject(['workspaces'],scope=>bindBookActions(scope,async input=>{
-    const response=await fetch('api/lg/books',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input)})
+    const response=await postJSON('books', input)
     const result=await response.json()
     if(!response.ok||!result.ok)throw Error(result.error||'Book operation failed')
     return result.value
@@ -27,11 +30,12 @@ export function apply(ctx) {
   ctx.inject(['workspaces','literaryDashboard'],scope=>scope.effect(()=>bindWorkspaceBooks({
     workspaces:scope.workspaces,document,window,
     async readBooks(signal){
-      const response=await fetch('api/lg/books',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'list'}),signal})
+      const response=await postJSON('books', {action:'list'}, signal)
       const data=await response.json();if(!response.ok||!data.ok)throw Error(data.error||'Book lookup failed')
       return data.value
     },
     openBook:path=>scope.literaryDashboard.openBook(path),
+    subscribeBook:scope.literaryDashboard.subscribeBook,
   }),'lg-brand: workspace book links'))
   ctx.inject(['contextMenus','workspaces','literaryDashboard','locale'],scope=>scope.effect(()=>scope.contextMenus.register({
     id:'lg.book-dashboard',target:'workspace',order:50,

@@ -95,7 +95,7 @@ body:not([data-ds-dark-theme]) .lgg-metrics .lgd-metric { box-shadow:var(--dsw-s
 .lgg-usage-cols:has(>.lgg-usage-col:nth-child(15)), .lgg-usage-days:has(>.lgg-usage-day:nth-child(15)) { gap:1px; }
 .lgg-usage-cols:has(>.lgg-usage-col:nth-child(15)) .lgg-usage-bars { gap:0; }
 /* Bencho motion only: original Tokens/Cost heights, axes, width and colors retained. */
-.lgg-usage .lgg-usage-bar{transition:height 600ms cubic-bezier(.22,1,.36,1) calc(var(--i,0)*14ms),background-color 160ms ease}
+.lgg-usage .lgg-usage-bar{transition:height 600ms cubic-bezier(.22,1,.36,1) min(98ms,calc(var(--i,0)*14ms)),background-color 160ms ease}
 .lgg-usage .lgg-usage-tokens{--lgg-bar-color:var(--lgd-accent,#d97757);background:var(--lgg-bar-color)}
 .lgg-usage .lgg-usage-cost{--lgg-bar-color:#6B8A6F;background:var(--lgg-bar-color)}
 .lgg-usage-cols[data-scrub] .lgg-usage-col:not([data-on]) .lgg-usage-bar{background:color-mix(in srgb,var(--lgg-bar-color) 38%,var(--dsw-alias-bg-layer-1,#fff))}
@@ -103,6 +103,8 @@ body:not([data-ds-dark-theme]) .lgg-metrics .lgd-metric { box-shadow:var(--dsw-s
 .lgg-usage-tip{position:absolute;left:0;top:0;z-index:2;display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1);font-size:11px;pointer-events:none;opacity:0;transition:opacity 160ms ease}
 .lgg-usage-tip>span{display:flex;justify-content:space-between;gap:8px}.lgg-usage-tip strong{font-weight:500}
 .lgg-usage-cols[data-scrub]>.lgg-usage-ring,.lgg-usage-cols[data-scrub]>.lgg-usage-tip{opacity:1}
+.lgg-usage-cols:not([data-scrub])>:is(.lgg-usage-ring,.lgg-usage-tip){display:none;transition:opacity 160ms ease,display 160ms allow-discrete}
+@starting-style{.lgg-usage-cols[data-scrub]>:is(.lgg-usage-ring,.lgg-usage-tip){opacity:0}}
 @media(prefers-reduced-motion:reduce){.lgg-usage .lgg-usage-bar,.lgg-usage .lgg-usage-ring,.lgg-usage .lgg-usage-tip{transition:none}}
 body[data-dsh-claude-motion=reduced] .lgg-usage .lgg-usage-bar,body[data-dsh-claude-motion=reduced] .lgg-usage .lgg-usage-ring,body[data-dsh-claude-motion=reduced] .lgg-usage .lgg-usage-tip{transition:none}
 

@@ -7,28 +7,28 @@ const icons={people:UserRound,plot:GitBranch,world:MapPin}
 
 export function ProtocolRail({label,items,selected,controls,onSelect,domains=false,horizontal=false,plain=false}){
   const name=useId(),hover=useRailHover(selected,controls,onSelect,horizontal)
-  const marker=useRef(null),previousBand=useRef(null)
+  const marker=useRef(null),previousRail=useRef(null)
+  const rail=items.map(item=>item.id+':'+(item.band??'')).join('|')
   useLayoutEffect(()=>{
     const highlight=marker.current
     if(!highlight)return
     const row=highlight.parentElement.querySelector('label[data-selected]')
-    if(!row){previousBand.current=null;highlight.hidden=true;return}
-    const band=items.find(item=>item.id===selected)?.band??''
+    if(!row){previousRail.current=null;highlight.hidden=true;return}
     function place(slide){
       const position=horizontal?'translate('+row.offsetLeft+'px, '+row.offsetTop+'px)':'translateY('+row.offsetTop+'px)'
       const width=horizontal?row.offsetWidth+'px':'',height=row.offsetHeight+'px'
       if(highlight.style.transform===position && highlight.style.height===height && highlight.style.width===width)return
-      highlight.toggleAttribute('data-slide',slide)
+      highlight.toggleAttribute('data-slide',slide||highlight.getAnimations().some(a=>a.playState==='running'))
       Object.assign(highlight.style,{height,width,transform:position})
     }
     highlight.hidden=false
-    place(previousBand.current===band)
-    previousBand.current=band
+    place(previousRail.current===rail)
+    previousRail.current=rail
     const observer=new ResizeObserver(()=>place(false))
     observer.observe(highlight.parentElement)
     for(const child of highlight.parentElement.children)if(child!==highlight)observer.observe(child)
     return ()=>observer.disconnect()
-  },[items,selected,horizontal])
+  },[rail,selected,horizontal])
   return <div {...hover} className={'lg-protocol-rail '+(domains?'domains':'groups')} role="radiogroup" aria-orientation={horizontal?'horizontal':'vertical'} aria-label={label}>
     {items.map((item,index)=>{
       const Icon=domains&&(icons[item.id]??BookOpen)

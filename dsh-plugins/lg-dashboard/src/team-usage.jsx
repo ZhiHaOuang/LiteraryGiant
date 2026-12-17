@@ -1,10 +1,9 @@
-import {makePreviewRecords,withPreview} from './usage-preview.js'
 import {timelineColors} from './components/time-stacks.js'
+import {agentLabels as chartRoles} from './components/agent-stacks.js'
 import {AgentTimelines} from './components/AgentTimelines'
-import React,{useMemo,useState,useRef,useLayoutEffect} from 'react'
-import {roleColors,monitorOf,totalRoles,short,percent,seconds,usageBar,usageBars,usageModes,tokenPair} from './team-data.js'
+import React,{useState,useRef,useLayoutEffect} from 'react'
+import {roleColors,totalRoles,short,percent,seconds,usageBar,usageBars,usageModes,tokenPair} from './team-data.js'
 const usageUnit=mode=>mode==='time'?'Time':mode==='requests'?'Requests':'Tokens'
-const chartRoles={coordinator:'Lead',analysis:'Analysis',planning:'Planning',writing:'Writing'}
 const modeLabels={tokens:'Tokens',context:'Context',requests:'Requests',time:'Duration'}
 const partLabel=p=>({text:'Answers',reasoning:'Reasoning',toolarg:'Tool args',unknown:'Unrecorded',other:'Other',ttft:'TTFT',unsegmented:'Unrecorded',completed:'Completed',failed:'Failed',pending:'Running'}[p.key]??p.label)
 const format=(value,mode)=>mode==='time'?seconds(value):mode==='context'&&value!==null?'≈'+short(value):short(value)
@@ -30,19 +29,24 @@ function TokenBreakdown({pair}){
   </div>})}</div>
  </>
 }
-export function TeamUsage({data,unbound,onCapacity}){
+export function TeamUsage({monitor,unbound=false,onCapacity,book=false}){
  const [role,setRole]=useState('all'),[mode,setMode]=useState('tokens')
- const records=useMemo(()=>makePreviewRecords(Date.now()),[])
- const monitor=useMemo(()=>{const real=monitorOf(data);return !unbound?withPreview(real,records):real},[data,records,unbound]),rows=unbound?[]:monitor.roles,scoped=role==='all'?rows:rows.filter(r=>r.role===role),total=totalRoles(scoped)
+ const [bookView,setBookView]=useState('summary')
+ const rows=unbound?[]:monitor.roles,scoped=role==='all'?rows:rows.filter(r=>r.role===role),total=totalRoles(scoped)
  const bars=usageBars(rows,mode),detail=usageBar(total,mode)
  const sum=bars.reduce((n,r)=>n+(r.value??0),0),parts=detail.parts
  const choose=r=>setRole(role===r?'all':r)
  return <>
- <div className="lgt-monitor-controls"><div className="lgd-segment lgt-mode-tabs">{Object.entries(usageModes).map(([key,label])=><button key={key} aria-pressed={mode===key} onClick={()=>setMode(key)}>{modeLabels[key]}</button>)}</div></div>
+ <div className="lgt-monitor-controls">{book&&<div className="lgd-segment" role="group" aria-label="Agent 统计范围">
+  <button type="button" aria-pressed={bookView==='summary'} onClick={()=>setBookView('summary')}>Summarizer</button>
+  <button type="button" aria-pressed={bookView==='members'} onClick={()=>setBookView('members')}>Agents</button>
+ </div>}<div className="lgd-segment lgt-mode-tabs">{Object.entries(usageModes).map(([key,label])=><button key={key} aria-pressed={mode===key} onClick={()=>setMode(key)}>{modeLabels[key]}</button>)}</div></div>
  <div className="lgt-kpis">{[['Requests',short(total.requests)],['Tokens',total.requests&&!total.known?'—':short(total.input+total.output)],['Cache Hit',total.cacheKnown?percent(total.cacheRead,total.cacheInput):'—'],['Output Speed',total.generationMs?short(total.speedTokens/total.generationMs*1000)+' tok/s':'—']].map(([label,value])=><div key={label}><small>{label}</small><b>{value}</b></div>)}</div>
 
- <div className="lgt-stat-plots"><Ring bars={bars} mode={mode} onChoose={choose} selected={role}/><AgentTimelines timeline={monitor.timeline} unbound={unbound} onCapacity={onCapacity} mode={mode}/></div>
- <div className="lgt-request-caption"><b>{role==='all'?'All Agents':chartRoles[role]}</b><span>{modeLabels[mode]} {format(detail.value,mode)} {usageUnit(mode)}{role!=='all'&&detail.value!==null?` · ${percent(detail.value,sum)}`:''}</span></div>
+ <div className={book?'lgd-book-timeline':'lgt-stat-plots'}>{!book&&<Ring bars={bars} mode={mode} onChoose={choose} selected={role}/>}
+  <AgentTimelines timeline={monitor.timeline} unbound={unbound} onCapacity={onCapacity} mode={mode} view={book?bookView:'combined'}/>
+ </div>
+ {!book&&<div className="lgt-request-caption"><b>{role==='all'?'All Agents':chartRoles[role]}</b><span>{format(detail.value,mode)} {usageUnit(mode)}{role!=='all'&&detail.value!==null?` · ${percent(detail.value,sum)}`:''}</span></div>}
  {mode==='tokens'?<TokenBreakdown pair={tokenPair(total,timelineColors)}/>:<div className="lgt-breakdown">
  <div className="lgt-breakdown-head"><b>{role==='all'?'Overview':chartRoles[role]} · {modeLabels[mode]}</b><small>{mode==='context'?'dsh-context 估算 · 非实际账单':mode==='time'?'不含工具执行':'所选时间范围'}</small></div>
  {detail.value>0?<><div className="lgt-sharebar">{parts.filter(p=>p.value>0).map(p=><i key={p.key} style={{width:p.value/detail.value*100+'%',background:p.color}} title={`${p.label} ${percent(p.value,detail.value)}`}/>)}</div><div className="lgt-breakdown-legend">{parts.map(p=><span className="lgt-legend-item" key={p.key}><i style={{background:p.color}}/><LegendName text={partLabel(p)}/><b>{percent(p.value,detail.value)}</b><small>{format(p.value,mode)}</small></span>)}</div></>:<p className="lgd-muted lgt-measure-empty">{detail.value===null?'这部分历史记录未采集，无法还原构成。':'No usage in this range。'}</p>}

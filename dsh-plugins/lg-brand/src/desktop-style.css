@@ -1,4 +1,11 @@
 /* LG density on the existing DSH/Claude skin: no replacement controls. */
+/* Only the account menu portalled beside #root uses this live measurement.
+   Keep sidebar resizing out of the workspace and the shared SVG sprites. */
+body[data-lg-ui] > :is(#root, svg) { --dsh-claude-account-width: initial; }
+/* DSH pulses the body's drag region when chrome moves. Preserve that pulse
+   and the explicit draggable rows without inheriting it through every page. */
+html[data-platform="darwin"] body[data-lg-ui] > #root { -webkit-app-region: initial; }
+
 /* Keep the native menu material, shadows, keyboard navigation and danger ink. */
 body[data-lg-ui] [role="menu"] {
   border-radius: 8px;

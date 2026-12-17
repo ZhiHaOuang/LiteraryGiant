@@ -1,0 +1,28 @@
+{
+  "retrieved": "2026-12-04",
+  "component": {
+    "url": "https://www.affectui.com/r/badge-clean.json",
+    "path": "badge-clean.tsx",
+    "sha256": "d5e6309addea4d8a9d65e4c58abd1075ed85bef43f6e65812e55a9918d3b234f",
+    "modified": false
+  },
+  "icons": [
+    {
+      "url": "https://www.npmjs.com/package/@hugeicons/core-free-icons/v/4.4.0",
+      "path": "badge-icons/Clock01Icon.js",
+      "sha256": "146594d27e423c98ab0818bdc5ee2ba330799669422ed3ea5d994579e4a6da83",
+      "modified": false
+    },
+    {
+      "url": "https://www.npmjs.com/package/@hugeicons/core-free-icons/v/4.4.0",
+      "path": "badge-icons/PauseIcon.js",
+      "sha256": "c5302582d1e131102ad0f8b91cc2eed7985340513486fc548c92c7bfb27a4e57",
+      "modified": false
+    }
+  ],
+  "licenseSource": "https://www.affectui.com/components/badge (free and open source, MIT)",
+  "licenseFiles": [
+    "LICENSE-affectui",
+    "LICENSE-hugeicons"
+  ]
+}

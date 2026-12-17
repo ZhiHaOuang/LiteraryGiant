@@ -1,27 +1,37 @@
 import React,{useEffect,useRef,useState} from 'react'
-import {requestStory} from './story-read.js'
-import {number} from './charts.jsx'
+import {createPortal} from 'react-dom'
+import {createStoryPages,StoryPages} from './story-preload.js'
+import {observeStory} from './story-watch.js'
+import {CollectionWidth,useCollectionLayout} from './use-collection-layout.js'
 import {StoryBrowser} from './story-browser.jsx'
 import {TemporalView} from './temporal-view.jsx'
-import {storySections,sectionStats} from './story-sections-data.js'
+import {peopleLayout,sectionStats} from './story-sections-data.js'
 import css from './story-data.css'
+import collectionCSS from './people-collection.css'
 import {MaterialVocabulary} from './material-collection.jsx'
 import materialCSS from './material-collection.css'
-import {StoryQuality} from './story-quality.jsx'
 import {OutlineMain} from './outline-main.jsx'
-import {CharacterMain,useDossierRead} from './character-main.jsx'
-import {characterAreas} from './character-sections.js'
+import {CharacterMain} from './character-main.jsx'
+import protocolStyles from '../../lg-storydata/src/protocol-fields.css'
 import dossierCSS from './character-main.css'
 import {StoryModuleDeck} from './story-module-deck.jsx'
+import {StorySlide} from './story-slide.jsx'
+import {StoryTabs} from './story-tabs.jsx'
 
-function Tabs({items,value,onChange,label}){
- return <nav className="lgd-segment lgd-section-tabs" aria-label={label}>{items.map(([id,title])=><button key={id} aria-pressed={value===id} onClick={()=>onChange(id)}>{title}</button>)}</nav>
+function Category({filter,children,...primary}){
+ const index=group=>group.items.findIndex(([id])=>id===group.value)
+ const order=index(primary)*10+(filter?index(filter):0)
+ return <>
+  <div className="lgd-section-controls">
+   <StoryTabs {...primary}/>
+   {filter&&<StoryTabs key={primary.value} {...filter}/>}
+  </div>
+  <StorySlide route={primary.value+'/'+(filter?.value??'')} order={order}>{children}</StorySlide>
+ </>
 }
-function People({path,person,onPerson,initialTab,view,onView,sort,onSort}){
- const position=useRef(null),catalog=useDossierRead('registration')
- const areas=characterAreas(catalog.value)
- if(!person)return <StoryBrowser path={path} options={{type:'entity',entity_kind:'character'}} people peoplePosition={position} personAreas={areas} onPerson={onPerson} view={view} onView={onView} peopleSort={sort} onPeopleSort={onSort} empty="尚无人物档案。"/>
- return <CharacterMain key={person.id} path={path} person={person} initialTab={initialTab} areas={areas} catalog={catalog}/>
+function People({path,person,onPerson,view,onView,sort,onSort,position}){
+ if(!person)return <StoryBrowser path={path} options={{type:'entity',entity_kind:'character'}} people peoplePosition={position} onPerson={onPerson} view={view} onView={onView} peopleSort={sort} onPeopleSort={onSort} empty="尚无人物档案。"/>
+ return <CharacterMain key={person.id} path={path} person={person} onBack={()=>onPerson(null)}/>
 }
 function Plot({path,counts,view,onView}){
  const [tab,setTab]=useState('events'),[dimension,setDimension]=useState('rhythm'),[thread,setThread]=useState(''),[plan,setPlan]=useState('plan')
@@ -33,58 +43,91 @@ function Plot({path,counts,view,onView}){
  if(tab==='thread')options={type:'thread',...thread&&{thread_kind:thread}}
  if(tab==='rhythm')options={type:'analysis',dimension}
  if(tab==='plan')options={type:plan}
- return <>
-  <Tabs items={items} value={tab} onChange={setTab} label="情节资料栏目"/>
-  {tab==='events'?<TemporalView path={path} mode="time" view={view} onView={onView}/>:<>
-   {tab==='revelation'&&<p className="lgd-muted">按正文出现顺序查看披露与暗示；人物陈述保留其来源，不作为已确认的世界事实。</p>}
-   {tab==='thread'&&<div className="lgd-section-filter"><label>线索类型 <select value={thread} onChange={e=>setThread(e.target.value)}><option value="">全部线索</option>{[['foreshadowing','伏笔'],['mystery','悬念'],['conflict','冲突'],['relationship','关系线'],['goal','目标线']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label></div>}
-   {tab==='rhythm'&&<><Tabs items={[["rhythm","节奏快慢"],["emotion","情绪变化"],["style","文风"],["theme","主题"],["logic","逻辑"]]} value={dimension} onChange={setDimension} label="分析维度"/><p className="lgd-muted">按章节查看已有分析。爽点、爆发点与蓄积点尚未单独标注。</p></>}
-   {tab==='plan'&&<Tabs items={[["plan","创作规划"],["requirement","作者要求"]]} value={plan} onChange={setPlan} label="创作意图"/>}
-   <StoryBrowser section="plot" view={view} onView={onView} key={JSON.stringify(options)} path={path} options={options}/>
-  </>}
-  <MaterialVocabulary section="plot"/>
- </>
+ const filter={
+  thread:{label:'线索类型',value:thread,onChange:setThread,dropdown:true,items:[['','全部线索'],['foreshadowing','伏笔'],['mystery','悬念'],['conflict','冲突'],['relationship','关系线'],['goal','目标线']]},
+  rhythm:{label:'分析维度',value:dimension,onChange:setDimension,items:[['rhythm','节奏快慢'],['emotion','情绪变化'],['style','文风'],['theme','主题'],['logic','逻辑']]},
+  plan:{label:'创作意图',value:plan,onChange:setPlan,items:[['plan','创作规划'],['requirement','作者要求']]}
+ }[tab]
+ return <Category items={items} value={tab} onChange={setTab} label="情节资料栏目" filter={filter}>
+  {tab==='events'?<TemporalView path={path} mode="time" view={view} onView={onView}/>:
+   <StoryBrowser section="plot" view={view} onView={onView} path={path} options={options}/>}
+ </Category>
 }
 function World({path,view,onView}){
  const [tab,setTab]=useState('rules'),[visibility,setVisibility]=useState(''),[kind,setKind]=useState('group')
  const options=tab==='rules'?{type:'world_rule',...visibility&&{reader_visibility:visibility}}:tab==='scenes'?{type:'scene'}:{type:'entity',entity_kind:tab==='places'?'place':kind}
- return <>
-  <Tabs items={[["rules","世界设定"],["places","地点"],["scenes","情节场景"],["other","势力与物品"]]} value={tab} onChange={setTab} label="环境资料栏目"/>
-  {tab==='rules'&&<><Tabs items={[["","全部设定"],["revealed","已向读者揭露"],["unrevealed","未向读者揭露"],["unmarked","待核对"]]} value={visibility} onChange={setVisibility} label="设定揭露状态"/>
-   {visibility==='unmarked'&&<p className="lgd-muted">没有明确揭露标记，或仅有暗示的设定，暂放在这里。</p>}
-  </>}
-  {tab==='other'&&<Tabs items={[["group","势力"],["object","物品"],["concept","概念"]]} value={kind} onChange={setKind} label="环境实体类型"/>}
-  <StoryBrowser section="world" view={view} onView={onView} key={JSON.stringify(options)} path={path} options={options} empty={tab==='rules'&&visibility==='unrevealed'?'尚无明确标记为未揭露的设定；缺少揭露记录的内容保留在“待核对”中。':'此范围尚无记录。'}/>
-  <MaterialVocabulary section="world"/>
- </>
+ const items=[["rules","世界设定"],["places","地点"],["scenes","情节场景"],["other","势力与物品"]]
+ const filter={
+  rules:{label:'设定揭露状态',value:visibility,onChange:setVisibility,items:[['','全部设定'],['revealed','已向读者揭露'],['unrevealed','未向读者揭露'],['unmarked','待核对']]},
+  other:{label:'环境实体类型',value:kind,onChange:setKind,items:[['group','势力'],['object','物品'],['concept','概念']]}
+ }[tab]
+ return <Category items={items} value={tab} onChange={setTab} label="环境资料栏目" filter={filter}>
+  <StoryBrowser section="world" view={view} onView={onView} path={path} options={options}
+   empty={tab==='rules'&&visibility==='unrevealed'?'尚无未揭露的设定。':'此范围尚无记录。'}/>
+ </Category>
 }
 
 export function StoryData({path}){return <StorySections key={path} path={path}/>}
 function StorySections({path}){
- const [section,setSection]=useState(''),[person,setPerson]=useState(null)
- const [views,setViews]=useState({people:'card',plot:'card',world:'card'}),[personTab,setPersonTab]=useState('profile')
+ const position=useRef(null),detail=useRef(null)
+ const [cache]=useState(()=>createStoryPages(path))
+ const [pages,setPages]=useState(cache)
+ const [supplements,setSupplements]=useState(null)
+ const [section,setSection]=useState('people'),[selection,setSelection]=useState(null)
+ const person=selection?.person,revision=pages.stamp?.data_revision
+ const [views,setViews]=useState({people:'card',plot:'card',world:'card'})
+ const {pageSize,ready,reflow}=useCollectionLayout(detail,views.world,true)
  const layout={view:views[section],onView:view=>setViews(current=>({...current,[section]:view}))}
  const [peopleSort,setPeopleSort]=useState('importance')
- const openPerson=(record,tab='profile')=>{setPersonTab(tab);setPerson(record)}
  const [data,setData]=useState(null),[error,setError]=useState('')
  useEffect(()=>{
+  const stop=observeStory(path,stamp=>{
+   if(cache.update(stamp))setPages({...cache,stamp})
+  })
+  return ()=>{stop();cache.clear()}
+ },[cache,path])
+ useEffect(()=>{
+  if(!ready)return
+  // Let the visible character query start before any speculative work.
+  const prime=()=>{
+   const width=reflow.width
+   if(width)pages.prime(pageSize,peopleLayout(width,views.people).pageSize,peopleSort)
+  }
+  if(!window.requestIdleCallback){
+   const timer=setTimeout(prime,0)
+   return ()=>clearTimeout(timer)
+  }
+  const idle=requestIdleCallback(prime,{timeout:150})
+  return ()=>cancelIdleCallback(idle)
+ },[pages,pageSize,ready,views.people,peopleSort,reflow])
+ useEffect(()=>{
   const controller=new AbortController();setError('')
-  requestStory({action:'story-overview',path,options:{}},controller.signal).then(value=>{if(!controller.signal.aborted)setData(value)}).catch(e=>{if(!controller.signal.aborted){setError(e.message);setData(null)}})
+  pages.read({action:'story-overview',path,options:{active_only:true}},controller.signal).then(value=>{if(!controller.signal.aborted)setData(value)}).catch(e=>{if(!controller.signal.aborted){setError(e.message);setData(null)}})
   return()=>controller.abort()
- },[path])
- const overview=()=>{setSection('');setPerson(null)}
- const stats=sectionStats(data),active=storySections.find(item=>item.id===section)
- return <section className="lgd-story-sections" aria-label="故事资料"><style>{css+materialCSS+dossierCSS}</style>
-  <div className="lgd-story-section-head"><nav className="lgd-story-crumb" aria-label="故事资料导航">
-   {section?<><button onClick={overview}>故事资料</button><span>/</span>{person?<><button onClick={()=>setPerson(null)}>{active.title}</button><span>/</span><strong>{person.payload.name}</strong></>:<strong>{active.title}</strong>}</>:<h2>故事资料</h2>}
-  </nav>{!section&&data&&<small>{number(data.total)} 条资料 · 已登记来源 {data.coverage.registered_chapters} 章</small>}</div>
-  {error&&<p role="alert">{error}</p>}
-  {!section&&<StoryQuality data={data}/>}
-  <StoryModuleDeck section={section} onReturn={person?()=>setPerson(null):undefined} onSection={next=>{setSection(next);setPerson(null)}} stats={stats} loaded={Boolean(data)}>
-   <div key={section}>
-    {section==='people'?<People path={path} person={person} onPerson={openPerson} initialTab={personTab} {...layout} sort={peopleSort} onSort={setPeopleSort}/>:section==='plot'?<Plot path={path} counts={data?.counts} {...layout}/>:section==='world'?<World path={path} {...layout}/>:null}
-    {section&&section!=='people'&&<OutlineMain key={section} path={path} section={section} label={section==='plot'?'已审查的情节摘要':'已审查的环境摘要'}/>}
-   </div>
+ },[path,pages])
+ // Keep the open dossier and its selected tab, even if the person is on a
+ // different page after the edit. A withdrawn person returns to the list.
+ useEffect(()=>{
+  if(!selection||!revision||selection.revision===revision)return
+  const controller=new AbortController(),{signal}=controller
+  cache.read({action:'story-data',path,options:{id:selection.person.id,active_only:true}},signal)
+   .then(({records})=>{if(!signal.aborted)setSelection(records.length?{person:records[0],revision}:null)})
+   .catch(e=>{if(!signal.aborted)setError(e.message)})
+  return ()=>controller.abort()
+ },[cache,path,selection,revision])
+ return <StoryPages.Provider value={pages}><section className="lgd-story-sections" aria-label="故事资料"><style>{css+protocolStyles+materialCSS+dossierCSS+collectionCSS}</style>
+  <CollectionWidth.Provider value={reflow}>
+  <StoryModuleDeck detailRef={detail} section={section} person={person} onSection={next=>{setSection(next);setSelection(null)}} stats={sectionStats(data)} data={data}>
+   {error&&<p role="alert">{error}</p>}
+   {section==='people'?<People path={path} position={position} person={person} onPerson={(person,revision)=>setSelection(person?{person,revision}:null)} {...layout} sort={peopleSort} onSort={setPeopleSort}/>:section==='plot'?<Plot path={path} counts={data?.counts} {...layout}/>:<>
+    <World path={path} {...layout}/>
+    {supplements&&createPortal(<div>
+     <MaterialVocabulary section="world"/>
+     <OutlineMain path={path} section="world" label="已审查的环境摘要"/>
+    </div>,supplements)}
+   </>}
   </StoryModuleDeck>
- </section>
+  </CollectionWidth.Provider>
+  <div className="lgd-world-panels" ref={setSupplements} inert={section==='world'?undefined:''}/>
+ </section></StoryPages.Provider>
 }

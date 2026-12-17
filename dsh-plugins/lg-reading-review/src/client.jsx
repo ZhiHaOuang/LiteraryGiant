@@ -1,3 +1,4 @@
+import { registerPanel } from '../../shared/register-panel.jsx'
 import React from 'react'
 import { ReadingReview, readingReviewTitle } from './reading-review.jsx'
 
@@ -13,8 +14,5 @@ export function apply(ctx) {
   function ReviewPage(props) {
     return <ReadingReview {...props} initialTarget={props.page?.target}/>
   }
-  ctx.slots.inject('main', () => ctx.slots.register({name:'main', key:'lg-reading-review'}, ReviewPage))
-  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-    name:'sidebar.panellist', id:'lg-reading-review', order:17, label:()=>readingReviewTitle,
-  }, () => <span aria-hidden="true">▤</span>))
+  registerPanel(ctx, {id: 'lg-reading-review', order: 17, title: readingReviewTitle, icon: '▤'}, ReviewPage)
 }

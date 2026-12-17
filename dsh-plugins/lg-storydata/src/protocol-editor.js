@@ -20,7 +20,7 @@ const guideOperations=`当前 section 为 plot（情节）或 world（环境）�
 新增类 {"type":"add_guide_group","section":"当前 section","group":{"id":"新类短标识","label":"类别名称","facets":[主题]}}。新类只带一个完整主题。
 新增主题 {"type":"add_guide_facet","section":"当前 section","group":"已有类别完整 id","facet":主题}。
 新增词项 {"type":"add_guide_term","section":"当前 section","group":"已有类别完整 id","facet":"已有主题 id","term":"词项"}。
-主题是 {id,label,purpose,terms,example}，purpose 为一句用途，terms 为短字符串数组，example 是一个具体的简短填写示例。禁止输出命令或工具调用。`
+主题是 {id,label,purpose,terms,shape,example}，purpose 为一句用途，terms 为短词列表。shape 用 label（短词，最多 48 字）、labels（最多 32 个不重复的短词）、integer（非负整数）、sentence（单行，最多 160 字）、{"choices":["选项"]} 或 {"members":[{"id":"...","label":"...","shape":"label"}]}。example 严格匹配 shape，成员用 id 作键。将地点、选择、数量、结果拆成独立值，描述只写一次。创作目录不修改 Books 数据库。禁止输出命令或工具调用。`
 
 const addInstructions=`你是 LiteraryGiant 的资料协议编辑助手。只处理当前资料域的增量协议提议；不能改正文、作品值、文件或运行命令。现有资料和历史对话只用于理解指代。仅针对最后一条 message 返回一个符合下述格式的操作 JSON；无关、不能表示或需要删除／替换时返回 {"type":"reject"}。不调用工具。`
 

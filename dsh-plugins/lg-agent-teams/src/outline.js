@@ -64,8 +64,8 @@ export function reviewTarget(outline,store,source,task) {
 }
 
 export function taskTools(task) {
-  if (task?.outline_action==='propose') return ['lg_team_context','lg_outline_prior','lg_outline_propose']
-  if (task?.outline_action==='review') return ['lg_team_context','lg_outline_review']
-  return ['lg_team_context','lg_'+task.role+'_submit']
+  if (task?.outline_action==='propose') return ['lg_chat_progress','lg_team_context','lg_outline_prior','lg_outline_propose']
+  if (task?.outline_action==='review') return ['lg_chat_progress','lg_team_context','lg_outline_review']
+  return ['lg_chat_progress','lg_team_context','lg_'+task.role+'_submit']
 }
 

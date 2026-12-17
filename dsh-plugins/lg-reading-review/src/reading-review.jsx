@@ -5,6 +5,7 @@ import {BookmarkList,ChapterNavigation,ReadingPosition,NavigationActions,FindPan
 import { ReviewSettings } from './review-toolbar.jsx'
 import { defaultType, readLocal, writeLocal } from './review-text.js'
 import { mountElasticDivider } from './elastic-panel/ElasticPanelResizeEngine.js'
+import { reducedMotion, watchMotion } from '../../shared/motion.js'
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import styles from './reading-review.css'
 import { receiptStatus } from './receipt-status.js'
@@ -43,9 +44,11 @@ export function ReadingReview({pageChrome,initialTarget, lockPage, updatePage}) 
   useLayoutEffect(()=>{
     if (!hasChapter) return
     const scene=workarea.current
+    const options=()=>({label:'Review width',reducedMotion:reducedMotion(),onCommit:value=>writeLocal('lg.reading.split',value)})
     const divider=mountElasticDivider(scene,scene.querySelector('.lgrv-notes'),
-      {label:'Review width',startRatio:readLocal('lg.reading.split',.66),onCommit:value=>writeLocal('lg.reading.split',value)}, {min:.42,initial:.66,max:.74})
-    return divider.destroy
+      {...options(),startRatio:readLocal('lg.reading.split',.66)}, {min:.42,initial:.66,max:.74})
+    const unwatch=watchMotion(()=>divider.update(options()))
+    return ()=>{unwatch();divider.destroy()}
   },[hasChapter])
   const [showNotes,setShowNotes] = useState(()=>readLocal('lg.reading.showReview',true))
   useEffect(()=>writeLocal('lg.reading.showReview',showNotes),[showNotes])

@@ -1,3 +1,4 @@
+import { postJSON } from '../../shared/client-api.js'
 import React, {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {ArrowDownToLine,ArrowLeft,ArrowUpToLine,BookOpen,Bookmark,BookmarkPlus,ChevronLeft,ChevronRight,Search,X} from 'lucide-react'
 import {passageMatches} from './reading-search.js'
@@ -133,8 +134,7 @@ export function FindPanel({book,data,scope,onScope,onJump,onClose,disabled}) {
         next=hits[40]?{offset:hits[40].start}:null
         items=hits.slice(0,40).map(hit=>({...hit,document:data.document.id,version:data.selected.id,title:data.document.title}))
       } else {
-        const res=await fetch('api/lg/reading-find',{method:'POST',signal:controller.signal,headers:{'content-type':'application/json'},
-          body:JSON.stringify({path:book.path,document:data.document.id,version:data.selected.id,query,cursor})})
+        const res=await postJSON('reading-find', {path:book.path,document:data.document.id,version:data.selected.id,query,cursor}, controller.signal)
         const payload=await res.json()
         if(!payload.ok)throw Error(payload.error || 'Search failed.')
         items=payload.value.items;next=payload.value.next

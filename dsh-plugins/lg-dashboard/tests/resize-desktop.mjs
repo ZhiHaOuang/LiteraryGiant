@@ -53,12 +53,36 @@ try {
  const metrics=async()=>Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(m=>[m.name,m.value]))
  const results=[]
  await p.locator('.lgt-companion-slot').waitFor()
- await p.locator('.stb-col[data-side="input"]').first().waitFor()
- assert.equal(await p.locator('.stb-group').count(),5)
- const tokenTotal=()=>p.locator('.stb-group[data-group="all"] .stb-col').evaluateAll(els=>els.reduce((n,e)=>n+Number(e.dataset.total),0))
+ const globalPage=p.locator('.lgg-page')
+ await globalPage.locator('.stb-col[data-side="input"]').first().waitFor()
+ assert.equal(await globalPage.locator('.stb-group').count(),5)
+ const tokenTotal=()=>globalPage.locator('.stb-group[data-group="all"] .stb-col').evaluateAll(els=>els.reduce((n,e)=>n+Number(e.dataset.total),0))
  const beforeTotal=await tokenTotal()
  assert.ok(beforeTotal>0)
  await nap(1500)
+ const firstHit=globalPage.locator('.stb-group[data-group="all"] .stb-hit').first()
+ assert.equal(await globalPage.locator('.stb-selection').count(),0)
+ await firstHit.press('Enter')
+ assert.equal(await globalPage.locator('.stb-selection').count(),2)
+ await firstHit.press('Escape')
+ assert.equal(await globalPage.locator('.stb-selection').count(),0)
+ const chart=globalPage.locator('.stb-group[data-group="all"]')
+ const lastHit=chart.locator('.stb-col[data-side="input"] .stb-hit').last()
+ await lastHit.focus()
+ await nap(350)
+ const delta=await chart.evaluate(async group=>{
+  const host=group.closest('.lgt-time-groups'),initial=host.style.width
+  const col=group.querySelector('.stb-col[data-on]'),ring=group.querySelector('.stb-ring')
+  const center=el=>{const box=el.getBoundingClientRect();return box.left+box.width/2}
+  window.dispatchEvent(new PointerEvent('pointerdown'))
+  try{
+   host.style.width='70%'
+   for(let i=0;i<4;i++)await new Promise(requestAnimationFrame)
+   return Math.abs(center(col)-center(ring))
+  }finally{host.style.width=initial;window.dispatchEvent(new PointerEvent('pointerup'))}
+ })
+ assert.ok(delta<1,'focused cursor must stay on its column as the chart resizes')
+ await lastHit.press('Escape')
  console.log('Full global dashboard including synthetic Agent charts and companions')
  const slot=p.locator('.lgt-companion-slot'),companions=p.locator('.lgt-companions')
  await slot.scrollIntoViewIfNeeded()
@@ -96,13 +120,24 @@ try {
    const before=await metrics()
    const handle=mode==='window'?null:await p.locator(mode==='split'?'[data-dockkit-divider]':'[data-side="sidebar"]').evaluate(e=>e.getBoundingClientRect().toJSON())
    if(handle){await p.mouse.move(handle.x+handle.width/2,500);await p.mouse.down()}
+   if(handle)await globalPage.evaluate(el=>{
+    window.changedBuckets=0
+    window.bucketObserver=new MutationObserver(records=>{window.changedBuckets+=records.length})
+    for(const plot of el.querySelectorAll('.stb-plot,.lgt-spark svg')){
+     window.bucketObserver.observe(plot,{childList:true,attributeFilter:['viewBox']})
+    }
+   })
    for(let i=0;i<90;i++){
     const phase=Math.sin(i/89*Math.PI*2)
     if(mode==='window')await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,1000),Math.round(1320+160*phase))
     else await p.mouse.move(handle.x+handle.width/2+(mode==='split'?210:70)*phase,500)
     await nap(16)
    }
-   if(handle)await p.mouse.up()
+   if(handle){
+    const changes=await p.evaluate(()=>{window.bucketObserver.disconnect();return window.changedBuckets})
+    await p.mouse.up()
+    assert.equal(changes,0,'held drag must scale existing columns without replacing time buckets')
+   }
    await nap(220)
    const after=await metrics()
    const frames=await p.evaluate(()=>{window.perfRunning=false;return window.perfFrames})

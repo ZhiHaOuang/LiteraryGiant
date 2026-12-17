@@ -1,3 +1,6 @@
+import { usePanelTask } from '../../shared/use-panel-task.js'
+import { registerPanel } from '../../shared/register-panel.jsx'
+import { previewChange, requestValue } from '../../shared/client-api.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { mirrorStatus } from '../../lg-books/src/mirror-status.js'
 import { ReviewPanel } from '../../lg-review/src/panel.jsx'
@@ -5,12 +8,7 @@ import { GeneratePlan } from './generate.jsx'
 import { PlanningForm, initial, labels, cardFields, cardOf } from './forms.jsx'
 export const inject = ['slots', 'locale']
 const sections = { structure: '卷／章骨架', decisions: '创作方向', scenes: '场景与计划' }
-async function request(endpoint, input, signal) {
-  const response = await fetch(`api/lg/${endpoint}`, { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
-  const result = await response.json()
-  if (!result.ok) throw new Error(result.error ?? '规划请求失败')
-  return result.value
-}
+const request = (endpoint, input, signal) => requestValue(endpoint, input, signal, '规划请求失败')
 function Record({ item }) {
   if (!item) return <p>无现有记录</p>
   if (item.error) return <p role="alert">{item.error}</p>
@@ -45,10 +43,11 @@ function DraftDirection({item,documents,open,disabled}) {
 function Planning({getWorkflows}) {
   const [books, setBooks] = useState([]), [path, setPath] = useState(''), [section, setSection] = useState('structure')
   const [data, setData] = useState(null), [documents, setDocuments] = useState([]), [editor, setEditor] = useState(null), [preview, setPreview] = useState(null)
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [history, setHistory] = useState(null), [rolling, setRolling] = useState(null)
+  const [history, setHistory] = useState(null), [rolling, setRolling] = useState(null)
   const [generation, setGeneration] = useState(null)
   const [reviewTarget, setReviewTarget] = useState(null)
   const [chapterFiles,setChapterFiles] = useState([])
+  const {busy, error, work, setBusy, setError} = usePanelTask()
   const active = useRef(null)
   async function load(nextPath, nextSection = section, offset = 0) {
     active.current?.abort(); const controller = new AbortController(); active.current = controller
@@ -67,32 +66,23 @@ function Planning({getWorkflows}) {
   }
   useEffect(() => { void load(''); return () => active.current?.abort() }, [])
   const edit = change => { setEditor({ change, key: crypto.randomUUID() }); setError('') }
-  async function prepare(change) {
-    setBusy(true); setError('')
-    try { setPreview({ change, operation: crypto.randomUUID(), ...await request('planning', { action: 'preview', path, change }) }) }
-    catch (error) { setError(error.message) } finally { setBusy(false) }
-  }
-  async function apply() {
-    setBusy(true); setError('')
-    try {
-      const result = await request('planning', { action: 'apply', path, change: preview.change, token: preview.token, operation: preview.operation })
-      setPreview(null); setEditor(null); await load(path); setChapterFiles(result.chapterFiles ?? [])
-    } catch (error) { setError(error.message + '。结果未确认时可以原操作重试。'); setBusy(false) }
-  }
-  async function retryFile(file) {
-    setBusy(true); setError('')
-    try {
+  const prepare = change => work(async () => setPreview(await previewChange(request, 'planning', path, change)))
+  const apply = () => work(async () => {
+    const result = await preview.submit()
+    setPreview(null); setEditor(null)
+    await load(path)
+    setChapterFiles(result.chapterFiles ?? [])
+  }, '。结果未确认时可以原操作重试。')
+  function retryFile(file) {
+    return work(async () => {
       const updated = await request('books',{action:'chapter-file-retry',path,document:file.chapter,operation:file.operation})
       const replace = list => list.map(item => item.operation === file.operation ? updated : item)
       setChapterFiles(replace)
       setHistory(value => value && {...value,operations:value.operations.map(op => op.result.chapterFiles
         ? {...op,result:{...op.result,chapterFiles:replace(op.result.chapterFiles)}} : op)})
-    } catch (e) { setError(e.message) } finally { setBusy(false) }
+    })
   }
-  async function inspect(input, setter) {
-    setBusy(true); setError('')
-    try { setter(await request('planning', { path, ...input })) } catch (error) { setError(error.message) } finally { setBusy(false) }
-  }
+  const inspect = (input, setter) => work(async () => setter(await request('planning', { path, ...input })))
   const locked = busy || !!editor || !!preview || !!generation || !!reviewTarget
   return <main className="lgp-page"><style>{`
     .lgp-page{padding:28px;max-width:1120px;margin:auto;height:100%;overflow:auto;color:var(--foreground,inherit)}
@@ -140,8 +130,5 @@ function Planning({getWorkflows}) {
   </main>
 }
 export function apply(ctx) {
-  ctx.effect(() => ctx.locale.register('lg-planning', { zh: { title: '故事规划' }, en: { title: 'Story Planning' } }), 'lg-planning: locale')
-  const t = ctx.locale.bind('lg-planning')
-  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'lg-planning', locale: 'lg-planning' }, () => <Planning getWorkflows={()=>ctx.get('literaryWorkflowPanel')}/>))
-  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'lg-planning', order: 19, locale: 'lg-planning', label: () => 'Story Planning' }, () => <span aria-hidden="true">⌘</span>))
+  registerPanel(ctx, {id: 'lg-planning', order: 19, title: 'Story Planning', icon: '⌘', zh: '故事规划'}, () => <Planning getWorkflows={()=>ctx.get('literaryWorkflowPanel')}/>)
 }

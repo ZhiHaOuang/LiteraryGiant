@@ -1,15 +1,13 @@
+import { usePanelTask } from '../../shared/use-panel-task.js'
+import { registerPanel } from '../../shared/register-panel.jsx'
+import { previewChange, requestValue } from '../../shared/client-api.js'
 import { MemoryExtract } from './extract.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 import { MemoryForm, initial, labels, stateLabels } from './forms.jsx'
 
 export const inject = ['slots', 'locale']
 const sections = { facts: '世界事实', proposals: '待审提案', timeline: '时间线', foreshadowing: '伏笔', knowledge: '叙事认知' }
-async function request(endpoint, input, signal) {
-  const response = await fetch(`api/lg/${endpoint}`, { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
-  const result = await response.json()
-  if (!result.ok) throw new Error(result.error ?? '读取失败')
-  return result.value
-}
+const request = (endpoint, input, signal) => requestValue(endpoint, input, signal, '读取失败')
 function Record({ item }) {
   if (!item) return <p>无现有记录</p>
   if (item.error) return <p role="alert">{item.error}</p>
@@ -29,16 +27,18 @@ function Record({ item }) {
 function Memory() {
   const [books, setBooks] = useState([]), [path, setPath] = useState(''), [section, setSection] = useState('facts')
   const [data, setData] = useState(null), [documents, setDocuments] = useState([]), [editor, setEditor] = useState(null)
-  const [preview, setPreview] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [history, setHistory] = useState(null)
+  const [preview, setPreview] = useState(null), [history, setHistory] = useState(null)
   const [view, setView] = useState(null), [observer, setObserver] = useState({ audience: 'reader', position: 0, holder_document_id: null })
   const [filters, setFilters] = useState({ query: '', state: '', category: '', tags: '' }), [historyPage, setHistoryPage] = useState(null)
   const [extracting, setExtracting] = useState(false)
+  const {busy, error, work, setBusy, setError} = usePanelTask()
   const active = useRef(null)
   async function load(nextPath, nextSection = section, offset = 0, nextFilters = filters) {
     active.current?.abort(); const controller = new AbortController(); active.current = controller
     setBusy(true); setError(''); setHistory(null); setView(null)
     try {
       const list = await request('books', { action: 'list' }, controller.signal), chosen = nextPath || list.find(book => !book.error)?.path || ''
+      if (controller.signal.aborted) return
       setBooks(list); setPath(chosen); setSection(nextSection)
       if (chosen) {
         const [items, docs] = await Promise.all([request('memory', { action: 'list', path: chosen, section: nextSection, offset,
@@ -51,22 +51,13 @@ function Memory() {
   }
   useEffect(() => { void load(''); return () => active.current?.abort() }, [])
   const edit = change => { setEditor({ change, key: crypto.randomUUID() }); setError('') }
-  async function prepare(change) {
-    setBusy(true); setError('')
-    try { setPreview({ change, operation: crypto.randomUUID(), ...await request('memory', { action: 'preview', path, change }) }) }
-    catch (error) { setError(error.message) } finally { setBusy(false) }
-  }
-  async function apply() {
-    setBusy(true); setError('')
-    try {
-      await request('memory', { action: 'apply', path, change: preview.change, token: preview.token, operation: preview.operation })
-      setPreview(null); setEditor(null); await load(path)
-    } catch (error) { setError(error.message + '。未确认结果时可用原操作重试。'); setBusy(false) }
-  }
-  async function inspect(input, setter) {
-    setBusy(true); setError('')
-    try { setter(await request('memory', { ...input, path })) } catch (error) { setError(error.message) } finally { setBusy(false) }
-  }
+  const prepare = change => work(async () => setPreview(await previewChange(request, 'memory', path, change)))
+  const apply = () => work(async () => {
+    await preview.submit()
+    setPreview(null); setEditor(null)
+    await load(path)
+  }, '。未确认结果时可用原操作重试。')
+  const inspect = (input, setter) => work(async () => setter(await request('memory', { ...input, path })))
   const locked = busy || !!editor || !!preview || extracting
   return <main className="lgm-page"><style>{`
     .lgm-page{padding:28px;max-width:1100px;margin:auto;height:100%;overflow:auto;color:var(--foreground,inherit)}
@@ -134,8 +125,5 @@ function Memory() {
   </main>
 }
 export function apply(ctx) {
-  ctx.effect(() => ctx.locale.register('lg-memory', { zh: { title: '故事记忆' }, en: { title: 'Story Memory' } }), 'lg-memory: locale')
-  const t = ctx.locale.bind('lg-memory')
-  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'lg-memory', locale: 'lg-memory' }, () => <Memory/>))
-  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'lg-memory', order: 18, locale: 'lg-memory', label: () => 'Story Memory' }, () => <span aria-hidden="true">◇</span>))
+  registerPanel(ctx, {id: 'lg-memory', order: 18, title: 'Story Memory', icon: '◇', zh: '故事记忆'}, () => <Memory/>)
 }

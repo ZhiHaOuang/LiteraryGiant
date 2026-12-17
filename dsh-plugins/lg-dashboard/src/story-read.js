@@ -32,8 +32,8 @@ export async function requestStory(input,signal){return validateStoryResponse(in
 export async function withCharacterPortraits(page,input,cache,signal,read=requestStory){
  if(!page.counts.portrait||page.records.every(r=>Object.hasOwn(r.display??{},'character_portrait')
   &&(!r.display.character_portrait||Array.isArray(r.display.character_portrait.traits))))return page
- const {through_chapter,confirmed_only,audience,holder}=input.options
- const scope={through_chapter,confirmed_only,audience,holder}
+ const {through_chapter,confirmed_only,active_only,audience,holder}=input.options
+ const scope={through_chapter,confirmed_only,active_only,audience,holder}
  const key=JSON.stringify([input.path,page.book_id,page.data_revision,scope])
  if(cache.current?.key!==key){
   const records=[]

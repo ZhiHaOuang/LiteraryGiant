@@ -9,7 +9,7 @@ const compiled=await build({stdin:{contents:`
   export * from './context-data.js';
   export {kpisOf,aggregateDays} from '../../dsh-context/src/client/overview';
 `,resolveDir:fileURLToPath(new URL('../src',import.meta.url)),loader:'js'},bundle:true,write:false,format:'esm',platform:'node'})
-const {deriveUsage,kpisOf,aggregateDays}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'))
+const {bookConversationUsage,bookDashboardUsage,deriveUsage,kpisOf,aggregateDays}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'))
 const cost={cloud:{model:{off:{uncached:100,cacheRead:20,cacheWrite:0,output:30}}}}
 const rows=[
   {id:'a',cwd:'/books/a',updatedAt:1,activity:{days:{'2026-11-01':{cost,requests:2,turns:1},'2026-11-08':{cost,requests:3,turns:1}}}},
@@ -18,6 +18,37 @@ const rows=[
 ].map(row=>({...row,timeline:null,family:[],familyCost:null}))
 const groups=groupRows(rows,[{path:'/books/a'},{path:'/books/b'}]).rowsByBook
 const prices=null,range={from:'2026-11-08',to:'2026-11-08'}
+
+test('book totals include each family member once and exclude nested, sibling and unbound workspaces',()=>{
+ const activity={days:{'2026-12-01':{cost,requests:2,tokens:150}}}
+ const base={...rows[0],cwd:'/books/a/notes',family:[{cost},{cost}],familyActivity:[activity,activity]}
+ const nested={...base,cwd:'/books/a/next'},sibling={...base,cwd:'/books/another'},unbound={...base,cwd:null}
+ const group=groupRows([base,nested,sibling,unbound],[{path:'/books/a'},{path:nested.cwd}]).rowsByBook
+ const result=bookConversationUsage(group.get('/books/a'),null)
+ assert.deepEqual(result,{tokens:300,input:240,output:60,requests:4,cacheHit:40/240,cost:null,partial:false})
+ assert.deepEqual(bookConversationUsage([],null),{tokens:0,input:0,output:0,requests:0,cacheHit:null,cost:0,partial:false})
+})
+
+test('book totals keep missing usage and prices distinct from zero and support lifetime-only records',()=>{
+ const book=row=>bookConversationUsage([row],null)
+ assert.deepEqual(book({family:[{cost}],familyActivity:[null]}),{tokens:150,input:120,output:30,requests:null,cacheHit:20/120,cost:null,partial:true})
+ const day=entry=>book({activity:{days:{'2026-12-01':entry}}})
+ assert.deepEqual(day({requests:1,tokens:43}),{tokens:43,requests:1,input:null,output:null,cacheHit:null,cost:null,partial:true})
+ assert.equal(day({requests:1,tokens:0}).tokens,null)
+ assert.equal(day({requests:1,tokens:0,cost:{cloud:{model:{off:{uncached:0,cacheRead:0,cacheWrite:0,output:0}}}}}).tokens,0)
+})
+
+test('book daily bars use the same workspace attribution as lifetime totals and keep legacy usage undated',()=>{
+ const child={...rows[0],cwd:'/books/a/chapter',familyActivity:[{days:{'2026-12-10':{tokens:150,requests:2,cost}}}]}
+ child.activity=child.familyActivity[0]
+ const historical={...rows[0],activity:null,family:[{cost}],familyActivity:[null]}
+ const nested={...child,cwd:'/books/a/sequel'},outside={...child,cwd:'/books/ab'},unassigned={...child,cwd:undefined}
+ const data=[child,historical,nested,outside,unassigned],books=[{path:'/books/a'},{path:nested.cwd},{path:'/books/empty'}]
+ const scoped=bookDashboardUsage(data,books,'/books/a',null)
+ assert.equal(scoped.totals.tokens,300)
+ assert.deepEqual(scoped.days,{'2026-12-10':{tokens:150,requests:2,sessions:1,cost:null}})
+ assert.deepEqual(bookDashboardUsage(data,books,'/books/empty',null).days,{})
+})
 
 test('derived totals preserve upstream semantics across book and date filters',()=>{
   const scope={start:+new Date(range.from+'T00:00:00'),end:+new Date(range.to+'T23:59:59.999')}

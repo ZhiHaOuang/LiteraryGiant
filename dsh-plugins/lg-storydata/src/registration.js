@@ -32,6 +32,8 @@ export const baseRegistration={version:'lg.storydata.registration.v2',revision:0
 ]}
 
 export const primitiveNames={label:'短文字',labels:'多个短标签',integer:'非负整数',sentence:'一句话',text:'一段文字'}
+// The inspector and the write validator use the same bounds, including in old catalogs.
+export const valueLimits=Object.freeze({label:48,labels:32,sentence:160,text:2000})
 const invalid=message=>{throw Error(message)}
 function plain(value){return value!==null&&typeof value==='object'&&Object.getPrototypeOf(value)===Object.prototype}
 export function exact(value,keys){
@@ -46,12 +48,12 @@ export function named(spec){
 function distinct(list,get){
   if(new Set(list.map(get)).size!==list.length)invalid('名称或标识重复')
 }
-function checkShape(shape,depth=0){
+export function checkShape(shape,depth=0){
   if(typeof shape==='string'&&Object.hasOwn(primitiveNames,shape))return
   if(!plain(shape)||depth>=3)invalid('不支持的字段结构')
   if(Object.hasOwn(shape,'choices')){
     exact(shape,['choices'])
-    if(!Array.isArray(shape.choices)||!shape.choices.length||shape.choices.length>40||!shape.choices.every(v=>singleLine(v,48)))invalid('选项需要短文字')
+    if(!Array.isArray(shape.choices)||!shape.choices.length||shape.choices.length>40||!shape.choices.every(v=>singleLine(v,valueLimits.label)))invalid('选项需要短文字')
     distinct(shape.choices,v=>v)
   }else{
     exact(shape,['members'])
@@ -63,10 +65,10 @@ function checkShape(shape,depth=0){
 export function checkValue(shape,value){
   if(typeof shape==='string'){
     if(shape==='integer'&&Number.isSafeInteger(value)&&value>=0)return
-    if(shape==='labels'&&Array.isArray(value)&&value.length<=32&&value.every(v=>singleLine(v,48))){distinct(value,v=>v);return}
-    if(shape==='label'&&singleLine(value,48))return
-    if(shape==='sentence'&&short(value,160)&&!/[\r\n]/.test(value))return
-    if(shape==='text'&&short(value,2000))return
+    if(shape==='labels'&&Array.isArray(value)&&value.length<=valueLimits.labels&&value.every(v=>singleLine(v,valueLimits.label))){distinct(value,v=>v);return}
+    if(shape==='label'&&singleLine(value,valueLimits.label))return
+    if(shape==='sentence'&&short(value,valueLimits.sentence)&&!/[\r\n]/.test(value))return
+    if(shape==='text'&&short(value,valueLimits.text))return
     invalid('值不符合结构：'+primitiveNames[shape])
   }
   if(shape.choices){if(!shape.choices.includes(value))invalid('值不在可选标签中');return}
@@ -103,7 +105,7 @@ export function applyOperation(current,op){
       exact(op,['type','category','field']);checkField(op.field);addNamed(c.fields,structuredClone(op.field),32)
     }else{
       exact(op,['type','category','field','path','option'])
-      if(!Array.isArray(op.path)||op.path.length>3||!op.path.every(identifier)||!singleLine(op.option,48))invalid('选项格式无效')
+      if(!Array.isArray(op.path)||op.path.length>3||!op.path.every(identifier)||!singleLine(op.option,valueLimits.label))invalid('选项格式无效')
       let shape=c.fields.find(f=>f.id===op.field)?.shape
       for(const id of op.path)shape=shape?.members?.find(m=>m.id===id)?.shape
       if(!shape?.choices||shape.choices.includes(op.option)||shape.choices.length>=40)invalid('只能给已有枚举增加新标签')

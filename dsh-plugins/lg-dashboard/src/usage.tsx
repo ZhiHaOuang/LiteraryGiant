@@ -1,5 +1,6 @@
 import React, {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {motion,animate,useMotionValue,useReducedMotion} from 'framer-motion'
+import {motion,animate,useMotionValue} from 'framer-motion'
+import {useReducedMotion} from '../../shared/motion.js'
 import type { ReactElement } from 'react'
 import { formatCost, type CostCurrency } from '../../dsh-context/src/client/cost'
 import { type DayTotals } from '../../dsh-context/src/client/overview'
@@ -12,6 +13,7 @@ export interface OverviewUsageProps {
   currency: CostCurrency
   window?: string[]
   today: string
+  status?: string
 }
 
 export function usageWindowOf(today: string): string[] {
@@ -26,11 +28,16 @@ export function usageWindowOf(today: string): string[] {
 
 const TICKS: readonly number[] = [0, 25, 50, 75, 100]
 
-export function makeOverviewUsage(kit: ViewKit): (props: OverviewUsageProps) => ReactElement {
+export function makeOverviewUsage(kit: Pick<ViewKit,'t'|'fmt'>): (props: OverviewUsageProps) => ReactElement {
   const { t, fmt } = kit
-  return function OverviewUsage(props: OverviewUsageProps): ReactElement {
+  return props=><LastSevenDays {...props} t={t} fmt={fmt}/>
+}
+
+const compact=new Intl.NumberFormat(undefined,{notation:'compact',maximumFractionDigits:1})
+export function LastSevenDays(props: OverviewUsageProps & {t: ViewKit['t']; fmt?: (n:number)=>string}): ReactElement {
+    const {t,fmt=compact.format}=props
     const root=useRef<HTMLDivElement|null>(null),plot=useRef<HTMLDivElement|null>(null)
-    const [seen,setSeen]=useState(false),[at,setAt]=useState<number|null>(null),[size,setSize]=useState({width:300,height:80})
+    const [seen,setSeen]=useState(false),[at,setAt]=useState<number|null>(null),[size,setSize]=useState({width:300,height:80,cell:0,bars:0})
     const reduced=useReducedMotion(),ringX=useMotionValue(0),ringY=useMotionValue(0),ringH=useMotionValue(0),tipX=useMotionValue(0),was=useRef<number|null>(null)
     const window = props.window ?? usageWindowOf(props.today)
     const byKey: Record<string, DayTotals | undefined> = props.days
@@ -50,19 +57,30 @@ export function makeOverviewUsage(kit: ViewKit): (props: OverviewUsageProps) => 
       if (maxCost <= 0) return '—'
       return percent === 0 ? '0' : formatCost((maxCost * percent) / 100, props.currency)
     }
-    useLayoutEffect(()=>{const el=plot.current;if(!el)return;const measure=()=>{const width=el.clientWidth,height=el.clientHeight;setSize(current=>current.width===width&&current.height===height?current:{width,height})};measure();const observer=new ResizeObserver(measure);observer.observe(el);return()=>observer.disconnect()},[empty,window.length])
-    const tipWidth=Math.min(180,size.width),columnWidth=(size.width-6*(columns.length-1))/Math.max(1,columns.length)
-    useEffect(()=>{
-      if(at===null||!columns[at]){was.current=null;ringX.set(0);ringY.set(0);ringH.set(0);tipX.set(0);return}
+    useLayoutEffect(()=>{
+      const el=plot.current,group=el?.querySelector('.lgg-usage-bars')
+      if(!el||!group)return
+      // Measure one pair, including the actual gap and the responsive max-width.
+      const observer=new ResizeObserver(([{contentRect:{width,height}}])=>{
+        const cell=group.getBoundingClientRect().width
+        const bars=group.lastElementChild!.getBoundingClientRect().right-group.firstElementChild!.getBoundingClientRect().left
+        setSize({width,height,cell,bars})
+      })
+      observer.observe(el)
+      return()=>observer.disconnect()
+    },[empty,window.length,props.status])
+    const tipWidth=Math.min(180,size.width),step=(size.width-size.cell)/Math.max(1,columns.length-1)
+    useLayoutEffect(()=>{
+      if(at===null||!columns[at]){was.current=null;return}
       const entry=columns[at].entry,tokens=entry?.tokens??0,cost=entry?.cost??null
       const top=Math.max(parseFloat(heightOf(tokens,maxTokens)),parseFloat(cost===null?'0':heightOf(cost,maxCost)))*size.height/100
-      const left=at*(columnWidth+6)+(columnWidth-23)/2,right=left+31
+      const left=at*step+(size.cell-size.bars)/2,right=left+size.bars+8
       const tx=Math.max(0,Math.min(size.width-tipWidth,right+tipWidth<=size.width?right:left-8-tipWidth))
       const controls:ReturnType<typeof animate>[]=[]
-      const go=(mv:typeof ringX,value:number)=>{if(was.current===null||reduced||document.body.dataset.dshClaudeMotion==='reduced')mv.set(value);else controls.push(animate(mv,value,{type:'spring',stiffness:380,damping:34}))}
+      const go=(mv:typeof ringX,value:number)=>{if(was.current===null||was.current===at||reduced)mv.jump(value);else controls.push(animate(mv,value,{type:'spring',stiffness:380,damping:34}))}
       go(ringX,left-3);go(ringY,size.height-top-3);go(ringH,top+6);go(tipX,tx);was.current=at
       return()=>controls.forEach(control=>control.stop())
-    },[at,size.width,size.height,columnWidth,tipWidth,props.days,reduced])
+    },[at,size,step,tipWidth,props.days,reduced])
     return (
       <div ref={root} className="lgd-card lgg-usage" data-reduced={reduced||undefined}>
         <div className="lgd-section-head">
@@ -71,8 +89,8 @@ export function makeOverviewUsage(kit: ViewKit): (props: OverviewUsageProps) => 
             {t('ov.usage.title')}
           </span>
         </div>
-        {empty || window.length === 0
-          ? <div className="lgg-empty">{t('ov.usage.empty')}</div>
+        {props.status || empty || window.length === 0
+          ? <div className="lgg-empty" role="status">{props.status??t('ov.usage.empty')}</div>
           : (
             <>
               <div className="lgg-usage-plot" role="group" aria-label={t('ov.usage.title')}>
@@ -110,7 +128,7 @@ export function makeOverviewUsage(kit: ViewKit): (props: OverviewUsageProps) => 
                         </div>
                       )
                     })}
-                    <motion.span className="lgg-usage-ring" aria-hidden style={{x:ringX,y:ringY,height:ringH,width:29}}/>
+                    <motion.span className="lgg-usage-ring" aria-hidden style={{x:ringX,y:ringY,height:ringH,width:size.bars+6}}/>
                     <motion.div className="lgg-usage-tip" style={{x:tipX,width:tipWidth}} aria-hidden={at===null}>{at!==null&&columns[at]&&<><b>{columns[at].key}</b><span>Tokens <strong>{fmt(columns[at].entry?.tokens??0)}</strong></span><span>Cost <strong>{columns[at].entry?.cost==null?'—':formatCost(columns[at].entry!.cost!,props.currency)}</strong></span></>}</motion.div>
                   </div>
                 </div>
@@ -131,5 +149,4 @@ export function makeOverviewUsage(kit: ViewKit): (props: OverviewUsageProps) => 
         </div>
       </div>
     )
-  }
 }

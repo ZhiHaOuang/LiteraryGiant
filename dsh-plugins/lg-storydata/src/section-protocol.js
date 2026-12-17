@@ -2,12 +2,13 @@ import catalog from '../../lg-books/src/story-data/catalog.json' with {type:'jso
 import {storyFieldLabels} from '../../lg-books/src/story-data/labels.js'
 import {plotGroups,environmentGroups} from './plot-environment-protocol.js'
 import {recordGuide} from './protocol-guide.js'
-import {checkValue,exact,named} from './registration.js'
+import {recordExamples} from './record-examples.js'
+import {checkShape,checkValue,exact,named} from './registration.js'
 
 // Keep the actual record fields available alongside the literary guides.
 function recordFields(id,label,types){
   return {id,label,facets:types.map(type=>({
-    id:type,label:catalog[type].label,purpose:recordGuide[id]?.[type]?.[0],example:recordGuide[id]?.[type]?.[1],
+    id:type,recordType:type,label:catalog[type].label,purpose:recordGuide[id][type][0],example:recordExamples[type],
     terms:catalog[type].fields.map(field=>storyFieldLabels[field]??field)
   }))}
 }
@@ -34,11 +35,14 @@ const guideTypes=['add_guide_group','add_guide_facet','add_guide_term']
 export const isGuideOperation=op=>guideTypes.includes(op?.type)
 
 function checkTopic(topic){
-  exact(topic,['id','label','purpose','terms','example'])
+  // Saved additions from before structured guides have a plain text example.
+  const typed=Object.hasOwn(topic,'shape')
+  exact(topic,['id','label','purpose','terms','example',...typed?['shape']:[]])
   named(topic)
   checkValue('sentence',topic.purpose)
   checkValue('labels',topic.terms)
-  checkValue('text',topic.example)
+  if(typed)checkShape(topic.shape)
+  checkValue(typed?topic.shape:'text',topic.example)
 }
 
 function appendGuide(groups,op){

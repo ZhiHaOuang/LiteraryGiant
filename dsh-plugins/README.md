@@ -2,6 +2,42 @@
 
 此目录保存第三方插件的固定源码快照与 LG 自有插件。它们随父仓库版本管理，不依赖用户 `~/.dsh/plugins` 或 LitIsLand 中的源码。框架在相邻的 `../dsh/`。
 
+## 开发入口
+
+当前有 24 个 LG 包，含 2 个早期实验包，14 个声明客户端。数量按源码目录统计，实际启用情况取决于 profile。功能归属、历史和性能见[自研代码审计](../docs/code-audit-20261213.md)。
+
+准备好[固定宿主及插件依赖](../docs/dsh-local-app.md)，用项目的 Node 24 在 `dsh-plugins/` 执行命令。
+
+| 要做的事 | 命令 |
+|---|---|
+| 改完一个插件，构建并验证使用其源码的客户端 | `npm run check -- lg-review` |
+| 一起检查几个包 | `npm run check -- lg-memory lg-context` |
+| 只构建指定包 | `npm run build -- lg-planning` |
+| 改动共享代码、服务契约或发布前，构建并跑全部测试 | `npm run check` |
+
+单包检查用 esbuild 读取所有客户端的导入关系，只写入选中的构建产物。比如改 `lg-review`，会一起检查规划、阅读审阅和工作流。它运行这些包的 `tests/*.test.mjs` 和公共 `tests/*.test.mjs`。Cordis 运行时注入、HTTP 调用及桌面交互不在导入图内。全量检查需要已构建的 DSH 和 AgentLoop testkit，桌面脚本另跑。已有构建可用 `npm test` 跑常规范围，或 `npm run test:all` 跑全部测试。
+
+### 新增普通侧栏面板
+
+在隔离开发副本中选一个未使用的包名。
+
+```sh
+npm run new:panel -- lg-notes
+npm run check -- lg-notes
+```
+
+[生成器](scripts/new-panel.mjs)创建清单、Cordis 注册、空 Host 和 `src/client.jsx`。编辑该组件的内容、标题、图标和排序即可。它拒绝覆盖已有目录，不安装包或修改 profile。添加测试放在包内 `tests/*.test.mjs`，无需改构建或测试名单。首次打包前先构建，新增 Host 模块须列入清单的 `files`。
+
+### 可复用的入口
+
+- **面板**由 [registerPanel](shared/register-panel.jsx) 注册主视图和侧栏。清单同时声明 `dsh.client` 及 `"./client": "./client.js"`，源码为唯一的 `src/client.jsx` 或 `src/client.js`。[发现脚本](scripts/clients.mjs)会校验名称和入口。
+- **请求**用 [requestValue](shared/client-api.js) 处理以响应体 `ok` 为准的接口。需检查 HTTP 状态或处理可选服务的 404 时用同文件的 `postJSON`。普通面板的忙碌和错误状态可用 [usePanelTask](shared/use-panel-task.js)，取消和并发控制仍归调用方。
+- **作者确认**参照 [lg-memory](lg-memory/src/client.jsx)。`previewChange` 返回预览，只有作者点击确认才调用 `preview.submit()`。结果未知时重用同一预览，修改内容后重新预览。Host 继续校验作用域、版本和批准权限。
+- **Host** 从各包 `index.js` 进入，先提供领域服务，按需注入 `connection`。客户端的 `shared/` 代码随构建打包，Host 保持独立，避免引用包外相对路径。
+- **宿主测试**用 [pluginHost](tests/plugin-host.mjs) 挂载自选依赖并发送内存请求。需要合成作品和真实 ToolsService 时用 `bookHost`，例如 [规划插件的重载测试](lg-planning/tests/plugin.test.mjs)。
+
+## 插件目录
+
 | 目录 | 固定版本 | 本阶段学习重点 |
 |---|---|---|
 | `dsh-ascii-sharks` | 0.1.0 | 轻量 Client 插件、背景与生命周期 |
@@ -10,6 +46,7 @@
 | `dsh-context` | 0.82.1 | 上下文统计、面板与可见性 |
 | `dsh-ops` | 0.5.0 | 工具执行与运行时扩展 |
 | `lg-brand` | 0.1.0 | LG 自有最小 UI 插件 |
+| [`lg-chat`](lg-chat/README.md) | 0.1.0 | 创作工作台，左侧协作、情节和待办，右侧原生对话 |
 | `lg-books` | 0.1.0 | 作品读取、统计、版本事务与作者 API |
 | [`lg-storydata`](lg-storydata/README.md) | 0.1.0 | 左栏故事数据控制台、协议目录、分书用量，以及人物、情节和环境 Main 的审查与修订 |
 | `lg-dashboard` | 0.1.0 | 小说概况、字数、章节、人物和待审计数 |
@@ -30,6 +67,8 @@
 | `lg-impact` | 0.1.0 | 查询章节与资料版本的直接引用，核对改稿影响 |
 | `lg-director` | 0.1.0 | DSH 原生任务提议、作者预览确认、专家执行与原调用恢复 |
 | `lg-tool-policy` | 0.1.0 | 默认关闭的 Agent 全局工具允许列表，复用原生限制与生命周期 |
+| [`lg-agent-preflight`](lg-agent-preflight/README.md) | 0.1.0 | 实验包，派发前校验工具参数契约 |
+| [`lg-literary-team`](lg-literary-team/README.md) | 0.1.0 | 早期单成员实验，当前协作入口见 lg-agent-teams |
 
 `sources.lock.json` 记录各快照的来源、commit、版本与初始导入摘要；DSH 的摘要包含此前 LG 品牌补丁，并非声称等同纯上游 commit。摘要用于记录导入基线，不会随日后的本地修改自动更新。上游许可证及目录规则保留。只省略 context 的大型演示视频，路径已列入清单。
 
@@ -67,7 +106,7 @@ LG_CHAT_UI_TEST_ROOT=/绝对路径/LitIsLand/lg-chat-ui LG_PLAYWRIGHT_MODULE=/�
 
 文学功能的最新职责、验收和未完成范围见 [插件迁移](../docs/dsh-plugin-migration.md)。早期 bridge/tools 方案由独立 DSH 插件迁移目标替代，新的作品与编辑路径不调用旧后端。
 
-开发：使用项目准备的 Node 24，先 `npm ci --ignore-scripts`，再 `npm run build`、`npm test`。构建器生成各 LG 插件根目录的 `client.js`，这些产物由本地构建生成。React 由 DSH 提供。安装包可用 `npm pack ./lg-books ./lg-storydata ./lg-dashboard ./lg-reading-review ./lg-narrative-consistency ./lg-execution ./lg-agents ./lg-library ./lg-memory ./lg-context ./lg-planning ./lg-review ./lg-workflows ./lg-author ./lg-tool-policy ./lg-director ./lg-impact ./lg-skills ./lg-export --pack-destination ../.dsh-dev/plugin-packages` 生成，再通过 DSH CLI 的 `plugin --profile <profile> add --save-exact <tgz...>` 安装。
+开发：使用项目准备的 Node 24，先 `npm ci --ignore-scripts`，再 `npm run build`、`npm test`。构建器生成各 LG 插件根目录的 `client.js`，这些产物由本地构建生成。React 由 DSH 提供。安装包可用 `npm pack ./lg-chat ./lg-books ./lg-storydata ./lg-dashboard ./lg-reading-review ./lg-narrative-consistency ./lg-execution ./lg-agents ./lg-library ./lg-memory ./lg-context ./lg-planning ./lg-review ./lg-workflows ./lg-author ./lg-tool-policy ./lg-director ./lg-impact ./lg-skills ./lg-export --pack-destination ../.dsh-dev/plugin-packages` 生成，再通过 DSH CLI 的 `plugin --profile <profile> add --save-exact <tgz...>` 安装。
 
 本地链接的 OPS 必须与宿主共用 `dsh-scope`，所以开发目录根清单显式把该包声明为 peer。否则本目录安装的测试依赖可能提供另一份作用域模块，导致 Agent 启动报 `Publication scope must match its registration context`。这不修改 OPS 源码；归档安装和本地链接的解析规则不同。可用实际宿主验证，不发起模型调用：
 

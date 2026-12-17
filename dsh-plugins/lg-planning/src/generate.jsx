@@ -1,10 +1,8 @@
+import { requestValue } from '../../shared/client-api.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { ContextPicker } from '../../lg-review/src/context-picker.jsx'
 import { ReferencePicker } from '../../lg-review/src/reference-picker.jsx'
-async function request(input, signal) {
-  const response = await fetch('api/lg/agents', { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
-  const result = await response.json(); if (!result.ok) throw new Error(result.error); return result.value
-}
+const request = (input, signal) => requestValue('agents', input, signal)
 export function GeneratePlan({ path, task, target: initialTarget, documents, feedback = null, initialContext = null, onClose }) {
   const [target, setTarget] = useState(initialTarget), [instruction, setInstruction] = useState(feedback ? '针对作者选中的问题修改，保留无关内容和既有约束。' : ''), [role, setRole] = useState('')
   const [roles, setRoles] = useState([]), [context, setContext] = useState(initialContext), [references, setReferences] = useState([])

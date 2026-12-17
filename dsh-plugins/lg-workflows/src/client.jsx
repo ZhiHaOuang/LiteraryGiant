@@ -1,3 +1,6 @@
+import { usePanelTask } from '../../shared/use-panel-task.js'
+import { registerPanel } from '../../shared/register-panel.jsx'
+import { requestValue } from '../../shared/client-api.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { ContextPicker } from '../../lg-review/src/context-picker.jsx'
 import { ReferencePicker } from '../../lg-review/src/reference-picker.jsx'
@@ -8,10 +11,7 @@ import {RunHistory} from './run-history.jsx'
 import { RuleFields, rulesInput, CheckResult } from '../../lg-review/src/rule-fields.jsx'
 export const inject = ['slots']
 const states={ready:'待下一步',running:'执行中或待恢复','awaiting-direction':'等待作者选定方向','awaiting-scene':'等待作者处理场景','awaiting-chapter':'等待作者处理章节','awaiting-author':'等待作者审阅',stopped:'已停止',closed:'作者已结束'}
-async function request(endpoint,input,signal) {
-  const response=await fetch(`api/lg/${endpoint}`,{method:'POST',signal,headers:{'content-type':'application/json'},body:JSON.stringify(input)})
-  const result=await response.json();if(!result.ok)throw new Error(result.error??'请求失败');return result.value
-}
+const request = (endpoint, input, signal) => requestValue(endpoint, input, signal, '请求失败')
 function Workflow({returnTo,getEditor,remember}) {
   const [books,setBooks]=useState([]),[path,setPath]=useState(''),[chapters,setChapters]=useState([]),[body,setBody]=useState(null),[range,setRange]=useState({start:0,end:0})
   const [scenes,setScenes]=useState([]),[carry,setCarry]=useState(true)
@@ -23,10 +23,10 @@ function Workflow({returnTo,getEditor,remember}) {
   const [instruction,setInstruction]=useState('改善选区的表达与衔接，保留情节和人物意图。'),[reviewRequest,setReviewRequest]=useState('审阅修订后的因果、人物行动和表达，引用具体证据。')
   const [calls,setCalls]=useState(4),[ceiling,setCeiling]=useState('0.2'),[context,setContext]=useState(null),[references,setReferences]=useState([])
   const [flows,setFlows]=useState({items:[]}),[flow,setFlow]=useState(null),[preview,setPreview]=useState(null),[step,setStep]=useState(null),[report,setReport]=useState(null),[issues,setIssues]=useState([]),[candidate,setCandidate]=useState(null)
-  const [revision,setRevision]=useState('只修正已选问题，保留无关内容。'),[busy,setBusy]=useState(false),[error,setError]=useState('')
+  const {busy, error, work, setBusy, setError} = usePanelTask()
+  const [revision,setRevision]=useState('只修正已选问题，保留无关内容。')
   const active=useRef(null)
   const api=(action,input={},signal)=>request('workflows',{path,action,...input},signal)
-  async function work(fn){setBusy(true);setError('');try{await fn()}catch(error){setError(error.message)}finally{setBusy(false)}}
   async function loadBook(nextPath,document,version){
     setDirection(null);setIdeas(false);setPendingChoice(null)
     setFields({});setChecks(null);setSelectedChecks([])
@@ -173,6 +173,5 @@ export function apply(ctx) {
     useEffect(()=>{if(returnTo===target)returnTo=null},[target])
     return <Workflow returnTo={target} remember={value=>{returnTo=value}} getEditor={()=>ctx.get('literaryReading')}/>
   }
-  ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:'lg-workflows'},Panel))
-  ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({name:'sidebar.panellist',id:'lg-workflows',order:21,label:()=>'Literary Workflows'},()=> <span aria-hidden="true">⇢</span>))
+  registerPanel(ctx, {id: 'lg-workflows', order: 21, title: 'Literary Workflows', icon: '⇢'}, Panel)
 }

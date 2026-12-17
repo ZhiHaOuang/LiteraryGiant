@@ -1,11 +1,11 @@
+import { postJSON } from '../../shared/client-api.js'
+import { registerPanel } from '../../shared/register-panel.jsx'
 import React, { useEffect, useRef, useState } from 'react'
 
 export const inject = ['slots']
 
 async function request(endpoint, data, signal) {
-  const response = await fetch('api/lg/' + endpoint, {
-    method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
-  })
+  const response = await postJSON(endpoint, data, signal)
   const result = await response.json()
   if (!result.ok) throw new Error(result.error || '查询失败。')
   return result.value
@@ -96,8 +96,5 @@ function Impact() {
   </main>
 }
 export function apply(ctx) {
-  ctx.slots.inject('main', () => ctx.slots.register({name:'main',key:'lg-impact'},Impact))
-  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-    name:'sidebar.panellist',id:'lg-impact',order:24,label:()=>'Revision Impact',
-  }, () => <span aria-hidden="true">↳</span>))
+  registerPanel(ctx, {id: 'lg-impact', order: 24, title: 'Revision Impact', icon: '↳'}, Impact)
 }

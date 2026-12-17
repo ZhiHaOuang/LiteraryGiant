@@ -1,10 +1,13 @@
 import React,{useMemo,useState} from 'react'
 import {CardCollection,CardHeading} from './card-collection.jsx'
 import {materialCard,protocolTag} from './material-cards.js'
-import {sectionProtocol} from '../../lg-storydata/src/section-protocol.js'
+import {protocolDomains,sectionProtocol} from '../../lg-storydata/src/section-protocol.js'
 import {StoryPixelIcon} from './story-pixel-icon.jsx'
+import {Card} from './charts.jsx'
+import {StoryTabs} from './story-tabs.jsx'
+import {StorySlide} from './story-slide.jsx'
 
-function Pixel({tag,small}){
+export function Pixel({tag,small}){
  return <StoryPixelIcon group={tag.group} shape={tag.shape} mark={tag.mark} accent={tag.accent} small={small}/>
 }
 
@@ -16,19 +19,20 @@ export function MaterialTags({tags}){
  return <div className="lgd-material-tags" role="group" aria-label="资料标签">{tags.map(tag=><Tag key={tag.key} tag={tag}/>)}</div>
 }
 
-// Mount one reference group on demand. Its terms are vocabulary, separate from book data.
 export function MaterialVocabulary({section}){
- const [open,setOpen]=useState(false),[selected,setSelected]=useState('')
+ const [selected,setSelected]=useState('')
  const groups=sectionProtocol[section],group=groups.find(g=>g.id===selected)??groups[0]
- return <details className="lgd-material-vocabulary" open={open} onToggle={e=>setOpen(e.currentTarget.open)}>
-  <summary>StoryData 标签词表</summary>{open&&<>
-   <label>分类 <select value={group.id} onChange={e=>setSelected(e.target.value)}>{groups.map(g=><option key={g.id} value={g.id}>{g.label}</option>)}</select></label>
+ return <Card title={protocolDomains[section]+'标签词表'} icon="book" className="lgd-material-vocabulary">
+  <div className="lgd-section-controls">
+   <StoryTabs label={protocolDomains[section]+'标签分类'} value={group.id} onChange={setSelected} items={groups.map(g=>[g.id,g.label])}/>
+  </div>
+  <StorySlide immediate route={group.id} order={groups.indexOf(group)}>
    <div className="lgd-vocabulary-facets">{group.facets.map(f=><section key={f.id}>
-    <h4><Pixel tag={protocolTag(section,f.id)}/>{f.label}</h4>
+    <h3><Pixel tag={protocolTag(section,f.id)}/>{f.label}</h3>
     <MaterialTags tags={f.terms.map(term=>protocolTag(section,f.id,term))}/>
    </section>)}</div>
-  </>}
- </details>
+  </StorySlide>
+ </Card>
 }
 
 export function MaterialCollection({records,section,groups,directory,onOpen,...layout}){
@@ -47,15 +51,7 @@ export function MaterialCollection({records,section,groups,directory,onOpen,...l
    </span>
   </>
  }
- function guide(record,side){
-  const c=faces.get(record.id)
-  return <aside className="lgd-person-guide lgd-material-guide">
-   {side==='left'?<dl>{[['类型',[c.kind,c.note].filter(Boolean).join(' · ')],['来源章节',c.chapter],['故事时间',c.group],['审阅状态',[c.status,c.freshness].filter(Boolean).join(' · ')]].filter(([,value])=>value).map(([label,value])=>
-    <React.Fragment key={label}><dt>{label}</dt><dd>{value}</dd></React.Fragment>)}</dl>
-    :<><h4>资料标签</h4><MaterialTags tags={c.tags}/><button type="button" onClick={()=>onOpen(record)}>打开资料 ›</button></>}
-  </aside>
- }
  return <CardCollection {...layout} records={records} noun={noun} onOpen={onOpen}
-  titleOf={r=>faces.get(r.id).title} guide={guide} renderFace={renderFace}/>
+  titleOf={r=>faces.get(r.id).title} renderFace={renderFace}/>
 }
 

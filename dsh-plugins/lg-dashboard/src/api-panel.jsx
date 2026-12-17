@@ -3,7 +3,7 @@ import {Card} from './charts.jsx'
 import {apiStats} from './api-data.js'
 import {estimateSessionCost} from './context-data.js'
 const colors=Array.from({length:8},(_,i)=>`color-mix(in srgb, var(--dsw-alias-button-primary-fill,#d97757) ${100-i*9}%, var(--dsw-alias-bg-layer-1))`)
-const short=n=>new Intl.NumberFormat(undefined,{notation:'compact',maximumFractionDigits:1}).format(n)
+const short=new Intl.NumberFormat(undefined,{notation:'compact',maximumFractionDigits:1}).format
 const cost=n=>n===null?'—':'¥'+n.toLocaleString(undefined,{maximumFractionDigits:4})
 export function ApiPanel({rows,range,dayKeys:keys,prices,ready,l,refresh}) {
   const [mode,setMode]=useState('tokens'),[chosen,setChosen]=useState(null),[day,setDay]=useState(null)

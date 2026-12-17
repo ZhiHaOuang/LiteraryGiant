@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict'
+import {readFileSync,writeFileSync} from 'node:fs'
+import {join} from 'node:path'
+import {startDesktop} from './desktop-host.mjs'
+
+const preset=process.env.LG_TEST_PRESET??'standard'
+const {app,root,chat}=await startDesktop(preset)
+const result={root,chat,preset,turns:[],errors:[]}
+let page
+try{
+ page=await app.firstWindow();page.setDefaultTimeout(14000);page.on('pageerror',e=>result.errors.push(e.message))
+ await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1450,1060))
+ const workspace=page.locator('[data-row-key^="workspace:"]').filter({hasText:'守灯人工作室'})
+ await workspace.waitFor();if(await workspace.getAttribute('aria-expanded')==='false')await workspace.press('ArrowRight')
+ await page.locator('[data-row-key="session:lg-dialogue-acceptance"]').click()
+ const panel=page.locator('[data-lg-chat]'),editor=panel.locator('[contenteditable=true]').last()
+ await panel.getByRole('heading',{name:preset==='lg'?'与 LG 主 Agent 协作':'Standard 对话',exact:true}).waitFor()
+
+ const relay=panel.locator('.lgc-workflow'),role=relay.locator('[data-role=planning]'),chatBody=panel.locator('.lgc-native')
+ const state=()=>page.evaluate(()=>fetch('/api/lg/chat',{method:'POST',body:JSON.stringify({action:'read',sessionId:'lg-dialogue-acceptance'})}).then(r=>r.json()).then(r=>r.value))
+ const trace=()=>readFileSync(join(root,'trace.jsonl'),'utf8').trim().split('\n').map(JSON.parse)
+ const assertLayout=async()=>{
+  const info=await relay.boundingBox(),chat=await chatBody.boundingBox()
+  assert.ok(info&&chat&&info.x+info.width<=chat.x,'left workflow and right chat must remain visible together')
+ }
+ const aTime=Date.now()
+ await editor.fill('帮我把渡口相遇规划成三章。第 3 章是否公开信件留给我决定。');await editor.press('Enter')
+ await relay.locator('.lgc-steps').getByText('推演渡口相遇的三个转折').waitFor()
+ result.opening=Date.now()-aTime
+ await relay.locator('[data-role=planning][data-state=running]').waitFor()
+ await relay.getByRole('list',{name:'工作与交接'}).getByText('规划 #1').waitFor()
+ const badges=await panel.locator('.ui-bdgc').filter({hasText:/^Running$/}).evaluateAll(nodes=>nodes.map(node=>[node.dataset.tone,!!node.querySelector('[data-live]')]))
+ assert.ok(badges.length>=2&&badges.every(([tone,pulse])=>tone==='success'&&pulse))
+ assert.ok(await relay.locator('.lgc-route-map path[marker-end]').first().evaluate(el=>parseFloat(getComputedStyle(el).strokeWidth)>=1.5))
+ const a=await state()
+ assert.equal(a.revision,0)
+ await assertLayout()
+ result.live1={at:Date.now()-aTime,revision:a.revision,agent:await role.getAttribute('data-state')}
+ assert.equal(await relay.getByText('推演渡口相遇的三个转折',{exact:true}).count(),1)
+ const details=panel.getByRole('button',{name:'执行详情',exact:true})
+ const context=chatBody.locator('[data-context-source]:visible')
+ const receipts=chatBody.locator('[data-chat-group-key][data-step-process=true]').filter({has:page.locator('[data-tool=lg_chat_progress][data-state=ok]')})
+ await receipts.first().waitFor({state:'attached'})
+ assert.equal(await receipts.first().isVisible(),false)
+ assert.equal(await context.count(),0)
+ await page.screenshot({path:join(root,'panel-running.png')})
+ await details.click()
+ await context.first().waitFor()
+ assert.equal(await receipts.first().isVisible(),true)
+ await panel.getByRole('button',{name:'收起执行详情',exact:true}).click()
+ assert.equal(await receipts.first().isVisible(),false)
+ assert.equal(await context.count(),0)
+ writeFileSync(join(root,'trace.jsonl.inspected'),'ok')
+ await chatBody.getByText(/她把未拆的信推到桌子中央/).last().waitFor()
+ await assertLayout()
+ const b=await state()
+ assert.equal(b.activity.findLast(e=>e.steps).outcome.status,'waiting')
+ await relay.locator('[data-role=coordinator][data-state=waiting]').waitFor()
+ assert.equal(await relay.locator('.lgc-steps').getByText('Waiting').count(),1)
+ await panel.locator('.lgc-current-indicators').getByText('Waiting',{exact:true}).waitFor()
+ assert.equal(await panel.locator('.lgc-current-indicators').getByText('Running',{exact:true}).count(),0)
+ assert.equal(await panel.locator('[data-run-id="plan:letter"]').getAttribute('data-status'),'waiting')
+ assert.equal(b.revision,1);assert.match(b.board.beats[0].chapters[2].note,/她把未拆的信推到桌子中央/)
+ result.turns.push([b.revision,b.board.beats[0].chapters[2].note])
+ const q=panel.locator('[data-run-id="plan:letter"]')
+ await q.getByRole('button',{name:'选择',exact:true}).click()
+ await page.screenshot({path:join(root,'panel-choice.png')})
+ // Start the next request from the bottom of an old handoff.
+ await relay.locator('.lgc-relay-scroll').evaluate(el=>{el.scrollTop=el.scrollHeight})
+ await q.getByRole('button',{name:'暂不公开',exact:true}).click()
+ await relay.locator('.lgc-steps').getByText('暂不公开，改用船期试探').waitFor()
+ await relay.locator('[data-role=planning][data-state=running]').waitFor()
+ const c=await state();assert.equal(c.revision,2)
+ assert.ok(await relay.locator('.lgc-steps').evaluate(list=>{
+   const port=list.parentElement.getBoundingClientRect(),first=list.firstElementChild.getBoundingClientRect()
+   return first.top>=port.top&&first.bottom<=port.bottom
+ }),'new Main plan must be visible above the prior handoff')
+ result.live2={revision:c.revision,agent:await role.getAttribute('data-state')}
+ await page.screenshot({path:join(root,'panel-replan.png')})
+ await chatBody.getByText(/她把信收回袖中/).last().waitFor()
+ await relay.locator('[data-role=planning][data-state=completed]').waitFor()
+ const d=await state();assert.equal(d.revision,3)
+ assert.equal(d.activity.findLast(e=>e.steps).outcome.status,'done')
+ assert.match(d.board.beats[0].chapters[2].note,/把信收回袖中/)
+ assert.equal(d.board.tasks[0].status,'done')
+ result.turns.push([d.revision,d.board.beats[0].chapters[2].note])
+ const events=trace(),members=events.filter(e=>e.memberTask)
+ assert.deepEqual(members.map(e=>e.revision),[0,2]);assert.equal(members[1].answer,'暂不公开')
+ assert.equal(new Set(members.map(e=>e.memberTask)).size,2)
+ assert.deepEqual([...new Set(events.filter(e=>e.consumed).map(e=>e.consumed))],members.map(e=>e.memberTask))
+ assert.equal(events.filter(e=>e.tool==='lg_planning_submit'&&e.ok).length,2)
+ assert.equal(events.filter(e=>e.tool==='lg_team_result'&&e.ok).length,2)
+ result.members=members
+ await panel.locator('.lgc-chapter-preview').filter({hasText:/把信收回袖中/}).first().waitFor()
+ await relay.getByText('工作板 v3',{exact:true}).waitFor()
+ assert.equal(await relay.locator('[data-task-id]').count(),2)
+ assert.equal(await relay.locator('.lgc-steps').getByText('Done').count(),2)
+ assert.equal(events.filter(e=>e.ok===false).length,0)
+ assert.deepEqual(events.filter(e=>e.painted).map(e=>e.painted),['painted','painted'])
+ assert.deepEqual(result.errors,[])
+ await assertLayout()
+ result.flow=await relay.innerText()
+ await page.screenshot({path:join(root,'panel-result.png')})
+ // Inspecting the result must not open a new chapter plan or replace an author's decision.
+ await relay.locator('[data-role=coordinator][data-state=idle]').waitFor()
+ await editor.fill('先看一下第3章的规划');await editor.press('Enter')
+ await chatBody.getByText('普通对话测试回复',{exact:true}).last().waitFor()
+ await relay.locator('[data-role=coordinator][data-state=idle]').waitFor()
+ const inspected=await state()
+ assert.deepEqual(inspected.board,d.board)
+ assert.equal(inspected.revision,3)
+ assert.equal(inspected.members.length,2)
+ assert.deepEqual(trace().slice(events.length).filter(e=>e.request).map(e=>[e.request,e.role]),[['normal','Main']])
+ assert.deepEqual(result.errors,[])
+ result.inspect={revision:inspected.revision,members:inspected.members.length}
+ console.log(JSON.stringify(result,null,2))
+} catch(e){console.error('Evidence:',root);if(page){console.error('界面摘要',(await page.locator('body').innerText()).slice(-1240));await page.screenshot({path:join(root,'failure.png')})}throw e}finally{await app.close()}

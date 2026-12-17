@@ -293,6 +293,7 @@ body:not([data-ds-dark-theme]) .lgrv {
   .lgrv button:disabled, .lgrv-page-actions button:disabled { transition-delay: 0s, 0s, 0s, 140ms; }
 }
 .lgrv-empty, .lgrv [role=status] { color: var(--muted); font-size: 12px; line-height: 1.65; }
+body[data-dsh-claude-motion=reduced] :is(.lgrv button,.lgrv-page-actions button,.lgrv-card,.lgrv-stack-arrow) { transition:none; }
 .lgrv [role=alert] { padding: 7px 10px; border-inline-start: 2px solid var(--accent); }
 .lgrv-card, .lgrv-draft, .lgrv-edit-confirm {
   border: 1px solid var(--edge); border-radius: 6px; padding: 9px 10px; overflow-wrap: anywhere;

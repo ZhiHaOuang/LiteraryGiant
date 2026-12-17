@@ -127,7 +127,6 @@ export function mountElasticDivider(scene, panel, options = {}, bounds = DEFAULT
     target*=ratio; position*=ratio; velocity*=ratio
     if (drag) {
       drag.start*=ratio; drag.raw*=ratio; drag.excess*=ratio
-      drag.grab=drag.clientX-scene.getBoundingClientRect().left-drag.raw
       drag.speed=0
     }
     width=next
@@ -137,8 +136,7 @@ export function mountElasticDivider(scene, panel, options = {}, bounds = DEFAULT
     if (drag || event.button!==0 || !event.isPrimary) return
     const rect = scene.getBoundingClientRect()
     resize(rect.width)
-    const x = event.clientX-rect.left
-    drag={id:event.pointerId,start:target,grab:x-position,raw:position,excess:0,speed:0,
+    drag={id:event.pointerId,start:target,raw:position,excess:0,speed:0,
       time:win.performance.now(),clientX:event.clientX}
     velocity=0
     handle.setPointerCapture(event.pointerId)
@@ -147,14 +145,15 @@ export function mountElasticDivider(scene, panel, options = {}, bounds = DEFAULT
   }
   function move(event) {
     if (!drag || event.pointerId!==drag.id) return
-    const raw = event.clientX-scene.getBoundingClientRect().left-drag.grab
+    // Pointer deltas keep the grab offset, even after a container resize.
+    const raw = drag.raw + (event.clientX-drag.clientX)
     const now = win.performance.now()
     drag.speed=clamp((raw-drag.raw)/Math.max((now-drag.time)/1000,.008),-2200,2200)
     drag.time=now; drag.raw=raw; drag.clientX=event.clientX
     target=clamp(raw,width*bounds.min,width*bounds.max)
     drag.excess=raw-target
     position=target+(reduced()?0:Math.sign(drag.excess)*15*(1-Math.exp(-Math.abs(drag.excess)/35)))
-    geometry(); wake()
+    wake()
   }
   function finish(cancel, event) {
     if (!drag || (event && event.pointerId!==drag.id)) return
@@ -213,7 +212,7 @@ export function mountElasticDivider(scene, panel, options = {}, bounds = DEFAULT
     } else wake()
   }
   listen(media,'change',syncMotion)
-  const observer=new win.ResizeObserver(()=>resize(scene.getBoundingClientRect().width))
+  const observer=new win.ResizeObserver(([entry])=>resize(entry.borderBoxSize[0].inlineSize))
   observer.observe(scene)
   function update(next = {}) {
     if (disposed) return

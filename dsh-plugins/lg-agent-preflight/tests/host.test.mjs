@@ -1,15 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
-import LlmRuntime, { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
-import SessionProjections from '@deepseek-ai/dsh-session-projection'
-import SystemPrompt, { renderPrompt, renderContextSnapshot } from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import AgentRegistry from '@deepseek-ai/dsh-agent'
-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import * as preflight from '../index.js'
+import { registerHooks } from 'node:module'
+import { native, nativeUrl } from '../../lg-agent-teams/tests/runtime.mjs'
+
+const { LlmAdapter, createUserMessage } = await native('dsh-llm')
+const { default: SystemPrompt, renderPrompt, renderContextSnapshot } = await native('dsh-system-prompt')
+const { default: AgentLoop } = await native('dsh-agent-loop')
+const { mountAgentLoopTestDependencies } = await native('dsh-agent-loop-testkit')
+
+// Use the host's peer for this plugin only. Two LlmError classes break instanceof in AgentLoop.
+const entry = new URL('../index.js', import.meta.url).href
+const peer = registerHooks({
+  resolve(id, context, next) {
+    if (id === '@deepseek-ai/dsh-llm' && context.parentURL === entry)
+      return next(nativeUrl('dsh-llm'), context)
+    return next(id, context)
+  },
+})
+const preflight = await import(entry).finally(() => peer.deregister())
 
 class Adapter extends LlmAdapter {
   requests = []
@@ -25,13 +34,13 @@ class Adapter extends LlmAdapter {
 async function harness(t, enabled, parameters) {
   const ctx = new Context(), adapter = new Adapter()
   t.after(() => ctx.fiber.dispose())
-  for (const plugin of [LlmRuntime, SessionStore, SessionProjections, SystemPrompt, ToolRuntime, NativeExecutor, AgentRegistry]) await ctx.plugin(plugin)
+  await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(AgentLoop, { agents: [] })
   ctx.llm.registerAdapter(['fixture'], adapter)
   ctx.tools.register({ name: 'lg_read_chapter', description: 'fixture', parameters,
     output: { schema: { type: 'object', additionalProperties: true }, render: () => [] }, async execute() { return {} } })
   if (enabled) await ctx.plugin(preflight, { toolNames: ['lg_read_chapter'] })
-  const agent = await ctx.agentLoop.create(SessionId('preflight-host'), { provider: 'fixture', model: 'fixture' })
+  const agent = await ctx.agentLoop.create('preflight-host', { provider: 'fixture', model: 'fixture' })
   const idle = new Promise((resolve, reject) => {
     const timer = setTimeout(() => { release(); reject(new Error('fixture did not settle')) }, 5000)
     const release = ctx.on('agent/status', ({ agent: subject, status }) => {

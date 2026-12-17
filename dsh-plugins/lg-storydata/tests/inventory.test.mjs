@@ -9,6 +9,64 @@ import {readBook} from '../../lg-books/src/read.js'
 import {digest} from '../src/contracts.js'
 import {createOutline} from '../src/service.js'
 import {bookInventory,chapterInventory,overview} from '../src/inventory.js'
+import {extractedInventory} from '../src/extraction-index.js'
+import {createStoryFixture} from '../../lg-books/tests/story-data-fixture.mjs'
+import {readStoryOverview} from '../../lg-books/src/story-data/read-model.js'
+import {importStoryData,decideStoryRecord} from '../../lg-books/src/story-data/store.js'
+
+const api={snapshot:readBook,readState:(path,fn)=>accessState(path,false,fn)}
+
+test('book details return metadata only, with empty links before any extraction',()=>{
+  const path=mkdtempSync(join(tmpdir(),'lg-storydata-empty-'))
+  createBook(path).db.close()
+  const view=chapterInventory(api,path,{details:true})
+  assert.equal(view.acceptedWords,9)
+  assert.equal(view.written,2)
+  assert.equal(view.counts.candidates,1)
+  assert.deepEqual(view.chapters.map(c=>[c.source,c.pendingVersions,c.records]),[['chapter',1,0],['scenes',0,0],['scenes',0,0]])
+  assert.equal(extractedInventory(api,path).total,0)
+  assert.equal(bookInventory(api,path,{query:'missing'}).total,0)
+  assert.doesNotMatch(JSON.stringify(view),/候选文本|海风停了|潮水上涨/)
+})
+
+test('chapter links agree with Books, deduplicate evidence, filter and page only current revisions',()=>{
+  const path=mkdtempSync(join(tmpdir(),'lg-storydata-index-'))
+  const batch=createStoryFixture(path)
+  const record=structuredClone(batch.records.find(({record})=>record.type==='analysis').record)
+  const scene={document_id:2,version_id:2,paragraph:1,quote:'另一份正文',sha256:digest('这段不是另一份正文。')}
+  record.id='analysis:echo'
+  record.title='同一章的回声'
+  record.evidence.push(scene,batch.records[0].record.evidence[0])
+  const imported=importStoryData(path,{...batch,operation:'echo',run:{...batch.run,id:'echo'},
+    coverage:[...batch.coverage,{...scene,status:'complete',note:'测试场景'}],records:[{expected_revision:null,record}]})
+  const snapshot=readStoryOverview(path)
+  const view=chapterInventory(api,path,{details:true})
+  assert.deepEqual(view.chapters.map(c=>c.records),snapshot.coverage.chapters.map(c=>c.record_count))
+  for(const c of view.chapters)assert.equal(extractedInventory(api,path,{chapter:c.id}).total,c.records)
+  const first=extractedInventory(api,path),second=extractedInventory(api,path,{offset:first.limit})
+  assert.equal(first.total,batch.records.length+1)
+  assert.equal(first.items.length,8)
+  assert.ok(second.items.length&&!second.items.some(b=>first.items.some(a=>a.id===b.id)))
+  const filter={chapter:1,type:'analysis',approval:'candidate',query:'回声'}
+  const hit=extractedInventory(api,path,filter)
+  assert.equal(hit.total,1)
+  assert.deepEqual(hit.items[0].chapters.sort(),[1,5])
+  assert.equal(hit.items[0].versionChanged,false)
+  const related=hit.items[0].attributes.find(f=>f.id==='about')
+  assert.equal(related.linked,true)
+  assert.deepEqual(related.values,[batch.records.find(r=>r.record.id==='revelation:alive').record.title])
+  assert.equal(hit.items[0].attributes.find(f=>f.id==='dimension').choice,true)
+  assert.doesNotMatch(JSON.stringify(hit),/quote|payload|author_note|sha256|另一份正文/)
+  assert.equal(extractedInventory(api,path,{...filter,query:"%' OR 1=1"}).total,0)
+  assert.equal(extractedInventory(api,path,{...filter,approval:'confirmed'}).total,0)
+  decideStoryRecord(path,{book_id:batch.book_id,author:'test',id:record.id,expected_revision:imported.revisions[record.id],approval:'confirmed',reason:'核对通过',operation:'confirm-echo'})
+  assert.equal(extractedInventory(api,path,filter).total,0)
+  assert.equal(extractedInventory(api,path,{...filter,approval:'confirmed'}).total,1)
+  accessState(path,true,db=>db.exec('UPDATE documents SET active_version_id=NULL WHERE id=2'))
+  assert.equal(extractedInventory(api,path,{query:'回声'}).items[0].versionChanged,true)
+  for(const bad of [{type:'constructor'},{offset:-1},{chapter:'1'},{approval:'ok'},{query:5},{query:'x'.repeat(101)}])
+    assert.throws(()=>extractedInventory(api,path,bad))
+})
 
 test('chapter chart follows current manuscript order and counts scene-backed, mixed-language and empty chapters',()=>{
   const path=mkdtempSync(join(tmpdir(),'lg-chapter-inventory-'))
@@ -54,6 +112,14 @@ test('cross-book totals count only readable books; custom summary modules and se
   assert.equal(all.books[1].error,'不可读')
   const first=bookInventory(books,paths[0],{}),next=bookInventory(books,paths[0],{offset:30,module:item.module})
   assert.equal(first.total,31);assert.equal(first.items.length,30);assert.equal(next.items.length,1)
+  assert.equal(first.subjects[0].count,31)
+  assert.equal(bookInventory(books,paths[0],{limit:8,section:'world',query:'海风停了'}).items.length,8)
+  assert.equal(bookInventory(books,paths[0],{section:'people',query:'海风'}).total,0)
+  assert.equal(bookInventory(books,paths[0],{query:'风 17'}).total,1)
+  const page=bookInventory(books,paths[0],{limit:8,pageOnly:true,query:'海风'})
+  assert.equal(page.items.length,8)
+  assert.deepEqual(Object.keys(page).sort(),['items','limit','offset','total','version'])
+  assert.throws(()=>bookInventory(books,paths[0],{limit:31}))
   assert.ok(!first.items.some(i=>i.id===next.items[0].id))
   assert.equal(next.packs[1].id,'custom')
   assert.equal(bookInventory(books,paths[1],{}).total,1)

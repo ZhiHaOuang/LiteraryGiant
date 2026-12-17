@@ -4,9 +4,17 @@
 
 版本 0.1.0。Host 使用 DSH Cordis 生命周期和已认证的 connection.fetch；不启动 Python、Codex 或额外服务器。
 
-依赖 `lg-books`。使用原生 main / sidebar.panellist 插槽；复用 DSH 主题变量，以卡片和明细展示作品。`src/client.jsx` 构建为 client.js。
+依赖 `lg-books`。Global Dashboard 和 Novel Dashboard 分别使用 `lg-dashboard` 和 `lg-novel-dashboard` 主面板。全局入口固定在侧栏，书页选中对应的书名。`src/client.jsx` 构建为 client.js。
 
 开发与验收入口见上级 package.json。
+
+书级「文学 Agent 统计」读取当前作品的文学 Agent 请求账本，支持近 7 天、近 30 天及全部时间，可按 Lead、Analysis、Planning 或 Writing 查看输入和输出构成。章节字数图的 Tokens 选项按取材章节的文档 ID 归集同一账本，跨章和无章节归属的请求单独列出。
+
+「本书 Token 用量」汇总当前作品工作区的 dsh-context 对话。旁边的「最近 7 天」按本地日期展示每日 Token 和预估费用，使用全局 Dashboard 同一份本地模型价表。对话与 Agent 请求可能重叠，两张卡的数字分别计算。桌面宽屏下，正文字数组成与章节覆盖各占一行宽度的四分之一。
+
+书级「故事资料」在同一张卡片中切换 Characters、Plots 和 Environment。默认显示人物，支持横滑翻页。列表保留有效入库资料的审核状态。人物关系图按对象汇集正文提取和档案登记中的关系，每次展示选中对象的主要关系。窄窗时，关系图位于人物资料下方。
+
+「自建资料」按人物文档和大纲分类，每页最多四份。只有一份人物文档时直接显示摘要，多份时点标题查看。
 
 控制台的「故事索引」按需读取已登记作品。人物关系和事件连线保留来源及当前版本。材料索引须通过文件哈希校验。预览后可重建 `ReferenceLibrary/indices/story.json`，替换时保留原件。遇到未校验的旧章节分析报告或损坏的来源记录时，界面列出缺口，保留现有磁盘索引。
 
@@ -92,4 +100,4 @@ People grids follow pointer width immediately; row changes retain their existing
 
 `tests/resize-desktop.mjs` uses the same three desktop environment variables and a marked isolated profile. It supplies synthetic character/Agent records, checks held-pointer and released-pointer bubble layout, pointer alignment, avatar dimensions, preserved chart totals, card row transitions and reduced motion, then records all three resize paths in `LG_PREVIEW_DIR` (default: the test profile's `perf-audit` directory). Timing is reported, not used as a machine-dependent pass/fail threshold; layout counts guard against reintroducing candidate-by-candidate browser reflow.
 
-人物详情和 Pack View 共用 Story Data 的人物登记目录。内在包括简介、能力、性格，外在包括状态、经历、关系，作者已采用的协议扩展随目录显示。角色卡一次展示一个栏目，优先使用本书已审查的结构化条目，旧版条目保留原文措辞与范围。人物页复用 Story Data 的分类选择和字段排版，从上至下为分组、栏目、人物内容。点击 Characters 标题或导航返回原来的人物列表页。
+人物、情节和环境支持 Card View 与 List View。人物详情使用 Story Data 的人物登记目录。内在包括简介、能力、性格，外在包括状态、经历、关系，作者已采用的协议扩展随目录显示。角色卡一次展示一个栏目，优先使用本书已审查的结构化条目，旧版条目保留原文措辞与范围。人物页复用 Story Data 的分类选择和字段排版，从上至下为分组、栏目、人物内容。在人物详情中点击 Characters 返回原来的人物列表页。

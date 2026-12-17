@@ -5,8 +5,33 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {prepareDirectories,scanShelf,createShelf} from '../src/bookshelf.js'
 import {createBook} from './fixture.mjs'
+import {DatabaseSync} from 'node:sqlite'
 const fresh=()=>realpathSync(mkdtempSync(join(tmpdir(),'lg-shelf-')))
 const folders=()=>prepareDirectories({booksDirectory:fresh(),libraryDirectory:fresh()})
+test('registration checks only the requested database and never caches eligibility',async t=>{
+ const selected=folders(),a=join(selected.booksDirectory,'A'),b=join(selected.booksDirectory,'B')
+ const external=fresh(),link=join(selected.booksDirectory,'alias')
+ for(const path of [a,b,external])createBook(path).db.close()
+ symlinkSync(external,link)
+ const shelf=createShelf({...selected,archivedProjects:[a]},()=>null)
+ const prepare=DatabaseSync.prototype.prepare
+ let checks=0
+ t.mock.method(DatabaseSync.prototype,'prepare',function(sql){
+  if(sql.includes('FROM project_meta'))checks++
+  return prepare.call(this,sql)
+ })
+ assert.equal(shelf.registered(a),a)
+ assert.equal(checks,1)
+ assert.throws(()=>shelf.registered(link),/添加此作品/)
+ shelf.setCatalog({projects:[link],removedProjects:[a]})
+ assert.equal(shelf.registered(external),external)
+ assert.throws(()=>shelf.registered(a),/添加此作品/)
+ checks=0
+ assert.deepEqual((await shelf.sync()).books.map(book=>book.path),[b,external])
+ assert.equal(checks,3)
+ writeFileSync(join(b,'.literarygiant/project.json'),'{}')
+ assert.throws(()=>shelf.registered(b),/添加此作品/)
+})
 test('the shared reference folder is available independently of the manuscript shelf', () => {
  const root=fresh(), library=join(root,'Library')
  mkdirSync(library)

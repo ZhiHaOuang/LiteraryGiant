@@ -196,6 +196,24 @@ test('character view keeps ordered facets and reviewed entry changes independent
   assert.equal((await call({action:'character',options:{id:'lin',audience:'character'}})).ok,false)
 })
 
+test('the author relation filter excludes unrelated records and never revives legacy bonds after a v2 registration',async t=>{
+ const {api,path,call}=await host(t)
+ const legacy={...person,links:[],module:'core@1.relationships',entries:[{
+  key:'old',facet:'duty',target:'阿远',value:'同行',direction:'mutual',visibility:'unknown',tags:[],nature:'observation',scope:'当前',sources:[1]}]}
+ const current={...person,links:[],module:'core@2.relation',entries:[{
+  key:'bond',facet:'bond',structured:{target:'阿远',kind:'朋友',attitude:'信任',scope:'摆渡时'},scope:'第一章',sources:[1]}]}
+ const options={section:'people',relations_only:true}
+ api.commit(path,approved(api,path,change(legacy,plot)))
+ assert.deepEqual((await call({options})).value.items.map(i=>i.module),[legacy.module])
+ api.commit(path,approved(api,path,change(current)))
+ const result=api.main(path,options)
+ assert.equal(result.total,1)
+ assert.equal(result.items[0].module,current.module)
+ assert.equal(api.main(path,{section:'people'}).total,2)
+ for(const extra of [{section:'world'},{id:'lin'},{other_modules:true},{relations_only:'yes'}])
+  assert.equal((await call({options:{...options,...extra}})).ok,false)
+})
+
 test('current character modules reject incomplete epistemic, goal, relation and event semantics',async t=>{
   const {api,path}=await host(t)
   const base={key:'p',value:'在码头。',tags:[],nature:'observation',scope:'当前场景',sources:[1]}
@@ -313,5 +331,10 @@ test('App protocol proposals and typed Main share the effective catalog while ap
   assert.equal(ctx.literaryStoryData.main(path,{section:'people',id:'lin',other_modules:'extensions'}).total,0)
   assert.deepEqual(ctx.literaryStoryData.history(path,{id:'lin',module:typed.module}).map(r=>r.item.entries.length),[5,2])
   assert.deepEqual((await post('book',{module:typed.module,facet:'names'},{path})).value.items[0].structured,rows[1].structured)
+  for(const [query,total] of [['阿澈',1],['林澈',5],['primary',0],['26',1]]){
+    const page=await post('book',{module:typed.module,query,pageOnly:true},{path})
+    assert.equal(page.value.total,total)
+    assert.equal(page.value.packs,undefined)
+  }
   assert.equal((await post('book',{module:typed.module,facet:'age'},{path})).value.items[0].structured,26)
 })

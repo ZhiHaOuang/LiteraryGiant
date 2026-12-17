@@ -1,12 +1,10 @@
+import { usePanelTask } from '../../shared/use-panel-task.js'
 import React,{useState} from 'react'
 
 export function RunHistory({api,getEditor,path,disabled}) {
   const [page,setPage]=useState(null),[source,setSource]=useState(false),[view,setView]=useState(null)
-  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[limit,setLimit]=useState(30)
-  async function work(fn){
-    setBusy(true);setError('')
-    try{await fn()}catch(e){setError(e.message)}finally{setBusy(false)}
-  }
+  const {busy, error, work} = usePanelTask()
+  const [limit,setLimit]=useState(30)
   async function list(old,before){
     const result=await api(old?'legacy-list':'history-list',{before})
     setSource(old);setView(null);setPage({...result,items:before?[...page.items,...result.items]:result.items})

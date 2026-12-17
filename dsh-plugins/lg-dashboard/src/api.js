@@ -1,8 +1,6 @@
+import { postJSON } from '../../shared/client-api.js'
 export async function requestBooks(input, signal) {
-  const response = await fetch('api/lg/books', {
-    method: 'POST', signal, headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(input),
-  })
+  const response = await postJSON('books', input, signal)
   const result = await response.json()
   if (!response.ok || !result.ok) throw new Error(result.error ?? '请求失败')
   return result.value
@@ -25,4 +23,10 @@ export function pollOverview(load, onValue, onError) {
     return pending
   }
   return { refresh, dispose() { stopped = true; clearTimeout(timer) } }
+}
+
+export async function requestTeams(input,signal){
+ const response=await postJSON('teams', input, signal)
+ if(response.status===404)return null
+ const body=await response.json();if(!response.ok||!body.ok)throw Error(body.error??'文学协作查询失败');return body.value
 }

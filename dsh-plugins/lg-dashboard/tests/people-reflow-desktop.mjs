@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 // The fourth card crosses from the right of row one to the left of row two.
 export async function checkPeopleReflow(win,collection){
- const browser=collection.locator('..'),tab=collection.getByRole('tab',{name:'Card View'})
+ const browser=collection.locator('..'),tab=win.locator('.lgd-story-tools').getByRole('tab',{name:'Card View'})
  const before=await browser.evaluate(el=>el.style.width)
  const settle=()=>browser.evaluate(async el=>{
   await new Promise(resolve=>setTimeout(resolve,420))
@@ -54,7 +54,7 @@ export async function checkPeopleReflow(win,collection){
   const x=reversed.frames.map(f=>f.x),at=x[reversed.turn]
   assert.ok(at>x[0]+20&&Math.abs(x.at(-1)-x[0])<1,'reverse should finish back on the original track')
   assert.ok(Math.abs(x[reversed.turn+1]-at)<Math.abs(at-x[0]),'reverse should continue from the current position')
-  await collection.getByRole('tab',{name:'List View'}).click()
+  await win.locator('.lgd-story-tools').getByRole('tab',{name:'List View'}).click()
   await settle()
   const list=await sample(915,false,4)
   const listY=list.frames.map(f=>f.y)

@@ -1,9 +1,12 @@
-import React,{useEffect,useMemo,useRef,useState} from 'react'
+import React,{useContext,useEffect,useMemo,useRef,useState} from 'react'
 import {requestStory} from './story-read.js'
+import {CollectionFrame} from './card-collection.jsx'
+import {EntryLoading,useStoryReady} from './story-slide.jsx'
+import {StoryPages,plotRequest} from './story-preload.js'
 import {MaterialCollection} from './material-collection.jsx'
 import {useCollectionLayout} from './use-collection-layout.js'
 import {StoryRecord} from './story-record.jsx'
-import {StoryBrowser} from './story-browser.jsx'
+import {RecordNavigator} from './story-browser.jsx'
 import {timelineItems} from './story-sections-data.js'
 import {pageSlice,temporalOptions} from './temporal-view-model.js'
 
@@ -12,18 +15,19 @@ const relations={before:'先于',after:'晚于',simultaneous:'同时',overlaps:'
 export function Pager({page,pages,total,onPage,label}){
  return pages>1?<nav className="lgd-pager" aria-label={label}>
   <button disabled={!page} onClick={()=>onPage(page-1)}>上一页</button>
-  <span>{page+1} / {pages} · {total} 条</span>
+  <span aria-live="polite" aria-atomic="true">{page+1} / {pages} · {total} 条</span>
   <button disabled={page+1>=pages} onClick={()=>onPage(page+1)}>下一页</button>
  </nav>:null
 }
 function Records({records,value,path,onReference,label,subject}){
- const [page,setPage]=useState(0),[expanded,setExpanded]=useState(''),slice=pageSlice(records,page,8)
- return <><div>{slice.items.map(r=><StoryRecord personField={subject} key={r.id} record={r} path={path} data={value} onReference={onReference} open={expanded===r.id} onToggle={()=>setExpanded(id=>id===r.id?'':r.id)}/>)}</div><Pager {...slice} onPage={setPage} label={label}/></>
+ const [page,setPage]=useState(0),slice=pageSlice(records,page,8)
+ return <><div>{slice.items.map(r=><StoryRecord personField={subject} key={r.id} record={r} path={path} data={value} onReference={onReference}/>)}</div><Pager {...slice} onPage={setPage} label={label}/></>
 }
-function EventCards({rows,directory,view,onView,onOpen}){
+function EventCards({rows,directory,view,sort,onOpen,position,setPosition}){
  const host=useRef(null)
  const {layout,reflow}=useCollectionLayout(host,view,true)
- const [offset,setOffset]=useState(0),[sort,setSort]=useState('time')
+ const offset=position.sort===sort?position.offset:0
+ const setOffset=offset=>setPosition({sort,offset})
  const groups=useMemo(()=>new Map(rows.map(row=>[row.record.id,row.group])),[rows])
  const ordered=useMemo(()=>{
   const records=rows.map(row=>row.record)
@@ -32,30 +36,50 @@ function EventCards({rows,directory,view,onView,onOpen}){
  },[rows,sort])
  const size=layout.pageSize
  const slice=pageSlice(ordered,Math.floor(offset/size),size)
- const controls=<div className="lgd-segment" role="group" aria-label="事件排序">
-  {[['time','故事时序'],['name','A-Z']].map(([id,label])=><button key={id} aria-pressed={id===sort} onClick={()=>{setSort(id);setOffset(0)}}>{label}</button>)}
- </div>
  return <div ref={host}>
-  {slice.total>0&&<MaterialCollection directory={directory} records={slice.items} groups={groups} section="plot" view={view} onView={onView}
-   columns={layout.columns} reflow={reflow} partialPage={slice.page>0&&slice.items.length<size} controls={controls} onOpen={record=>onOpen(record.id)}/>}
+  {slice.total>0&&<MaterialCollection directory={directory} records={slice.items} groups={groups} section="plot" view={view} page={slice.page} pages={slice.pages} onPageStep={slice.pages>1?step=>{const next=slice.page+step;if(next<0||next>=slice.pages)return false;setOffset(next*size);return true}:undefined}
+   columns={layout.columns} reflow={reflow} partialPage={slice.page>0&&slice.items.length<size} onOpen={record=>onOpen(record.id)}/>}
   <Pager {...slice} label="情节事件分页" onPage={page=>setOffset(page*size)}/>
  </div>
 }
-function Timeline({value,path,onReference,subject='',view,onView}){
- const [page,setPage]=useState(0),[expanded,setExpanded]=useState(''),[relationPage,setRelationPage]=useState(0)
- const rows=useMemo(()=>timelineItems(value,subject),[value,subject]),slice=pageSlice(rows,page,8),ids=new Set(rows.map(item=>item.record.id))
- const edges=pageSlice(value.timeline.relations.filter(e=>!subject||ids.has(e.from)||ids.has(e.to)),relationPage,8)
- const title=id=>value.directory[id]?.title??id
- return <>
-  <p className="lgd-muted">{subject?'仅显示已登记此人物参与的事件。':'事件按已有时间关系组织。'}未确定先后的事件保留分组，来源章节可在条目中查看。</p>
-  {view?<EventCards rows={rows} directory={value.directory} view={view} onView={onView} onOpen={onReference}/>:<>{slice.items.map(({record,group},i)=><React.Fragment key={record.id}>
-   {(i===0||group!==slice.items[i-1].group)&&<h4 className="lgd-data-group">{group}</h4>}
-   <StoryRecord personField={subject} record={record} path={path} data={value} onReference={onReference} open={expanded===record.id} onToggle={()=>setExpanded(id=>id===record.id?'':record.id)}/>
-  </React.Fragment>)}
-  <Pager {...slice} onPage={p=>{setPage(p);setExpanded('')}} label="情节事件分页"/></>}
-  {!rows.length&&<p className="lgd-section-empty">此范围尚无可展示的事件。</p>}
-  {!!edges.total&&<details className="lgd-time-relations"><summary>事件之间的先后与并行关系 · {edges.total}</summary><ul>{edges.items.map((edge,i)=><li key={i}>{title(edge.from)} <b>{relations[edge.relation]??edge.relation}</b> {title(edge.to)}</li>)}</ul><Pager {...edges} onPage={setRelationPage} label="时间关系分页"/></details>}
- </>
+function ExperienceEvents({rows,value,path,onReference,subject}){
+ const [chapter,setChapter]=useState('all'),[index,setIndex]=useState(0)
+ const chaptersOf=r=>r.display?.source_chapters?.length?r.display.source_chapters.map(String):[String(r.display?.source?.chapter??'unknown')]
+ const chapterLabel=id=>id==='unknown'?'未定位章节':'第 '+id+' 章'
+ const chapters=[...new Set(rows.flatMap(({record})=>chaptersOf(record)))].sort((a,b)=>a==='unknown'?1:b==='unknown'?-1:Number(a)-Number(b))
+ const selectedChapter=chapters.includes(chapter)?chapter:'all'
+ const filtered=selectedChapter==='all'?rows:rows.filter(({record})=>chaptersOf(record).includes(selectedChapter))
+ const current=Math.min(index,filtered.length-1),{record,group}=filtered[current]
+ const edges=value.timeline.relations.filter(e=>e.from===record.id||e.to===record.id)
+ const choose=setIndex
+ return <section className="lgd-experience-events" aria-label="相关经历事件">
+  <div className="lgd-event-toolbar">
+   <select aria-label="按来源章节筛选事件" value={selectedChapter} onChange={e=>{setChapter(e.target.value);choose(0)}}>
+    <option value="all">全部章节</option>{chapters.map(id=><option key={id} value={id}>{chapterLabel(id)}</option>)}
+   </select>
+   <nav aria-label="经历事件导航">
+    <button type="button" disabled={current===0} onClick={()=>choose(current-1)}>上一件</button>
+    <small aria-live="polite">{current+1} / {filtered.length}</small>
+    <button type="button" disabled={current+1===filtered.length} onClick={()=>choose(current+1)}>下一件</button>
+   </nav>
+  </div>
+  <small className="lgd-event-group">{group}</small>
+  <StoryRecord key={record.id} personField={subject} record={record} path={path} data={value} onReference={onReference}/>
+  {edges.length>0&&<section className="lgd-event-links"><h4>相连事件 · {edges.length}</h4>
+   {edges.map(e=>{
+    const other=e.from===record.id?e.to:e.from
+    return <button type="button" className="lgd-data-link" key={[e.from,e.relation,e.to].join('/')} onClick={()=>onReference(other)}>
+     {value.directory[e.from]?.title??e.from} {relations[e.relation]??e.relation} {value.directory[e.to]?.title??e.to}
+    </button>
+   })}
+  </section>}
+ </section>
+}
+function Timeline({value,path,onReference,subject='',view,sort,position,setPosition}){
+ const rows=useMemo(()=>timelineItems(value,subject),[value,subject])
+ if(!rows.length)return <p className="lgd-section-empty">此范围尚无可展示的事件。</p>
+ if(view)return <EventCards position={position} setPosition={setPosition} rows={rows} directory={value.directory} view={view} sort={sort} onOpen={onReference}/>
+ return <ExperienceEvents rows={rows} value={value} path={path} onReference={onReference} subject={subject}/>
 }
 function Character({value,subject,event,path,onReference}){
  if(!subject||!event)return <p className="lgd-muted">选择人物和参照事件，查看该事件之前或之后的状态、认知与关系。未登记不代表不存在。</p>
@@ -72,29 +96,35 @@ function Character({value,subject,event,path,onReference}){
 }
 
 export function TemporalView({path,mode,subject,through,view,onView}){
- const [data,setData]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[focus,setFocus]=useState('')
+ const previews=useContext(StoryPages)
+ const landing=mode==='time'&&view&&!subject&&!through?previews:null
+ const [data,setData]=useState(()=>landing?.peek(plotRequest(path))),[error,setError]=useState(''),[busy,setBusy]=useState(!data)
+ const [position,setPosition]=useState({sort:'time',offset:0})
  const [event,setEvent]=useState(''),[phase,setPhase]=useState('after')
- const [includeCandidates,setIncludeCandidates]=useState(true),[refresh,setRefresh]=useState(0)
+ const [sort,setSort]=useState('time'),[attempt,setAttempt]=useState(0)
+ useStoryReady(Boolean(view&&!busy&&(data||error)))
  useEffect(()=>{
-  const controller=new AbortController();setBusy(true);setError('');setData(null);setFocus('')
-  const options=temporalOptions({subject:mode==='character'&&event?subject:'',event:mode==='character'?event:'',phase,through,includeCandidates})
-  requestStory({action:'story-time',path,options},controller.signal).then(value=>{if(!controller.signal.aborted)setData(value)}).catch(e=>{if(!controller.signal.aborted)setError(e.message)}).finally(()=>{if(!controller.signal.aborted)setBusy(false)})
+  const controller=new AbortController()
+  const options=temporalOptions({subject:mode==='character'&&event?subject:'',event:mode==='character'?event:'',phase,through,includeCandidates:true})
+  const input=landing?plotRequest(path):{action:'story-time',path,options}
+  const warm=landing?.peek(input),read=landing?.read??requestStory
+  setBusy(!warm);setError('')
+  if(!landing||warm)setData(warm)
+  if(landing)setPosition({sort:'time',offset:0})
+  read(input,controller.signal).then(value=>{if(!controller.signal.aborted)setData(value)}).catch(e=>{if(!controller.signal.aborted)setError(e.message)}).finally(()=>{if(!controller.signal.aborted)setBusy(false)})
   return()=>controller.abort()
- },[path,mode,subject,event,phase,through,includeCandidates,refresh])
+ },[path,mode,subject,event,phase,through,attempt,landing,previews?.stamp?.data_revision])
  return <div className="lgd-time-panel">
-  <div hidden={!!focus}>
-   <div className="lgd-time-controls">
-    <label className="lgd-time-candidates"><input type="checkbox" checked={includeCandidates} onChange={e=>{setIncludeCandidates(e.target.checked);setEvent('')}}/>包括候选（供作者审阅）</label>
-    <button disabled={busy} onClick={()=>setRefresh(v=>v+1)}>刷新事件</button>
-   </div>
+  <RecordNavigator key={event+'/'+phase} path={path} section={view?'plot':undefined} through={through} personField={subject} source={data} backLabel="返回事件">{follow=>{
+   const body=<>
    {mode==='character'&&<div className="lgd-time-controls">
     <label>参照事件<select aria-label="经历参照事件" value={event} disabled={busy||!data?.entities.some(e=>e.id===subject)} onChange={e=>setEvent(e.target.value)}><option value="">选择事件</option>{data?.events.map(e=><option key={e.id} value={e.id}>{e.title}</option>)}</select></label>
     <label>时点<select aria-label="事件前后" value={phase} onChange={e=>setPhase(e.target.value)}><option value="before">事件之前</option><option value="after">事件之后</option></select></label>
    </div>}
-   {busy&&<p role="status" className="lgd-muted">读取事件与状态…</p>}{error&&<p role="alert">{error}</p>}
-   {!busy&&data?.timeline.warnings.length>0&&<details className="lgd-time-warnings"><summary>时间资料提示 · {data.timeline.warnings.length}</summary>{data.timeline.warnings.map((warning,i)=><p key={i}>{warning}</p>)}</details>}
-   {!busy&&data&&(mode==='character'?<Character key={data.data_revision+subject+event+phase} value={data} path={path} onReference={setFocus} subject={subject} event={event}/>:<Timeline view={view} onView={onView} key={data.data_revision} value={data} path={path} onReference={setFocus} subject={subject}/>)}
-  </div>
-  {focus&&<><button onClick={()=>setFocus('')}>‹ 返回事件</button><StoryBrowser personField={subject} section={mode==='time'?'plot':undefined} key={focus} path={path} options={{id:focus,confirmed_only:!includeCandidates}} through={through}/></>}
+   {busy&&!data&&(landing?<EntryLoading/>:<p role="status" className="lgd-muted">读取事件与状态…</p>)}{error&&<p role="alert">{error} <button type="button" onClick={()=>setAttempt(n=>n+1)}>重试</button></p>}
+   {data&&(mode==='character'?<Character key={data.data_revision+subject+event+phase} value={data} path={path} onReference={follow} subject={subject} event={event}/>:<Timeline position={position} setPosition={setPosition} view={view} sort={sort} key={data.data_revision} value={data} path={path} onReference={follow} subject={subject}/>)}
+   </>
+   return view?<CollectionFrame noun="情节" view={view} onView={onView} sort={sort} onSort={next=>{setPosition({sort:next,offset:0});setSort(next)}} primarySort="time" primaryLabel="故事时序" sortLabel="事件排序">{body}</CollectionFrame>:body
+  }}</RecordNavigator>
  </div>
 }

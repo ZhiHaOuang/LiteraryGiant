@@ -1,4 +1,3 @@
-import { digest } from './manuscript.js'
 import { readDocument, editableKinds, field } from './documents-read.js'
 const now = () => new Date().toISOString()
 const protectedKeys = key => /^(generation|generation_sources|generation_output_sha256|required_decision|base_version_id|source_version_id|story_index|lg_)/u.test(key)

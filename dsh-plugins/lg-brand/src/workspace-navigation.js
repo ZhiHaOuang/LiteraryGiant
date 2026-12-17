@@ -2,26 +2,35 @@ export function matchedBook(workspaceId,workspaces,books) {
   const workspace=workspaces.find(item=>item.workspaceId===workspaceId)
   return workspace&&books.find(book=>!book.error&&book.path===workspace.path)
 }
-export function bindWorkspaceBooks({workspaces,readBooks,openBook,document,window}) {
-  let books=[],disposed=false,revision='',timer,controller
+export function bindWorkspaceBooks({workspaces,readBooks,openBook,subscribeBook,document,window}) {
+  let books=[],disposed=false,revision='',timer,controller,currentPath
   const originals=new Map()
   const find=row=>matchedBook(row.getAttribute('data-row-key').slice('workspace:'.length),workspaces.list.getSnapshot().items??[],books)
   const restore=element=>{
-    const attributes=originals.get(element)
-    if(!attributes)return
+    const original=originals.get(element)
+    if(!original)return
+    const {attributes,row}=original
+    row.removeAttribute('data-lg-book-row')
     for(const [key,value] of attributes)value===null?element.removeAttribute(key):element.setAttribute(key,value)
     element.removeAttribute('data-lg-book-link');originals.delete(element)
   }
-  const mark=()=>{
+  const rowSelector='[data-row-key^="workspace:"]'
+  const mark=(rows=document.querySelectorAll(rowSelector))=>{
     if(disposed)return
-    for(const row of document.querySelectorAll('[data-row-key^="workspace:"]')) {
+    for(const element of originals.keys())if(!element.isConnected)restore(element)
+    for(const row of rows) {
       const label=row.querySelector('[data-dsh-claude-part~="row-project-text"]')??row.children[2]
       if(!label)continue
-      if(!find(row)){restore(label);continue}
-      if(!originals.has(label))originals.set(label,['role','tabindex'].map(key=>[key,label.getAttribute(key)]))
-      label.setAttribute('role','link');label.setAttribute('tabindex','0');label.setAttribute('data-lg-book-link','')
+      const book=find(row)
+      if(!book){restore(label);continue}
+      if(!originals.has(label)){
+        originals.set(label,{row,attributes:['role','tabindex','aria-current'].map(key=>[key,label.getAttribute(key)])})
+        row.setAttribute('data-lg-book-row','')
+        label.setAttribute('role','link');label.setAttribute('tabindex','0');label.setAttribute('data-lg-book-link','')
+      }
+      if(currentPath!==book.path)label.removeAttribute('aria-current')
+      else if(label.getAttribute('aria-current')!=='page')label.setAttribute('aria-current','page')
     }
-    for(const element of originals.keys())if(!element.isConnected)restore(element)
   }
   const refresh=async()=>{
     controller?.abort();controller=new AbortController()
@@ -49,16 +58,43 @@ export function bindWorkspaceBooks({workspaces,readBooks,openBook,document,windo
     }
     openBook(book.path)
   }
-  const observer=new window.MutationObserver(mark)
-  observer.observe(document.body,{childList:true,subtree:true})
+  // The sidebar virtualizes its rows. Reconcile just the inserted/reused rows,
+  // never rescan the window on every streamed token, card or chart mutation.
+  const observer=new window.MutationObserver(changes=>{
+    const rows=new Set()
+    for(const {target,addedNodes} of changes){
+      const owner=target.closest?.(rowSelector)
+      if(owner){rows.add(owner);continue}
+      for(const node of addedNodes){
+        if(node.nodeType!==1)continue
+        // A native copyable HoverCard adds its portal beside #root and a live
+        // region next to its anchor. Only check that pair on portal insertion.
+        if(target===document.body&&node.matches('span')&&node.querySelector(':scope > div[role="button"][aria-label]')){
+          for(const {row} of originals.values())if(row.nextElementSibling?.matches('span[role="status"]')){
+            node.setAttribute('data-lg-book-preview','')
+            break
+          }
+        }
+        if(node.matches(rowSelector))rows.add(node)
+        else if(node.childElementCount)for(const row of node.querySelectorAll(rowSelector))rows.add(row)
+      }
+    }
+    for(const [label,{row}] of originals){
+      if(!label.isConnected||!row.matches(rowSelector))restore(label)
+    }
+    if(rows.size)mark(rows)
+  })
+  observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-row-key']})
   document.addEventListener('click',activate,true);document.addEventListener('keydown',activate,true)
   window.addEventListener('focus',refresh)
   const unsubscribe=workspaces.list.subscribe(changed)
+  const stopFollowing=subscribeBook?.(path=>{if(path!==currentPath){currentPath=path;mark()}})
   changed()
   return ()=>{
-    disposed=true;clearTimeout(timer);controller?.abort();observer.disconnect();unsubscribe()
+    disposed=true;clearTimeout(timer);controller?.abort();observer.disconnect();unsubscribe();stopFollowing?.()
     document.removeEventListener('click',activate,true);document.removeEventListener('keydown',activate,true);window.removeEventListener('focus',refresh)
     for(const element of originals.keys())restore(element)
+    for(const child of document.body.children??[])if(child.hasAttribute('data-lg-book-preview'))child.removeAttribute('data-lg-book-preview')
   }
 }
 

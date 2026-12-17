@@ -31,12 +31,42 @@ try{
  assert.match(await card.locator('.lgg-usage-tip').innerText(),/700/)
  assert.equal(await tokens.first().evaluate(e=>getComputedStyle(e).opacity),'1')
  await card.screenshot({path:out+'/last-seven-motion.png'})
+ const ring=card.locator('.lgg-usage-ring')
+ const left=await ring.evaluate(e=>e.getBoundingClientRect().left)
+ await win.mouse.move(1,1)
+ await ring.evaluate(e=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+ assert.ok(await ring.evaluate((e,x)=>!e.getClientRects().length||Math.abs(e.getBoundingClientRect().left-x)<2,left),'the fading ring must not fly back to the first column')
  await win.getByRole('button',{name:'Change fixture'}).click();await win.waitForTimeout(1100)
  assert.equal(await tokens.last().getAttribute('data-value'),'2000');assert.equal(await cost.last().getAttribute('data-value'),'0.8')
  assert.equal(await tokens.first().evaluate(e=>getComputedStyle(e).transitionDuration.split(',')[0].trim()),'0.6s')
  await win.evaluate(()=>document.querySelector('.lgd-page').style.width='360px');await win.waitForTimeout(300)
  assert.ok(await card.evaluate(e=>e.scrollWidth<=e.clientWidth+1));await card.screenshot({path:out+'/last-seven-narrow.png'})
+ await card.locator('.lgg-usage-col').last().hover()
+ await win.waitForFunction(()=>{
+  const ring=document.querySelector('.lgg-usage-ring').getBoundingClientRect()
+  const [a,b]=[...document.querySelectorAll('.lgg-usage-col[data-on] .lgg-usage-bar')].map(el=>el.getBoundingClientRect())
+  return a&&b&&Math.abs(ring.x-a.x+3)<1&&Math.abs(ring.right-b.right-3)<1
+ })
+ const chart=win.locator('.stb-agent')
+ await chart.scrollIntoViewIfNeeded()
+ await chart.locator('.stb-stack[data-seen]').first().waitFor()
+ await chart.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished)))
+ for(const [side,total] of [['input',9600],['output',1920]]){
+  const columns=chart.locator('.stb-col[data-side='+side+']')
+  assert.equal(await columns.evaluateAll(cols=>cols.reduce((n,c)=>n+Number(c.dataset.total),0)),total)
+  assert.ok(await columns.evaluateAll(cols=>cols.every(col=>{
+   const base=col.parentElement.querySelector('.stb-base').getBoundingClientRect().top
+   const bars=[...col.querySelectorAll('.stb-bar')].map(el=>el.getBoundingClientRect())
+   return bars.length===2&&bars.every(r=>r.height>0&&(col.dataset.side==='input'?r.bottom<base:r.top>base))
+  })))
+  await columns.last().getByRole('button').focus()
+  await win.waitForFunction(()=>{
+   const col=document.querySelector('.stb-col[data-on]'),ring=document.querySelector('.stb-ring').getBoundingClientRect()
+   return col&&Math.abs(ring.left-col.getBoundingClientRect().left+3)<1
+  })
+ }
  await win.emulateMedia({reducedMotion:'reduce'});assert.equal(await tokens.first().evaluate(e=>getComputedStyle(e).transitionDuration),'0s')
+ assert.equal(await chart.locator('.stb-stack').first().evaluate(e=>getComputedStyle(e).transitionDuration),'0s')
  assert.deepEqual(errors,[])
  console.log('PASS: actual Last7 component with synthetic data: unchanged 7 paired values/scales, unknown cost, orange/sage, stagger/growth, spring hover, live update, narrow, reduced motion. Only host icon stubbed; no ledger writes.')
 }finally{if(app)await app.close()}

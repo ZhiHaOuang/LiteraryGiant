@@ -1,3 +1,4 @@
+import { postJSON } from '../../shared/client-api.js'
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ListChecks, StickyNote } from 'lucide-react'
 import { paragraphs, readLocal, writeLocal } from './review-text.js'
@@ -12,8 +13,7 @@ import { trackPassageHighlights } from './passage-highlights.js'
 import { CheckSettings, ReviewChecks, useWritingChecks } from './review-checks.jsx'
 
 export async function requestReadingNotes(scope, input, signal) {
-  const response = await fetch('api/lg/reading-notes', { method: 'POST', signal,
-    headers: {'content-type':'application/json'}, body: JSON.stringify({...scope,...input}) })
+  const response = await postJSON('reading-notes', {...scope,...input}, signal)
   const result = await response.json()
   if (!result.ok) throw Error(result.error || 'Could not load notes.')
   return result.value

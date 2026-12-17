@@ -1,0 +1,86 @@
+import {newPlanningChoices} from './planning-request.js'
+
+export function recordPreparation(store,id,messageId,p){
+  const {coverage:c,priorPlan}=p
+  const summary=[p.outOfRange?'第 '+p.after+' 章超出作品':p.anchorAvailable?'从第 '+p.after+' 章续接':'第 '+p.after+' 章缺正文',
+    p.latest?'最近有效第 '+p.latest+' 章':'未取得近期正文'].join(' · ')
+  const detail=[
+    p.recent.length?'本次读取第 '+p.recent.join('、')+' 章':'未读取正文',
+    p.missing.length?'缺第 '+p.missing.join('、')+' 章':'',
+    p.omitted.length?'篇幅超出本次预算，未读第 '+p.omitted.join('、')+' 章':'',
+    c.stateThrough?'人物状态资料只到第 '+c.stateThrough+' 章':'暂无有效人物状态资料',
+    c.threadThrough?'线索记录截至第 '+c.threadThrough+' 章，选取 '+c.threads+' / '+c.availableThreads+' 条':'暂无有效的未决线索记录',
+    c.threadThrough?'其中标注的伏笔共 '+(c.openClues??0)+' 条未结、'+(c.possibleClues??0)+' 条待核实':'',
+    priorPlan?'已有第 '+priorPlan.from+'–'+priorPlan.to+' 章规划提案，未采纳':'未找到对应的分章提案'
+  ].filter(Boolean).join('\n')
+  store.record(id,{key:'context:'+messageId,at:new Date().toISOString(),role:'coordinator',source:'context',
+    position:{after:p.after,latest:p.latest,anchorAvailable:p.anchorAvailable},
+    status:p.anchorAvailable?'reported':'missing',summary,detail})
+}
+
+// A step advance is a scheduling receipt. The visible result depends on the
+// returned candidates, source evidence and actual board changes for this turn.
+export function assessPlanning(work,steps,before,after){
+  const contract=work?.contract
+  if(!contract)return {steps}
+  const metrics=work.candidate?.metrics
+  const prepared=work.planning?.prepared
+  const missing=metrics?.missing??(prepared&&!prepared.anchorAvailable?prepared.after:null)
+  const expected=contract.optionCount,received=metrics?.received??0
+  const checks=contract.checks.length,checked=metrics?.checked??0
+  const optionsShort=received<expected||expected>1&&!metrics?.tradeoffs
+  const pending=after?newPlanningChoices(before,after).length+after.beats.filter(b=>b.goalProposal&&
+    !before.beats.some(old=>old.id===b.id&&old.goalProposal?.text===b.goalProposal.text)).length:0
+  const cards=after?.beats.flatMap(b=>b.chapters).filter(c=>c.note&&
+    !before.beats.some(b=>b.chapters.some(old=>old.number===c.number&&old.note===c.note&&old.title===c.title)))??[]
+  const target=contract.cards
+  const matched=target?.from?cards.filter(c=>c.number>=target.from&&c.number<=target.to).length:cards.length
+  const kinds=contract.deliverables.map(d=>d.kind)
+  const dependentOnChoice=kinds.includes('choice')&&(!work.authorAnswer||pending)
+  const projected=steps.map((step,i)=>{
+    if(step.status==='waiting'&&!pending)return {...step,status:'running'}
+    if(step.status!=='done')return step
+    let status='done'
+    switch(kinds[i]){
+      case 'evidence':
+        if(missing||!work.candidate?.source?.chapters?.length)status='missing'
+        else if(!checks||checked<checks)status='partial'
+        break
+      case 'options':
+        if(optionsShort)status='partial'
+        break
+      case 'choice':
+        if(dependentOnChoice)status=after&&!pending?'partial':'waiting'
+        break
+      case 'cards':
+        if(!cards.length||target&&matched<target.total)status='partial'
+        else if(pending&&!kinds.includes('choice'))status='waiting'
+        else if(missing||optionsShort||checked<checks||dependentOnChoice)status='partial'
+        break
+      default:
+        if(!received||optionsShort&&!kinds.includes('options'))status='partial'
+    }
+    return {...step,status}
+  })
+  const partial=optionsShort||checked<checks||projected.some(s=>s.status==='partial')
+  const status=pending?'waiting':missing||projected.some(s=>s.status==='missing')?'missing':partial?'partial':'done'
+  const outcome={expected,received,missing,checks,checked,pending,changedCards:cards.length,
+    kinds,cardStatus:projected.at(-1)?.status??null,matchedCards:matched,expectedCards:target?.total??null,
+    status:after?status:'running',hasResult:!!metrics,tradeoffs:metrics?.tradeoffs??null}
+  return {steps:projected,outcome}
+}
+
+export function outcomeLines(outcome){
+  if(!outcome)return []
+  const {missing,expected,received,checked,checks,pending,hasResult,tradeoffs,changedCards,status}=outcome
+  return [
+    missing?'缺材料 · 第 '+missing+' 章未取得正文':'',
+    hasResult&&received<expected?'部分完成 · 收到 '+received+' / '+expected+' 个独立候选':'',
+    hasResult&&expected>1&&tradeoffs===false?'部分完成 · 方案取舍未列全':'',
+    hasResult&&checked<checks?'核实依据 '+checked+' / '+checks+' 项，其余待核实':'',
+    !changedCards&&pending?'待选定方向后再写章卡':outcome.expectedCards&&outcome.matchedCards<outcome.expectedCards?'部分完成 · 目标章卡 '+outcome.matchedCards+' / '+outcome.expectedCards:
+      changedCards&&outcome.cardStatus==='partial'?changedCards+' 张章卡已暂存为草案，尚待核实或选择':'',
+    status!=='running'&&!changedCards&&!pending?'本轮未交付新章卡':'',
+    pending?'Waiting · '+pending+' 项待作者决定':''
+  ].filter(Boolean)
+}

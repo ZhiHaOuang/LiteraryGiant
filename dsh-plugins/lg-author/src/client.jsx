@@ -1,20 +1,20 @@
+import { usePanelTask } from '../../shared/use-panel-task.js'
+import { registerPanel } from '../../shared/register-panel.jsx'
+import { previewChange, requestValue } from '../../shared/client-api.js'
 import React,{useEffect,useState} from 'react'
 export const inject=['slots']
 const sourceName={default:'默认值',legacy:'旧偏好文件（只读兼容）',native:'插件设置'}
-async function request(endpoint,input) {
-  const response=await fetch(`api/lg/${endpoint}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input)})
-  const result=await response.json();if(!result.ok)throw new Error(result.error??'偏好读取失败');return result.value
-}
+const request = (endpoint, input) => requestValue(endpoint, input, undefined, '偏好读取失败')
 function Author() {
   const [books,setBooks]=useState([]),[path,setPath]=useState(''),[data,setData]=useState(null),[scope,setScope]=useState('personal')
   const [values,setValues]=useState({name:'作者',detail:'balanced',writing:''}),[inherit,setInherit]=useState(true)
-  const [preview,setPreview]=useState(null),[history,setHistory]=useState(null),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
-  async function work(fn){setBusy(true);setError('');try{await fn()}catch(error){setError(error.message)}finally{setBusy(false)}}
+  const {busy, error, work} = usePanelTask()
+  const [preview,setPreview]=useState(null),[history,setHistory]=useState(null),[dirty,setDirty]=useState(false)
   function edit(value,selectedScope=scope){setValues({...value.personal.values,...(selectedScope==='book'?{writing:value.book.values.writing??value.personal.values.writing}: {})});setInherit(!Object.hasOwn(value.book.values,'writing'));setPreview(null);setDirty(false)}
   async function load(nextPath=path,selectedScope=scope){if(!nextPath)selectedScope='personal';const value=await request('author',{action:'read',path:nextPath});setData(value);setPath(nextPath);setScope(selectedScope);edit(value,selectedScope);setHistory(null)}
   useEffect(()=>{void work(async()=>{const list=await request('books',{action:'list'});setBooks(list);await load(list.find(book=>!book.error)?.path??'')})},[])
   function update(key,value){setValues(old=>({...old,[key]:value}));setDirty(true)}
-  async function prepare(){const change={scope,values:scope==='book'?(inherit?{}:{writing:values.writing}):values};setPreview({change,...await request('author',{action:'preview',path,change}),operation:crypto.randomUUID()})}
+  async function prepare(){const change={scope,values:scope==='book'?(inherit?{}:{writing:values.writing}):values};setPreview(await previewChange(request, 'author', path, change))}
   const locked=busy||!!preview
   return <main className="lga"><style>{`
     .lga{padding:28px;max-width:1000px;margin:auto;height:100%;overflow:auto}.lga input,.lga select,.lga textarea,.lga button{padding:8px;margin:6px;border:1px solid #8885;border-radius:6px;background:transparent;color:inherit}.lga textarea{display:block;width:95%;min-height:180px}.lga aside{padding:16px;margin:18px 0;border:1px solid #8884;border-radius:10px}.lga pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto}.lga [role=alert]{color:#c96551}.lga button:disabled{opacity:.5}
@@ -30,13 +30,12 @@ function Author() {
         <button disabled={!dirty} onClick={()=>work(prepare)}>预览保存</button><button disabled={!dirty} onClick={()=>edit(data)}>放弃本次修改</button>
       </fieldset>
       {preview&&<aside><h2>确认偏好变更</h2><p>{scope==='personal'?'影响当前 profile 中继承个人设置的作品。':inherit?'本书恢复继承个人写作偏好。':'只更改本书写作偏好；空字符串表示明确不使用个人写作偏好。'}</p><pre>{JSON.stringify({before:preview.before.values,after:preview.after},null,2)}</pre>
-        <button disabled={busy} onClick={()=>work(async()=>{await request('author',{action:'apply',path,change:preview.change,token:preview.token,operation:preview.operation});await load()})}>确认保存</button><button disabled={busy} onClick={()=>setPreview(null)}>返回编辑</button></aside>}
+        <button disabled={busy} onClick={()=>work(async()=>{await preview.submit();await load()})}>确认保存</button><button disabled={busy} onClick={()=>setPreview(null)}>返回编辑</button></aside>}
       <button disabled={locked||dirty} onClick={()=>work(()=>load())}>刷新</button><button disabled={locked} onClick={()=>work(async()=>setHistory(await request('author',{action:'history',path,scope})))}>保存历史</button>
       {history&&<aside><h2>当前范围保存历史</h2>{!history.items.length&&<p>尚无插件保存记录。</p>}{history.items.map(item=><details key={item.operation}><summary>修订 {item.revision} · {item.updatedAt}</summary><pre>{JSON.stringify(item.values,null,2)}</pre></details>)}{history.nextOffset!=null&&<button disabled={locked} onClick={()=>work(async()=>{const next=await request('author',{action:'history',path,scope,offset:history.nextOffset});setHistory({items:[...history.items,...next.items],nextOffset:next.nextOffset})})}>更早记录</button>}</aside>}
     </>}{error&&<p role="alert">{error}</p>}
   </main>
 }
 export function apply(ctx) {
-  ctx.slots.inject('main',()=>ctx.slots.register({name:'main',key:'lg-author'},Author))
-  ctx.slots.inject('sidebar.panellist',()=>ctx.slots.register({name:'sidebar.panellist',id:'lg-author',order:22,label:()=>'Author Preferences'},()=> <span aria-hidden="true">✧</span>))
+  registerPanel(ctx, {id: 'lg-author', order: 22, title: 'Author Preferences', icon: '✧'}, Author)
 }

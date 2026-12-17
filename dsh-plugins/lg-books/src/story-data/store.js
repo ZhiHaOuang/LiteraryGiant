@@ -79,11 +79,11 @@ export function decideStoryRecord(directory,input){
   id(input.operation)
   const hash=digest(input),prior=book.db.prepare('SELECT * FROM lg_story_data_operations WHERE id=?').get(input.operation)
   if(prior){if(prior.fingerprint!==hash)throw Error('操作 ID 冲突');return JSON.parse(prior.receipt_json)}
-  const current=heads(book.db).find(r=>r.record.id===input.id)
+  const all=new Map(heads(book.db).map(r=>[r.record.id,r]))
+  const current=all.get(input.id)
   if(!current||current.head!==input.expected_revision)throw Error('记录已变化')
   if(input.approval==='confirmed'){
    verifyEvidence(book.db,current.record)
-   const all=new Map(heads(book.db).map(r=>[r.record.id,r]))
    if(Object.entries(current.dependencies).some(([id,hash])=>!dependencyCurrent(book.db,all.get(id),hash)))throw Error('关联依据版本已变化，请先修订记录')
   }
   const revision=randomUUID(),run='author:'+randomUUID()
@@ -97,14 +97,30 @@ export function decideStoryRecord(directory,input){
   book.verify();book.db.exec('COMMIT');return receipt
  }finally{book.close()}
 }
+export const activeStoryRecord = record => ['candidate','confirmed'].includes(record.approval)
+ && record.freshness==='current' && !record.related_changed.length
+
 export function readStoryData(directory,options={},snapshot=null){
  const book=snapshot??openBook(directory)
  try{
+  const selection=selectStoryRecords(book,options)
+  if(!selection.directory)return selection
+  const {total,records}=selection,limit=options.limit??50
+  const offset=total?Math.min(options.offset??0,Math.floor((total-1)/limit)*limit):0
+  const runs=options.audience&&options.audience!=='author'?[]:book.db.prepare('SELECT * FROM lg_story_data_runs ORDER BY created_at DESC LIMIT 100').all().map(r=>({id:r.id,metadata:JSON.parse(r.metadata_json),coverage:JSON.parse(r.coverage_json),created_at:r.created_at}))
+  book.verify()
+  return {...selection,records:records.slice(offset,offset+limit),offset,limit,runs}
+ }finally{if(!snapshot)book.close()}
+}
+
+// Internal read transaction. Aggregate views consume the ordered selection once.
+export function selectStoryRecords(book,options){
   const chapters=book.db.prepare("SELECT id,title,sequence,active_version_id FROM documents WHERE kind='chapter' AND state NOT IN ('archived','rejected') ORDER BY sequence,id").all()
   const empty={contract:VERSION,contract_hash:contractHash,book_id:book.project.project_id,catalog,chapters:['reader','character'].includes(options.audience)?chapters.slice(0,options.through_chapter):chapters,counts:{},records:[],total:0,runs:[]}
   const limit=options.limit??50,offset=options.offset??0
   validatePresentationOptions(options)
   if(options.confirmed_only!==undefined&&typeof options.confirmed_only!=='boolean')throw Error('确认筛选参数无效')
+  if(options.active_only!==undefined&&typeof options.active_only!=='boolean')throw Error('有效资料筛选参数无效')
   const onlyConfirmed=options.confirmed_only||['reader','character'].includes(options.audience)
   if(!Number.isSafeInteger(limit)||limit<1||limit>200||!Number.isSafeInteger(offset)||offset<0)throw Error('分页范围无效')
   if(options.type&&!catalog[options.type])throw Error('未知故事数据类别')
@@ -126,18 +142,19 @@ export function readStoryData(directory,options={},snapshot=null){
     while(row&&(JSON.parse(row.payload_json).evidence.some(e=>(positions.get(e.document_id)??Infinity)>options.through_chapter)||(onlyConfirmed&&row.approval!=='confirmed')))row=row.previous_id?book.db.prepare('SELECT * FROM lg_story_data_revisions WHERE id=?').get(row.previous_id):null
    }
    if(!row)return null
-   const record=JSON.parse(row.payload_json),deps=JSON.parse(row.dependencies_json),states=record.evidence.map(state)
+   const record=row.record??JSON.parse(row.payload_json),deps=row.dependencies??JSON.parse(row.dependencies_json),states=record.evidence.map(state)
    const freshness=states.includes('invalid')?'invalid':states.includes('unavailable')?'unavailable':states.includes('stale')?'stale':'current'
    const related_changed=Object.entries(deps).filter(([id,hash])=>!dependencyCurrent(book.db,headsById.get(id),hash)).map(([id])=>id)
    return {...record,revision:row.id,confirmed_revision:confirmed,approval:row.approval,freshness,related_changed,created_at:row.created_at,run_id:row.run_id}
   }).filter(Boolean)
+  if(options.active_only)rows=rows.filter(activeStoryRecord)
   if(options.audience==='reader')rows=rows.filter(r=>r.type==='revelation'&&r.approval==='confirmed'&&r.freshness==='current'&&!r.related_changed.length)
   if(options.audience==='character')rows=rows.filter(r=>r.type==='knowledge'&&r.payload.holder===options.holder&&r.approval==='confirmed'&&r.freshness==='current'&&!r.related_changed.length)
   // These are evidence-bounded histories, not a claim of complete knowledge or automatic story-time resolution.
   const counts={};for(const r of rows)counts[r.type]=(counts[r.type]??0)+1
   rows=presentStoryRecords(rows,locations)
   const directory=Object.fromEntries(rows.map(r=>[r.id,{title:r.display.title,type:r.type}]))
-  const entities=sortStoryRecords(rows.filter(r=>r.type==='entity'),'recommended','entity').map(r=>({id:r.id,name:r.display.title,kind:r.payload.entity_kind}))
+  const entities=sortStoryRecords(rows.filter(r=>r.type==='entity'),'recommended','entity').map(r=>({id:r.id,name:options.active_only?r.payload.name:r.display.title,kind:r.payload.entity_kind,...options.active_only&&{aliases:r.payload.aliases}}))
   if(options.type)rows=rows.filter(r=>r.type===options.type)
   if(options.entity_kind)rows=rows.filter(r=>r.payload.entity_kind===options.entity_kind)
   if(options.dimension)rows=rows.filter(r=>r.payload.dimension===options.dimension)
@@ -149,10 +166,7 @@ export function readStoryData(directory,options={},snapshot=null){
     payload.subject===options.participant || (type==='relation' && payload.object===options.participant))
   if(options.query){const q=String(options.query).toLocaleLowerCase().slice(0,200);rows=rows.filter(r=>[r.id,r.title,r.summary,JSON.stringify(r.payload)].join(' ').toLocaleLowerCase().includes(q))}
   rows=sortStoryRecords(rows,options.sort,options.type)
-  const pageOffset=rows.length?Math.min(offset,Math.floor((rows.length-1)/limit)*limit):0
-  const runs=options.audience&&options.audience!=='author'?[]:book.db.prepare('SELECT * FROM lg_story_data_runs ORDER BY created_at DESC LIMIT 100').all().map(r=>({id:r.id,metadata:JSON.parse(r.metadata_json),coverage:JSON.parse(r.coverage_json),created_at:r.created_at}))
-  book.verify();return {...empty,counts,directory,entities,records:rows.slice(pageOffset,pageOffset+limit),total:rows.length,offset:pageOffset,limit,runs,sort:options.sort??'recommended',view:options.audience??'author',coverage_notice:'只表示已登记证据，不代表完整认知。故事时间按原记录展示；倒叙与不确定区间不自动归并。'}
- }finally{if(!snapshot)book.close()}
+  return {...empty,counts,directory,entities,records:rows,total:rows.length,sort:options.sort??'recommended',view:options.audience??'author',coverage_notice:'只表示已登记证据，不代表完整认知。故事时间按原记录展示；倒叙与不确定区间不自动归并。'}
 }
 export function storyRecordHistory(directory,recordId){const book=openBook(directory);try{return ready(book.db)?book.db.prepare('SELECT * FROM lg_story_data_revisions WHERE record_id=? ORDER BY rowid').all(recordId).map(r=>({revision:r.id,previous:r.previous_id,approval:r.approval,created_at:r.created_at,record:JSON.parse(r.payload_json)})):[]}finally{book.close()}}
 

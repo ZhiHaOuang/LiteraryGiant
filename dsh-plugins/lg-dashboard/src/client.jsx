@@ -1,11 +1,13 @@
-import {bindBookshelfEntry} from './navigation.js'
+import {bindBookshelfEntry,bookSelection,GLOBAL_PANEL,NOVEL_PANEL} from './navigation.js'
 import {DirectoryChooser,StartupFolder,useShelf} from './bookshelf.jsx'
 import { GlobalDashboard } from './global.jsx'
 import globalStyles from './global.css'
 import React, { useEffect, useRef, useState } from 'react'
 import zh from '../locale/zh.json'
 import en from '../locale/en.json'
+import {AuthorDocuments} from './author-documents.jsx'
 import {BookTitle} from './book-title.jsx'
+import {BookUsage} from './book-usage.jsx'
 import { StoryIndex } from './story-index.jsx'
 import {Icon} from './icons.jsx'
 import { PendingVersions } from './pending-versions.jsx'
@@ -128,18 +130,16 @@ function Dashboard({ t,getEditor,initialBook,initialChapter,initialDiscover,shel
         <Card icon="book" title={t('overview')} className="lgd-book-info"><BookTitle book={data} t={t} onSaved={renamed}/><p className="lgd-synopsis">{data.overview||t('noOverview')}</p><details className="lgd-location"><summary>{t('bookLocation')}</summary><small>{data.path}</small></details></Card>
       </div>
       <StoryData key={data.path+':story-data'} path={data.path}/>
-      <div className="lgd-columns">
+      <BookUsage path={data.path} books={books} slotProps={slotProps} t={t}>
         <Composition icon="database" title={t('manuscriptComposition')} rows={wordRows} total={data.words} label={t('wordUnit')} t={t}/>
         <Composition icon="gauge" title={t('chapterCoverage')} rows={coverage} total={data.chapters.length} label={t('chapterUnit')} t={t}/>
-      </div>
+      </BookUsage>
       <div className="lgd-columns lgd-main-columns">
         <div className="lgd-column lgd-progress-reference"><Card icon="book" title={t('currentManuscript')} meta={t('wordsHint')} secondaryMeta><div className="lgd-progress-number"><strong>{number(data.acceptedWords)} <small>/ {number(data.words)} {t('wordUnit')}</small></strong><span><b>{data.words?Math.round(data.acceptedWords/data.words*100):0}%</b> {t('adoptionRate')}</span></div>
           <div className="lgd-progress-track">{wordRows.map((row,i)=><i key={row.label} style={{width:(data.words?row.value/data.words*100:0)+'%',background:palette[i]}}/>)}</div><div className="lgd-chips">{wordRows.map((row,i)=><span key={row.label}><i style={{background:palette[i]}}/>{row.label} <b>{number(row.value)}</b></span>)}</div></Card>
-          <ChapterChart key={data.path} chapters={data.chapters} t={t} onChoose={chooseChapter}/>
+          <ChapterChart key={data.path} chapters={data.chapters} path={data.path} projectId={data.id} t={t} onChoose={chooseChapter}/>
           <BookSupervision key={data.path} book={data} t={t} disabled={busy}/>
-          <Card icon="folder" title={t('storyMaterials')}><p className="lgd-muted">正文提取的人物、情节和认知见上方「故事资料」；此处仅显示此前手工创建的资料。</p><details><summary><i className="lgd-dot" style={{background:palette[2]}}/>{t('characters')}<span className="lgd-row-meta">{data.characters.length}</span></summary>
-            {data.characters.slice(0,40).map(person=><details key={person.id}><summary>{person.title}<span className="lgd-badge">{state(person.state)}</span></summary><p>{person.summary}</p></details>)}{!data.characters.length&&<p className="lgd-muted">{t('none')}</p>}{data.characters.length>40&&<small>{t('first40')}</small>}</details>
-            <details><summary><i className="lgd-dot" style={{background:palette[1]}}/>{t('plans')}<span className="lgd-row-meta">{data.outlines.length}</span></summary>{data.outlines.map(outline=><p key={outline.id}>{outline.title} <span className="lgd-badge">{state(outline.state)}</span></p>)}{!data.outlines.length&&<p className="lgd-muted">{t('none')}</p>}</details></Card>
+          <AuthorDocuments key={data.path} book={data} t={t} state={state}/>
         </div>
         <div className="lgd-column lgd-chapter-column" id="lgd-chapter-browser" ref={chapterBrowser}><Card icon="plot" title={t('progress')} meta={`${chapters.length} / ${data.chapters.length}`} className="lgd-browser">
           <div className="lgd-browser-controls"><input type="search" aria-label={t('search')} placeholder={t('search')} value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}}/><div className="lgd-segment"><button aria-pressed={!pendingOnly} onClick={()=>{setPendingOnly(false);setPage(0)}}>{t('allChapters')}</button><button aria-pressed={pendingOnly} onClick={()=>{setPendingOnly(true);setPage(0)}}>{t('pendingShort')}</button></div></div>
@@ -158,7 +158,6 @@ function Dashboard({ t,getEditor,initialBook,initialChapter,initialDiscover,shel
       </div>
       <StoryIndex key={data.path} path={data.path} t={t}/>
       {data.warnings.map(warning=><p className="lgd-error" key={warning}>{warning}</p>)}
-      <footer>{t('footnote')}</footer>
     </>}
     </div>
   </main>
@@ -166,12 +165,15 @@ function Dashboard({ t,getEditor,initialBook,initialChapter,initialDiscover,shel
 
 function DashboardRoot({ctx,t,slotProps,navigation,legacy}) {
   // Single-panel desktop hosts do not supply a per-pane target.
-  const [legacyTarget,setLegacyTarget]=useState(legacy.target)
+  const [legacyTarget,setLegacyTarget]=useState(legacy?.target)
   useEffect(()=>{
-    if(slotProps.page)return
+    if(slotProps.page||!legacy)return
     legacy.update=setLegacyTarget
     return ()=>{if(legacy.update===setLegacyTarget)legacy.update=null}
   },[legacy,slotProps.page])
+  useEffect(()=>{
+    if(legacy&&!slotProps.page)return legacy.mount(legacyTarget?.path)
+  },[legacy,legacyTarget,slotProps.page])
   const target=slotProps.page?slotProps.page.target:legacyTarget
   const view=target?.path?target:null
   const [choosing,setChoosing]=useState(false)
@@ -180,7 +182,7 @@ function DashboardRoot({ctx,t,slotProps,navigation,legacy}) {
   if(error)return <div role="alert"><p>{error}</p><button disabled={shelfLoading} onClick={reloadShelf}>{t('retry')}</button></div>
   if(!shelf)return null
   if(!shelf.booksPath||!shelf.libraryPath||shelf.error||choosing)return <DirectoryChooser ctx={ctx} initial={shelf} onLoaded={s=>{setShelf(s);setChoosing(false);showGlobal()}} onCancel={shelf.booksPath&&shelf.libraryPath&&!shelf.error?()=>setChoosing(false):undefined}/>
-  if(!view)return <GlobalDashboard ctx={ctx} slotProps={slotProps} shelf={shelf} shelfLoading={shelfLoading} onRefresh={reloadShelf} onChangeRoot={()=>setChoosing(true)}
+  if(!view)return <GlobalDashboard ctx={ctx} t={t} slotProps={slotProps} shelf={shelf} shelfLoading={shelfLoading} onRefresh={reloadShelf} onChangeRoot={()=>setChoosing(true)}
     onOpenBook={(path,chapter)=>navigation.openBook(path,chapter)}/>
   return <div className="lgg-book-shell"><style>{globalStyles}</style><Dashboard slotProps={slotProps} key={view.path??'manage'} shelf={shelf} reloadShelf={reloadShelf}
     t={t} initialBook={view.path} initialChapter={view.chapter} initialDiscover={view.discover}
@@ -192,15 +194,17 @@ export function apply(ctx) {
   const labels = dictionary => Object.fromEntries(Object.entries(dictionary).filter(([, value]) => typeof value === 'string'))
   ctx.effect(() => ctx.locale.register('lg-dashboard', { zh: labels(zh), en: labels(en) }), 'lg-dashboard: locale')
   const t = ctx.locale.bind('lg-dashboard')
-  const legacy={target:null,update:null}
-  const openPage=options=>{
-    ctx.layout.selectPanel('lg-dashboard',options)
-    legacy.target=options.target
-    legacy.update?.(options.target)
-  }
+  const selection=bookSelection(ctx.layout)
+  const legacy={target:null,update:null,mount:selection.mount}
   const navigation={
-    openGlobal:()=>openPage({scope:'pane',key:'default',title:'Global Dashboard',target:{}}),
-    openBook:(path,chapter,placement)=>openPage({placement,scope:'pane',key:path,title:t('title'),target:{path,chapter,discover:true}}),
+    subscribeBook:selection.subscribe,
+    openGlobal:()=>ctx.layout.selectPanel(GLOBAL_PANEL,{scope:'pane',key:'default',title:'Global Dashboard',target:{}}),
+    openBook(path,chapter,placement){
+      const target={path,chapter,discover:true}
+      legacy.target=target
+      ctx.layout.selectPanel(NOVEL_PANEL,{placement,scope:'pane',key:path,title:t('title'),target})
+      legacy.update?.(target)
+    },
   }
   ctx.effect(()=>ctx.contextMenus.register({id:'lg-dashboard.open-book',target:'workspace',order:50,
     observe:()=>[ctx.locale],
@@ -212,8 +216,10 @@ export function apply(ctx) {
   ctx.effect(()=>bindBookshelfEntry(document,showGlobal),'lg-dashboard: bookshelf home')
   ctx.provide('literaryDashboard',navigation)
   ctx.slots.inject('settings.onboarding',()=>ctx.slots.register({name:'settings.onboarding',id:'lg-folder',order:-200},()=> <StartupFolder ctx={ctx}/>))
-  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'lg-dashboard', locale: 'lg-dashboard' }, props =>
-    <DashboardRoot navigation={navigation} legacy={legacy} ctx={ctx} t={t} slotProps={props}/>))
-  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'lg-dashboard',
+  for(const key of [GLOBAL_PANEL,NOVEL_PANEL]){
+    ctx.slots.inject('main', () => ctx.slots.register({ name:'main', key, locale:'lg-dashboard' }, props =>
+      <DashboardRoot key={key} navigation={navigation} legacy={key===NOVEL_PANEL?legacy:null} ctx={ctx} t={t} slotProps={props}/>))
+  }
+  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: GLOBAL_PANEL,
     order: 15, locale: 'lg-dashboard', label: () => 'Global Dashboard' }, BookshelfIcon))
 }

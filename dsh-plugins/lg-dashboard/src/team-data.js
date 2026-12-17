@@ -17,7 +17,8 @@ export function totalRoles(rows){
  }
  return total
 }
-export const short=n=>n==null?'—':new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(n)
+const compactNumber=new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1})
+export const short=n=>n==null?'—':compactNumber.format(n)
 export const percent=(n,total)=>total>0?(n/total*100).toFixed(1)+'%':'—'
 export const seconds=n=>n==null?'—':(n/1000).toFixed(n<10000?2:1)+'s'
 

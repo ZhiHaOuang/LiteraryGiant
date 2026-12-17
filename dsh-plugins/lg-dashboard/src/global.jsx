@@ -1,28 +1,26 @@
 import {BookProgress} from './book-progress.jsx'
 import {timePresets} from './components/time-stacks.js'
 import {statisticsRange} from './stat-period.js'
-import {requestBooks, pollOverview} from './api.js'
+import {requestBooks} from './api.js'
 import {Activity} from './activity.jsx'
 import {ApiPanel} from './api-panel.jsx'
 import {TeamPanels} from './team-panel.jsx'
 import analyticsStyles from './analytics.css'
 import {ShelfLocation} from './bookshelf.jsx'
-import React, {useEffect, useMemo, useRef, useState} from 'react'
+import React, {useEffect, useMemo, useState} from 'react'
 import {Card, number} from './charts.jsx'
 import {groupRows, pendingItems, localDay} from './global-data.js'
-import {fetchOverviewBatch,rowsOfSnapshot,sessionsSnapshotOf,workspacesSnapshotOf,
-  openSessionVia,deriveUsage} from './context-data.js'
-import {pricesBookOf} from '../../dsh-context/src/client/modelPrices'
-import priceSnapshot from 'lg-offline-prices'
-const offlinePrices=pricesBookOf(priceSnapshot.providers)
+import {openSessionVia,deriveUsage} from './context-data.js'
+import {useContextRows,offlinePrices} from './use-context-rows.js'
 const noRows=[]
-import {makeOverviewUsage} from './usage'
+import {LastSevenDays} from './usage'
 import styles from './style.css'
 import globalStyles from './global.css'
 
 const bookPalette=['var(--lgd-accent,#d97757)','#6B8A6F','#bc9777','#91a98c']
 const money = value => value == null ? '—' : '¥'+value.toLocaleString(undefined,{maximumFractionDigits:4})
-const short = value => value == null ? '—' : new Intl.NumberFormat(undefined,{notation:'compact',maximumFractionDigits:1}).format(value)
+const compactNumber = new Intl.NumberFormat(undefined,{notation:'compact',maximumFractionDigits:1})
+const short = value => value == null ? '—' : compactNumber.format(value)
 const total = (books,key) => books.reduce((sum,book)=>sum+(book[key]??0),0)
 
 function Ranking({title, rows, empty, subtitle, ready, icon}) {
@@ -36,20 +34,18 @@ function Ranking({title, rows, empty, subtitle, ready, icon}) {
   </Card>
 }
 
-export function GlobalDashboard({ctx, slotProps, onOpenBook, onManage, shelf, shelfLoading, onRefresh, onChangeRoot}) {
+export function GlobalDashboard({ctx, t, slotProps, onOpenBook, onManage, shelf, shelfLoading, onRefresh, onChangeRoot}) {
   const zh=ctx.locale.getLocale?.().active==='zh'
   const l=(cn,en)=>zh?cn:en
   const [books,setBooks]=useState([]), [errors,setErrors]=useState([]), [loading,setLoading]=useState(true)
-  const [batch,setBatch]=useState(),[usageError,setUsageError]=useState(false),[refresh,setRefresh]=useState(0)
+  const [refresh,setRefresh]=useState(0)
   const [period,setPeriod]=useState('7d'),[pickedDay,setPickedDay]=useState(null)
   const [metric,setMetric]=useState('tokens'),[filter,setFilter]=useState(null)
   const [allPending,setAllPending]=useState(false)
   const [allTasks,setAllTasks]=useState(false)
-  const snapshot=sessionsSnapshotOf(slotProps), workspaces=workspacesSnapshotOf(slotProps)
-  const rows=useMemo(()=>rowsOfSnapshot(snapshot,workspaces,batch),[snapshot,workspaces,batch])
+  const {rows,ready:available,error:usageError,refresh:refreshUsage}=useContextRows(slotProps)
   const range=useMemo(()=>pickedDay?{from:pickedDay,to:pickedDay}:statisticsRange(period,rows??[],Date.now()),[period,rows,pickedDay,refresh])
   const prices=offlinePrices
-  const polling=useRef(null)
   useEffect(()=>{
     setLoading(true)
     if(shelfLoading)return
@@ -69,19 +65,12 @@ export function GlobalDashboard({ctx, slotProps, onOpenBook, onManage, shelf, sh
     })()
     return ()=>controller.abort()
   },[shelf,shelfLoading])
-  useEffect(()=>{
-    const poll=pollOverview(fetchOverviewBatch,value=>{setBatch(value);setUsageError(false)},()=>setUsageError(true))
-    polling.current=poll
-    void poll.refresh()
-    return ()=>{poll.dispose();polling.current=null}
-  },[])
   const source=rows??noRows
   const attribution=useMemo(()=>groupRows(source,books),[source,books])
   const usage=useMemo(()=>deriveUsage(source,attribution.rowsByBook,range,prices,filter),
     [source,attribution,range.from,range.to,prices,filter])
   const {scoped,days,stats,kpisByBook,skills,tools,dayKeys,tasks}=usage
   const valid=dayKeys.length>0
-  const available=rows!==null && batch!==undefined && !usageError
   const grouped=[...books.map(book=>({key:book.path,label:book.name})),{key:'unbound',label:l('全局 / 未归属','Global / Unassigned')}]
     .map(group=>({...group,value:metric==='tokens'?kpisByBook.get(group.key)?.tokens:kpisByBook.get(group.key)?.cost}))
   const donut=grouped.filter(group=>group.value>0), sum=donut.reduce((n,g)=>n+g.value,0)
@@ -103,12 +92,6 @@ export function GlobalDashboard({ctx, slotProps, onOpenBook, onManage, shelf, sh
     [l('已采用字数','Accepted Words'),loading?'—':number(accepted),l('当前正式正文','Current accepted manuscript')],
     [l('创作转化效率','Creative Conversion'),'—',l('新增采用字数 / 元 · 待接入历史','Newly adopted words / ¥ · history pending')],
   ]
-  const Usage=useMemo(()=>makeOverviewUsage({t:key=>({
-    'ov.usage.title':l('最近 7 天','Last 7 Days'),
-    'ov.usage.empty':l('所选日期暂无用量','No usage in this range'),
-    'ov.usage.tokens':'Tokens','ov.usage.cost':l('费用（已定价模型）','Cost (price-mapped models only)'),
-    'ov.usage.costTip':l('估算费用','Estimated Cost'),
-  })[key]??key,fmt:short}),[zh])
   let offset=0
   const format=value=>metric==='tokens'?short(value):money(value)
   const empty=l('暂无已记录数据','No recorded data')
@@ -121,14 +104,14 @@ export function GlobalDashboard({ctx, slotProps, onOpenBook, onManage, shelf, sh
     {slotProps.pageChrome?.actions ? slotProps.pageChrome.actions(headerActions) : <header className="lgd-header lgd-topbar" data-window-drag><h1>{l('全局 Dashboard','Global Dashboard')}</h1>{headerActions}</header>}<div className="lgd-canvas">
     {(filter!==null||pickedDay)&&<div className="lgg-filter-chips">{filter!==null&&<button onClick={()=>setFilter(null)}>{grouped.find(g=>g.key===filter)?.label} ×</button>}{pickedDay&&<button onClick={()=>setPickedDay(null)}>{pickedDay} ×</button>}</div>}
     {errors.length>0&&<div role="alert" className="lgd-error">{l('部分作品读取失败，汇总不完整：','Some books could not be read; totals are incomplete:')} {errors.join(' · ')}</div>}
-    <ShelfLocation ctx={ctx} shelf={shelf} onChange={onChangeRoot} refreshAction={<button disabled={loading||shelfLoading} onClick={()=>{setRefresh(refresh+1);void polling.current?.refresh();void onRefresh()}}>{loading||shelfLoading?l('加载中…','Loading…'):l('刷新','Refresh')}</button>}/>
+    <ShelfLocation ctx={ctx} shelf={shelf} onChange={onChangeRoot} refreshAction={<button disabled={loading||shelfLoading} onClick={()=>{setRefresh(refresh+1);void refreshUsage();void onRefresh()}}>{loading||shelfLoading?l('加载中…','Loading…'):l('刷新','Refresh')}</button>}/>
     <TeamPanels range={range} filter={filter} refresh={refresh} period={period}/>
     {usageError&&<p role="status" className="lgd-error">{l('Context 统计暂不可用','Context statistics unavailable')}</p>}
     {!valid&&<p role="alert" className="lgd-error">{l('请选择有效日期范围','Select a valid date range')}</p>}
     <div className="lgg-top-grid">
       <div className="lgd-metrics lgg-metrics">{metrics.map(([label,value,hint])=><div className="lgd-metric" key={label}><span title={label}>{label}</span><b>{value}</b><small title={hint}>{hint}</small></div>)}{Array.from({length:4},(_,i)=><div key={'empty-'+i} className="lgd-metric lgg-metric-placeholder" aria-hidden="true"/>)}</div>
       <div className="lgg-top-charts">
-      <Usage days={available?days:{}} currency="cny" today={localDay()}/>
+      <LastSevenDays days={available?days:{}} currency="cny" today={localDay()} t={t}/>
       <Card icon="database" title={l('各作品用量占比','Usage by Book')} meta={<div className="lgd-segment">{['tokens','cost'].map(key=><button key={key} aria-pressed={metric===key} onClick={()=>setMetric(key)}>{key==='tokens'?'Tokens':l('费用','Cost')}</button>)}</div>}>
         <div className="lgd-composition"><div className="lgd-ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="39" fill="none" stroke="var(--lgd-track)" strokeWidth="10"/>{available&&donut.map((group,i)=>{const share=group.value/sum*100,start=offset;offset+=share;return <circle key={group.key} cx="50" cy="50" r="39" pathLength="100" fill="none" stroke={bookPalette[i%bookPalette.length]} strokeWidth="10" strokeDasharray={`${share} ${100-share}`} strokeDashoffset={-start} transform="rotate(-90 50 50)"/>})}</svg><div><b>{available&&(sum>0||metric==='tokens')?format(sum):'—'}</b><small>{metric==='tokens'?'Tokens':'CNY'}</small></div></div>
           <div className="lgg-shares">{donut.map((group,i)=><button key={group.key} aria-pressed={filter===group.key} onClick={()=>setFilter(filter===group.key?null:group.key)}><i className="lgd-dot" style={{background:bookPalette[i%bookPalette.length]}}/><span>{group.label}<small>{format(group.value)}</small></span><b>{(group.value/sum*100).toFixed(1)}%</b></button>)}{!donut.length&&<p className="lgd-muted">{empty}</p>}</div>

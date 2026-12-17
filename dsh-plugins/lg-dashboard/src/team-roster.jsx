@@ -1,7 +1,8 @@
 import {fitBubbleWidths,measureBubbleText} from './companion-layout.js'
 import {createResizeSettler} from './resize-settle.js'
 import React,{useEffect,useRef,useState,useLayoutEffect} from 'react'
-import {motion,animate,useMotionValue,useReducedMotion} from 'framer-motion'
+import {motion,animate,useMotionValue} from 'framer-motion'
+import {useReducedMotion,watchMotion,reducedMotion as prefersReducedMotion} from '../../shared/motion.js'
 import {sparkDays} from './roster-data.js'
 import {short} from './team-data.js'
 import lord from './assets/display/lord-transparent.png'
@@ -17,15 +18,23 @@ import {dialoguePairs,dialogueScenes,createDialogue,planDialogue} from './compan
 export function AgentSparkline({days,dayKeys,name,preview=false}){
  const ref=useRef(null),[width,setWidth]=useState(112)
  useEffect(()=>{
-  const observer=new ResizeObserver(([entry])=>setWidth(entry.contentRect.width))
-  observer.observe(ref.current);return()=>observer.disconnect()
+  // Keep the same days under the pointer while SVG follows a live resize.
+  let initial=true
+  const settled=createResizeSettler(window,setWidth)
+  const observer=new ResizeObserver(([entry])=>{
+   const next=entry.contentRect.width
+   if(next<=0)return
+   if(initial){setWidth(next);initial=false}
+   else settled.schedule(next)
+  })
+  observer.observe(ref.current);return()=>{observer.disconnect();settled.dispose()}
  },[])
  const points=sparkDays(days,dayKeys,width),w=Math.max(1,width),step=w/Math.max(1,points.length)
  const tokens=Math.max(1,...points.map(p=>p.tokens)),requests=Math.max(1,...points.map(p=>p.requests))
  const x=i=>(i+.5)*step,y=p=>38-p.requests/requests*30
  const recorded=days!==undefined
  return <span className="lgt-spark" ref={ref} data-preview={preview||undefined}>
-  <svg viewBox={`0 0 ${w} 42`} role="img" aria-label={`${name} · ${points.length} days · Tokens / Requests`}>
+  <svg viewBox={`0 0 ${w} 42`} preserveAspectRatio="none" role="img" aria-label={`${name} · ${points.length} days · Tokens / Requests`}>
    <title>Bars: Tokens · Line: Requests · Each scale is normalized independently{!recorded?' · Daily records unavailable':''}</title>
    <path d={`M0 39H${w}`} className="lgt-spark-base"/>
    {points.map((p,i)=><rect key={p.day} x={i*step+2} y={38-p.tokens/tokens*29} width={Math.max(1,step-4)} height={p.tokens/tokens*29} rx="1.5" className="lgt-spark-bar"/>)}
@@ -111,7 +120,7 @@ export function Companions({playlist=pairs}){
    const next=round&&round.phase!=='rest'&&textCap>=14?Math.min(textCap+10,Math.max(0,...heights)):0
    if(next===lastTarget&&!resizing)return
    lastTarget=next;animation?.stop()
-   if(resizing||reducedMotion||document.body.dataset.dshClaudeMotion==='reduced')height.set(next)
+   if(resizing||reducedMotion)height.jump(next)
    else animation=animate(height,next,{type:'spring',stiffness:420,damping:28,mass:.7})
   }
   refresh.current=()=>measure();measure()
@@ -123,16 +132,14 @@ export function Companions({playlist=pairs}){
  useLayoutEffect(()=>{currentRound.current=round;refresh.current()},[round])
  useEffect(()=>{
   let visible=false
-  const reduced=matchMedia('(prefers-reduced-motion: reduce)')
   const controller=createDialogue({pairs:playlist,onChange:setRound,width:()=>ref.current?.clientWidth??440,exitMs:()=>{
    const value=getComputedStyle(ref.current).getPropertyValue('--dsh-claude-duration-enter').trim(),n=parseFloat(value)
    return Number.isFinite(n)?n*(value.endsWith('ms')?1:1000):400
   }})
-  const update=()=>controller.setEnabled(visible&&!document.hidden&&!reduced.matches&&document.body.dataset.dshClaudeMotion!=='reduced')
+  const update=()=>controller.setEnabled(visible&&!prefersReducedMotion())
   const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;update()});observer.observe(ref.current)
-  const prefs=new MutationObserver(update);prefs.observe(document.body,{attributes:true,attributeFilter:['data-dsh-claude-motion']})
-  reduced.addEventListener('change',update);document.addEventListener('visibilitychange',update)
-  return()=>{controller.dispose();observer.disconnect();prefs.disconnect();reduced.removeEventListener('change',update);document.removeEventListener('visibilitychange',update)}
+  const unwatch=watchMotion(update)
+  return()=>{controller.dispose();observer.disconnect();unwatch()}
  },[playlist])
  const plan=round?.plan??planDialogue([])
  return <div className="lgt-companion-slot"><div className="lgt-companions" ref={ref} data-lanes={plan.count} data-phase={round?.phase??'idle'} data-round={round?.id} aria-label="书桌搭档对话"><style>{motionStyles}</style>

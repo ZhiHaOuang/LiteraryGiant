@@ -48,3 +48,17 @@ test('zero findings require closed analysis and valid unknowns',()=>{
  assert.deepEqual(validateArtifact('analysis',empty,source,1,true),empty)
  assert.throws(()=>validateArtifact('analysis',{...empty,unknowns:['']},source,1,true),/未知/)
 })
+
+test('draft evidence cannot be supplied as a chapter, an unrelated task, a mixed source or a fabricated quote',()=>{
+ const e={candidate_task_id:'draft-1',paragraph:2,quote:'第二行'}
+ const drafts=new Map([['draft-1',{paragraphs:['第一行','第二行'],sha256:'fixed'}]])
+ const validate=(value,scope=drafts)=>{
+  const x=structuredClone(report);x.findings[0].evidence.push(value)
+  return validateArtifact('analysis',x,source,1,false,scope)
+ }
+ assert.equal(validate(e).findings[0].evidence[1].candidate_task_id,'draft-1')
+ for(const patch of [{chapter:1},{candidate_task_id:'unrelated'},{paragraph:1},{paragraph:3},{quote:'伪造'}]){
+  assert.throws(()=>validate({...e,...patch}))
+ }
+ assert.throws(()=>validate(e,new Map()),/候选/)
+})

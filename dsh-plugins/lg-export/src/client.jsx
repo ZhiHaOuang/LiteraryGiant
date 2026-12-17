@@ -1,3 +1,4 @@
+import { registerPanel } from '../../shared/register-panel.jsx'
 import React, { useEffect, useState } from 'react'
 import { targets, formats } from './options.js'
 
@@ -57,9 +58,5 @@ function ExportPanel({ files }) {
 }
 
 export function apply(ctx) {
-  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'lg-export' },
-    () => <ExportPanel files={ctx.fileActions}/>))
-  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-    name: 'sidebar.panellist', id: 'lg-export', order: 25, label: () => 'Manuscript Export',
-  }, () => <span aria-hidden="true">↓</span>))
+  registerPanel(ctx, {id: 'lg-export', order: 25, title: 'Manuscript Export', icon: '↓'}, () => <ExportPanel files={ctx.fileActions}/>)
 }

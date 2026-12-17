@@ -1,3 +1,4 @@
+import { usePanelTask } from '../../shared/use-panel-task.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { previewTask, runTask, cancelTask } from '../../lg-agents/src/client-task.js'
 
@@ -6,10 +7,10 @@ const states = { proposed: '待审', approved: '已批准', rejected: '已拒绝
 export function Cards({ path, references, request, onClose }) {
   const [category, setCategory] = useState('EventsLibrary'), [requirement, setRequirement] = useState('提取来源支持的文学方法，明确可迁移机制与来源专属细节。')
   const [page, setPage] = useState(null), [selected, setSelected] = useState(null), [preview, setPreview] = useState(null), [result, setResult] = useState(null)
-  const [reason, setReason] = useState(''), [decision, setDecision] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const {busy, error, work, setError} = usePanelTask()
+  const [reason, setReason] = useState(''), [decision, setDecision] = useState(null)
   const active = useRef(null)
   const api = (action, input = {}, signal) => request('library', { path, action, ...input }, signal)
-  async function work(fn) { setBusy(true);setError('');try { await fn() } catch (error) { setError(error.message) } finally { setBusy(false) } }
   async function list(offset = 0) { setPage(await api('cards', { offset })) }
   useEffect(() => { void work(() => list());return () => active.current?.abort() }, [path])
   async function prepare() {
