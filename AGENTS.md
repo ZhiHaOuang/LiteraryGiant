@@ -2,9 +2,15 @@
 
 ## 先读
 
-1. `README.md`。
+1. `README.md`、[项目共享记忆](MEMORY.md) 和与本次任务相关的方向记录。
 2. `docs/handoff.md`、`docs/conversation-context.md` 和 `docs/local-development.md`。
 3. 修改 `LiteraryAgent/` 前读其 `AGENTS.md`、`docs/architecture.md` 和 `docs/roadmap.md`；修改 vendored Core 时继续遵守更深目录规则。
+
+## 跨对话交接
+
+- 开工或切换方向时，按 [MEMORY.md](MEMORY.md) 定位记录，核对当前分支、工作树和关联方向。历史建议、预算和操作授权不自动延续。
+- 有可复用的决定、验证结果、失败或阻塞时，主动按索引规则更新 `docs/memory/`。长任务在阶段结论稳定时写，交付前再核对，无需等作者提醒。只读任务不落盘，无新信息不写流水账。
+- 写前重读，按编号合并并发修改。更新或移除已失效的条目，保留仍有用的反例和来源。删除整个文件仍须作者明确授权。交付时注明变动的编号和未验证项。
 
 ## 工作约定
 

@@ -4,10 +4,15 @@
 
 ## 仓库导览
 
+- [项目共享记忆](MEMORY.md)按方向汇总当前进展、实验结果和待核对事项，供不同对话接续和更新。
 - [DSH 本机开发](docs/dsh-local-app.md)提供框架构建与启动步骤，[插件目录](dsh-plugins/README.md)列出文学插件与第三方依赖。
 - [Dashboard 实现审查](docs/dashboard-implementation-review-20261118.md)记录当前界面、调用链和仍待验证的问题。
 - [故事资料契约](docs/story-data-contract-v1.md)和 [读写说明](docs/story-data-operations.md)覆盖书级资料、来源及导入工具。
 - [开发与部署](docs/local-development.md)覆盖正文清洗、Python CLI、服务器更新和数据边界。旧写作后端、桌面端与 VS Code 扩展位于 `LiteraryAgent/`。
+
+## 2026-12-24 源码版本
+
+更新续篇规划的上下文和证据校验、章卡试写与人物推演，以及故事资料的登记与复核。共享记忆记录自动化检查、真实实验结果和待核对事项。 [项目共享记忆](MEMORY.md)
 
 ## 2026-12-17 源码版本
 
