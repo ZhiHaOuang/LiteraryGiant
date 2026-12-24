@@ -142,7 +142,7 @@ function MainEntries({items,groups}){
           <dt>{field?.label??item.facet??group?.label??item.module}</dt>
           <dd>{item.structured!==undefined&&field?.shape?
             <RegistrationValue shape={field.shape} value={item.structured} compact/>:<span>{item.value}</span>}
-            {(item.scope||item.tags.length>0)&&<small>{[item.scope,...item.tags].filter(Boolean).join(' · ')}</small>}
+            {(item.scope||item.tags.length>0||item.suspended)&&<small>{[item.suspended&&'暂停 · '+item.suspended,item.scope,...item.tags].filter(Boolean).join(' · ')}</small>}
           </dd>
         </div>
       })}</dl>

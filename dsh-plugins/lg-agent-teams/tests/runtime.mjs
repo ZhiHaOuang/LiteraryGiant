@@ -12,6 +12,7 @@ const source={
  'dsh-llm':'llm/llm','dsh-agent-loop-testkit':'test-support/agent-loop-testkit',
  'dsh-agent-loop':'core/agent-loop','dsh-subagent':'subagent/subagent',
  'dsh-subagent-spawn-in-process':'subagent/subagent-spawn-in-process',
+ 'dsh-session-query':'session-query/session-query',
  'dsh-session-persistence-jsonl':'session/session-persistence-jsonl',
 }
 export const hostBaseUrl=pathToFileURL(join(root,'packages/bundle/web-app/cordis.yml')).href

@@ -81,6 +81,8 @@
     "change": {
       "type": "object",
       "additionalProperties": false,
+      "if": {"not":{"required":["operations"]}},
+      "then": {"properties":{"evidence":{"type":"array","maxItems":8}}},
       "required": [
         "id",
         "section",
@@ -135,7 +137,7 @@
         "evidence": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 8,
+          "maxItems": 192,
           "uniqueItems": true,
           "items": {
             "$ref": "#/$defs/evidence"
@@ -147,7 +149,39 @@
           "items": {
             "oneOf": [{"$ref":"#/$defs/characterEntry"},{"$ref":"#/$defs/registrationEntry"}]
           }
+        },
+        "operations": {
+          "type":"array", "minItems":1, "maxItems":24,
+          "items":{"$ref":"#/$defs/itemOperation"}
         }
+      }
+    },
+    "operationSources": {
+      "type":"array","minItems":1,"maxItems":8,"uniqueItems":true,
+      "items":{"type":"integer","minimum":1,"maximum":192}
+    },
+    "itemOperation": {
+      "type":"object",
+      "additionalProperties":false,
+      "required":["op","key","sources"],
+      "properties":{
+        "op":{"enum":["create","update","extend","suspend","retire","support"]},
+        "key":{"$ref":"#/$defs/id"},
+        "sources":{"$ref":"#/$defs/operationSources"},
+        "field_sources":{
+          "type":"object","minProperties":1,"maxProperties":16,
+          "propertyNames":{"pattern":"^[a-z][a-z0-9-]{0,39}$"},
+          "additionalProperties":{"$ref":"#/$defs/operationSources"}
+        },
+        "review_group":{"$ref":"#/$defs/id"},
+        "facet":{"$ref":"#/$defs/registrationEntry/properties/facet"},
+        "structured":{},
+        "scope":{"$ref":"#/$defs/characterEntry/properties/scope"},
+        "nature":{"$ref":"#/$defs/characterEntry/properties/nature"},
+        "event_id":{"$ref":"#/$defs/id"},
+        "target_id":{"$ref":"#/$defs/id"},
+        "reason":{"$ref":"#/$defs/characterEntry/properties/scope"},
+        "resume":{"const":true}
       }
     },
     "registrationEntry": {

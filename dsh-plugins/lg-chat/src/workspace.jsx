@@ -2,7 +2,10 @@ import React,{useState,useEffect,useRef,useId} from 'react'
 import {PlotTrail} from './PlotTrail.jsx'
 import {orderedBeats} from './board.js'
 import {RunList} from './RunList.tsx'
+import {TrialReview} from './TrialReview.jsx'
+import {CharacterStudy} from './CharacterStudy.jsx'
 import {unfinishedChoice} from './planning-handoff.js'
+import {driftLabel,anchorLabel} from './planning-drift.js'
 import {panelProgress,projectReminders,authorRuns,isWorkBeat,roleNames} from './activity.js'
 import {Relay} from './Relay.jsx'
 import {usePanelSizes} from './PanelSizing.jsx'
@@ -34,6 +37,40 @@ function PanelSpacing({gap,onChange,layout}){
  </>
 }
 
+function DraftReview({review,task,busy,onReply}){
+ const [sent,setSent]=useState(''),[error,setError]=useState('')
+ const lock=useRef(false)
+ async function choose(answer){
+   if(busy||lock.current)return
+   lock.current=true;setSent(answer);setError('')
+   try{await onReply(task,answer)}
+   catch(e){lock.current=false;setSent('');setError(e.message)}
+ }
+ function chapterLabel(number,proposed=false){
+   const prefix=review.focus?(review.focus===number?'拟改':'原有'):(proposed?'拟在':'')
+   return prefix+'第 '+number+' 章'
+ }
+ return <section className="lgc-drift" role="region" aria-label="拟卡变更待确认">
+   <div className="lgc-drift-body" aria-live="polite">
+     {review.findings.map(f=><div key={f.version}>
+       <strong>{review.focus?'修改第 '+review.focus+' 章':anchorLabel(f)} · {driftLabel(f)}</strong>
+       <div>{f.earlier?chapterLabel(f.earlier):'原定'+anchorLabel(f)}　{f.expected}</div>
+       {f.proposal&&<div>{f.outline?'情节梗概':f.chapter?chapterLabel(f.chapter,true):'当前草案'}　{f.proposal}</div>}
+       {!!f.editNumbers?.length&&<small>保留原安排时只修正第 {f.editNumbers.join('、')} 章</small>}
+       {!!f.cards?.length&&<details className="lgc-drift-cards">
+         <summary>查看相关暂稿 · {f.cards.length} 张</summary>
+         {f.cards.map(c=><article key={c.number}><b>第 {c.number} 章 · {c.title}</b><div>{c.note}</div></article>)}
+       </details>}
+     </div>)}
+     {review.focus&&<small>保留原安排将放弃新稿，接受时只更新第 {review.focus} 章</small>}
+     {error&&<span role="alert">{error}</span>}
+   </div>
+   <div className="lgc-drift-actions"><StatusBadge status="waiting"/>
+     {task.choices.map(choice=><button type="button" className="lgc-reply" key={choice} disabled={busy||!!sent} onClick={()=>void choose(choice)}>{choice===sent?'已发送':choice}</button>)}
+   </div>
+ </section>
+}
+
 /** Native conversation continues to own messages, drafts, approvals and execution. */
 export function ChatWorkspace(props){
  const {sessionId,useSession,useConversation,useSessions,useSessionStatus,useBoard,useTheme,saveBoard,refreshBoard,replyToMain,inputActions,renderFactorySlot}=props
@@ -62,6 +99,8 @@ export function ChatWorkspace(props){
  const current=beats.find(b=>b.status==='current')
  const panelRoot=useRef(null)
  const running=session?.running===true
+ const trialDialog=useRef(null)
+ useEffect(()=>{if(running)setNotice('')},[running])
  const lastTurn=useRef()
  useEffect(()=>props.observeHandoffs?.(),[sessionId])
  useEffect(()=>{
@@ -71,9 +110,21 @@ export function ChatWorkspace(props){
  const activeMember=snapshot.members.findLast(m=>m.status==='starting'||m.status==='running')
  const recentMember=activeMember??snapshot.members.at(-1)
  const progress=panelProgress(snapshot,{running,pending:!!pending,stale:!!snapshot.error})
+ const reviewTask=snapshot.review&&board.tasks.find(t=>t.id===snapshot.review.id&&t.status==='waiting')
+ const preview=(running||reviewTask)&&!snapshot.error&&!beats.length&&progress.thisTurn.findLast(e=>e.outline)?.outline
+ const comparison=snapshot.activity.findLast(e=>e.key==='written:'+snapshot.revision)?.outcome?.comparison
  const reminders=projectReminders(board.tasks,[...snapshot.members,...snapshot.linkedMembers??[]],{running:progress.status==='running',pending:progress.waiting,stale:!!snapshot.error})
  const retry=enabled&&!running&&!pending&&!snapshot.error&&unfinishedChoice(snapshot)
- const runs=[...goalRuns(board.beats),...authorRuns(reminders,view).map(r=>retry&&retry.id===r.id?{...r,continueCard:retry.command}:r)]
+ const runs=[...goalRuns(board.beats),...authorRuns(reminders,view)]
+ const trial=snapshot.trial
+ if(trial?.status==='waiting'&&!trial.saved&&trial.revision===snapshot.revision&&!snapshot.review){
+   runs.unshift({id:'trial:'+trial.id,title:'审阅第 '+trial.chapter+' 章试稿',note:'',status:'waiting',needsReply:true,
+     openTrial:()=>{setTab('chat');requestAnimationFrame(()=>trialDialog.current?.showModal())}})
+ }
+ if(retry)runs.unshift({id:retry.id,title:retry.recheck?'规划修正待复核':retry.reopen?'Main 计划未提交':retry.member?'规划交稿需修正':'章卡尚未完成',answer:retry.answer,note:'',
+   status:'failed',recheck:retry.recheck,reopen:retry.reopen,repair:retry.member,continueCard:retry.command})
+ const reviewRun=reviewTask&&runs.find(r=>r.id===reviewTask.id)
+ if(reviewRun)reviewRun.pinned=true
  const hostQuestions=['question','plan-review'].includes(pending?.kind)?pending.questions??[]:[]
  for(const q of [...hostQuestions].reverse()){
   const duplicate=runs.findIndex(r=>r.needsReply&&(r.title===q.question||r.note===q.question))
@@ -107,20 +158,27 @@ export function ChatWorkspace(props){
  return <div ref={panelRoot} className="lgc" style={{...layout.style,'--lgc-panel-gap':gap+'px'}} data-lg-chat="" data-theme={theme} data-session={sessionId} data-compact={compact||undefined} data-pane={tab} data-native-pending={pending?true:undefined} data-technical={technical?undefined:'hidden'}>
  <CurrentPlot key={sessionId} snapshot={snapshot} progress={progress} beat={current} running={running} compact={compact} onCompact={()=>setCompact(v=>!v)} disabled={!enabled||!!snapshot.error} onGoal={editGoal} onPlan={()=>editor('plot')} detailsHandle={layout.divider('details')} spacingControl={<PanelSpacing gap={gap} onChange={changeGap} layout={layout}/>}/>
 
+ {reviewTask&&<DraftReview key={reviewTask.id} review={snapshot.review} task={reviewTask} onReply={replyToMain} busy={running||!!pending||saving||!!snapshot.error}/>}
  {snapshot.error&&<div className="lgc-error" role="alert">{snapshot.error}<button onClick={refreshBoard}><RefreshCw/>重试</button></div>}
  <div className="lgc-mobile-tabs"><button aria-pressed={tab==='plot'} onClick={()=>setTab('plot')}><BookOpen/>创作面板</button><button aria-pressed={tab==='chat'} onClick={()=>setTab('chat')}><MessageSquare/>对话</button></div>
  <div className="lgc-main"><aside className="lgc-side" data-sized={layout.sized||undefined} aria-label="创作计划与任务">
  <Relay planPainted={props.planPainted} request={view?.request} brief={view?.brief} modelPhase={snapshot.modelPhase} progress={progress} members={snapshot.members} activity={snapshot.activity} running={running} stale={!!snapshot.error} omitted={snapshot.omittedMembers}/>
  {layout.divider('workflow')}
- <PlotTrail key={sessionId} beats={beats} current={current} loading={snapshot.loading} enabled={enabled}
+ <PlotTrail key={sessionId} beats={beats} outline={preview} drafted={progress.report?.outcome?.drafted} review={reviewTask?snapshot.review:null} comparison={comparison} current={current} loading={snapshot.loading} enabled={enabled}
    source={!story.length && view?.outlineFile} legacy={board.version===1 && story.length>0}
-   onEdit={()=>editor('plot')} discuss={discuss} pane={tab} compact={compact} running={running}/>
+   onEdit={()=>editor('plot')} discuss={discuss} pane={tab} compact={compact} running={running}
+   trialRevision={snapshot.teamsAvailable&&snapshot.bookPath&&!running&&!snapshot.error&&!snapshot.review&&board.beats.length&&['standard','lg'].includes(snapshot.agentPreset)?snapshot.revision:null}/>
 
  {layout.divider('plot')}
  <RunList key={sessionId} onGoal={run=>editGoal(run.goalBeatId)} onReply={replyToMain} onNative={()=>{setTab('chat');requestAnimationFrame(()=>{const card=panelRoot.current?.querySelector('.lgc-native [data-question-key],.lgc-native [data-plan-review-key]');card?.scrollIntoView({block:'nearest'});card?.querySelector('button,input,textarea')?.focus()})}} runs={runs} theme={theme} loading={!enabled} stale={!!snapshot.error} onEdit={()=>editor('tasks')} onStatus={setTask} busy={saving}/>
  </aside>
  {layout.divider('side')}
- <section className="lgc-chat" aria-label="创作对话"><header><div><MessageSquare/><h2>{snapshot.agentPreset==='lg'?'与 LG 主 Agent 协作':snapshot.agentPreset==='standard'?'Standard 对话':'创作对话'}</h2>{recentMember&&<button type="button" className="lgc-link lgc-member-shortcut" aria-label={'查看'+roleNames[recentMember.role]+'成员的交接记录'} onClick={()=>{setCompact(false);setTab('plot');panelRoot.current?.querySelector('.lgc-side')?.scrollTo({top:0})}}>{roleNames[recentMember.role]}<StatusBadge status={snapshot.error?'unknown':recentMember.delivery?.status??recentMember.status}/></button>}</div><button className="lgc-link" aria-pressed={technical} onClick={()=>setTechnical(v=>!v)}>{technical?'收起执行详情':'执行详情'}</button></header>
+ <section className="lgc-chat" aria-label="创作对话"><header><div><MessageSquare/><h2>{snapshot.agentPreset==='lg'?'与 LG 主 Agent 协作':snapshot.agentPreset==='standard'?'Standard 对话':'创作对话'}</h2>{recentMember&&<button type="button" className="lgc-link lgc-member-shortcut" aria-label={'查看'+roleNames[recentMember.role]+'成员的交接记录'} onClick={()=>{setCompact(false);setTab('plot');panelRoot.current?.querySelector('.lgc-side')?.scrollTo({top:0})}}>{roleNames[recentMember.role]}<StatusBadge status={snapshot.error?'unknown':recentMember.delivery?.status??recentMember.status}/></button>}</div>
+   <div className="lgc-conversation-actions">
+    {snapshot.characterStudies&&<CharacterStudy key={sessionId} request={props.characterStudy} discuss={discuss}
+      revision={snapshot.revision} disabled={!!snapshot.error||!!snapshot.review||running||saving}/>}
+    <button className="lgc-link" aria-pressed={technical} onClick={()=>setTechnical(v=>!v)}>{technical?'收起执行详情':'执行详情'}</button></div></header>
+ {trial&&<TrialReview key={sessionId+trial.id} dialog={trialDialog} value={trial} discuss={discuss} save={props.saveTrial} acceptance={props.trialAcceptance} compareTrial={props.compareTrial} stale={!!snapshot.error||!!snapshot.review||trial.revision!==snapshot.revision} busy={running||saving}/>}
  {notice&&<div className="lgc-notice" role="status">{notice}<IconButton label="关闭提示" onClick={()=>setNotice('')}><X/></IconButton></div>}
  <div className="lgc-native">{renderFactorySlot('conversation.content',{variant:'embedded',phase,hero})}</div></section>
  </div>{edit&&edit.sessionId===sessionId&&(edit.section==='goal'?<GoalEditor key={sessionId+edit.beatId} snapshot={edit.snapshot} beatId={edit.beatId} running={running} onSave={saveBoard} onClose={()=>setEdit(null)}/>:<PlanEditor key={sessionId+edit.section} section={edit.section} snapshot={edit.snapshot} onSave={saveEditor} onClose={()=>setEdit(null)}/>)}

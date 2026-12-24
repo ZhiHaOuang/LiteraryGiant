@@ -13,7 +13,10 @@ export function apply(ctx){
   ctx.effect(()=>{const style=document.createElement('style');style.textContent=css;document.head.append(style);return()=>{style.remove();for(const source of sources.values())source.dispose();sources.clear()}},'lg-chat: styles and sources')
   ctx.slots.inject('main.conversation',()=>ctx.slots.register({name:'main.conversation',priority:-40,
     inject:sessionId=>{const source=sourceFor(sessionId);return {hooks:{board:source,theme},planPainted:source.painted,saveBoard:source.save,refreshBoard:source.refresh,
-      observeHandoffs:()=>watchHandoffs(sessionId,ctx.sessions.list,ctx.get('sidebarRight'),source.refresh),
+      saveTrial:source.saveTrial,observeHandoffs:()=>watchHandoffs(sessionId,ctx.sessions.list,ctx.get('sidebarRight'),source.refresh),
+      characterStudy:source.characterStudy,
+      trialAcceptance:source.trialAcceptance,
+      compareTrial:source.compareTrial,
       replyToMain:async(run,answer,requestOptions=false)=>{
         await source.refresh()
         const snapshot=source.getSnapshot()

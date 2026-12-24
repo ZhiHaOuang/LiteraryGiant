@@ -1,6 +1,12 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {cardIntro,chapterRange,characterRoleView,firstSentence,previousLabel,recordQualifier} from '../src/story-fields.js'
+import {cardIntro,chapterRange,characterRoleView,firstSentence,previousLabel,recordQualifier,evidenceLabel} from '../src/story-fields.js'
+
+test('character evidence labels include all referenced chapters, never a guessed story date',()=>{
+ assert.equal(evidenceLabel({source:{chapter:5},source_chapters:[10,10,5]}),'依据 第 5、10 章')
+ assert.equal(evidenceLabel({source:{chapter:9}}),'依据 第 9 章')
+ assert.equal(evidenceLabel({source:null}),'')
+})
 const assignment=(prominence='core',scope='arc',approval='candidate')=>({prominence,roles:['protagonist'],approval,scope:{kind:scope,description:'仅前二十章',targets:[]},story_time:{kind:'all'}})
 test('stage identities retain their range, roles and candidate status without becoming whole-book rank',()=>{
  const value=characterRoleView({status:'scoped',prominence:'unknown',roles:[],assignments:[assignment()]})

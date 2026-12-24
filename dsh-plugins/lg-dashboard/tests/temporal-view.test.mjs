@@ -4,6 +4,7 @@ import {formatStoryTime,temporalOptions,pageSlice} from '../src/temporal-view-mo
 
 test('a textual day label remains explicitly unknown rather than parsed into a time coordinate',()=>{
  assert.equal(formatStoryTime({kind:'unknown',label:'第 3 天早晨'}),'第 3 天早晨 · 发生时间未确定')
+ assert.equal(formatStoryTime({kind:'unknown',label:'时间未确定'}),'时间未确定')
  assert.equal(formatStoryTime({kind:'relative',after_event:'arrival',label:''}),'相对事件时间')
 })
 test('coordinate and relative offset preserve recorded uncertainty, origin and units',()=>{

@@ -72,8 +72,12 @@ const {_electron}=await import(process.env.LG_PLAYWRIGHT_MODULE)
 const app=await _electron.launch({executablePath:process.env.LG_APP_EXECUTABLE,args:['--user-data-dir='+stage+'/userData'],env:{...process.env,DSH_HOME:stage+'/home'},timeout:20000})
 try{
  const win=await app.firstWindow(),errors=[];win.setDefaultTimeout(12000);win.on('pageerror',e=>errors.push(e.message))
- const requests=[]
+ const requests=[],dossierReads=[]
  win.on('request',request=>{
+  if(request.method()==='POST'&&request.url().includes('/api/lg/storydata')){
+   const {action,options}=request.postDataJSON()??{}
+   if(['registeredCharacter','character'].includes(action))dossierReads.push(options.id)
+  }
   if(request.method()!=='POST'||!['/api/lg/books','/api/lg/outline'].some(route=>request.url().includes(route)))return
   const {action,options}=request.postDataJSON()??{}
   if(action==='main'&&options?.relations_only)requests.push('index')
@@ -96,8 +100,25 @@ try{
  assert.equal(await card.locator('.lgd-data-entry').count(),0)
  const header=await card.locator('header').boundingBox(),avatar=await card.locator('header .lgd-person-avatar').boundingBox()
  assert.ok(avatar.width<=42&&avatar.height<=42&&header.height<100,'The avatar must stay compact outside the collection')
- const backBox=await card.getByRole('button',{name:'返回人物'}).boundingBox()
- assert.ok(Math.abs(backBox.y-avatar.y)<1&&Math.abs(backBox.height-avatar.height)<1,'back and portrait align')
+ const firstVisit=async article=>{
+  const head=article.locator('header.lgd-dossier-head')
+  assert.equal(await head.locator('.lgd-dossier-back').count(),0)
+  assert.ok(await head.evaluate(h=>Math.abs(h.querySelector('.lgd-person-avatar').getBoundingClientRect().left-h.getBoundingClientRect().left)<1),'no gap at the start of the header')
+ }
+ const checkBack=async (article,name,expected)=>{
+  const button=article.getByRole('button',{name:'返回'+name,exact:true})
+  assert.equal(await button.innerText(),name)
+  assert.equal(await pixels(button),expected)
+  const box=await button.boundingBox(),mini=await button.locator('.lgd-person-avatar').boundingBox()
+  const current=await article.locator('.lgd-dossier-title .lgd-person-avatar').boundingBox()
+  assert.ok(mini.width>=20&&mini.width<current.width&&mini.height===mini.width)
+  assert.ok(Math.abs(box.y-current.y)<1&&Math.abs(box.height-current.height)<1,'back and current portrait align')
+  assert.ok(box.x+box.width<current.x)
+  assert.ok(await button.evaluate(el=>el.parentElement.scrollWidth<=el.parentElement.clientWidth+1))
+  return button
+ }
+ const linPixels=await pixels(card.locator('.lgd-dossier-title'))
+ await firstVisit(card)
  assert.doesNotMatch(await card.innerText(),/原始记录|修订|原文依据|人物列表/)
  const graph=card.getByRole('complementary',{name:'人物关系图'}),peer=graph.getByRole('button',{name:'查看与阿远的关系'})
  await peer.waitFor()
@@ -109,10 +130,12 @@ try{
  assert.equal(await graph.locator('g[data-kind=peer]').count(),1)
  assert.equal(await graph.locator('g[data-kind=outer]').count(),1)
  assert.ok(await graph.locator('.lgd-relation-portrait path').evaluateAll(nodes=>nodes.some(el=>getComputedStyle(el).fill!=='none')))
- assert.equal(await pixels(peer),yuanPixels,'card and graph show the same character')
+ const portrait=(within,name)=>within.getByRole('button',{name:name+' · 打开人物资料',exact:true})
+ assert.equal(await pixels(portrait(graph,'阿远')),yuanPixels,'card and graph show the same character')
  const mentor=graph.getByRole('button',{name:'查看与季青的关系'})
- assert.match(await pixels(mentor),/#e5dfd2/,'portrait uses the registered white robe')
- await peer.locator('.lgd-peer-portrait').click()
+ const teacherPixels=await pixels(portrait(graph,'季青'))
+ assert.match(teacherPixels,/#e5dfd2/,'portrait uses the registered white robe')
+ await peer.click()
  assert.equal(await graph.locator('.lgd-relation-note').count(),1)
   assert.match(await graph.locator('.lgd-relation-note').innerText(),/林澈的态度/)
  assert.equal(await graph.locator('details').count(),0)
@@ -146,7 +169,16 @@ try{
  await graph.getByRole('button',{name:'下一页'}).click()
  assert.equal(await graph.locator('.lgd-relation-node:not([data-outer])').count(),1)
  await checkGraphLabels(graph)
-  await graph.screenshot({path:stage+'/one-person.png'})
+ await graph.screenshot({path:stage+'/one-person.png'})
+ const boat=story.getByRole('article',{name:'许舟的人物卡'})
+ await portrait(graph,'许舟').click()
+ await focused(boat,'许舟')
+ const backToLin=await checkBack(boat,'林澈',linPixels)
+ await backToLin.press('Enter')
+ await focused(card,'林澈')
+ await firstVisit(card)
+ assert.ok(await graph.locator('.lgd-relation-portrait').evaluate(el=>el===document.activeElement))
+ assert.equal(await graph.getByRole('button',{name:'查看与许舟的关系'}).getAttribute('aria-pressed'),'true','back restores page two and its selection')
  await graph.getByRole('button',{name:'上一页'}).click()
  await graph.getByRole('button',{name:'查看与季青的关系'}).focus()
  await graph.getByRole('button',{name:'查看与季青的关系'}).press('Enter')
@@ -154,6 +186,23 @@ try{
  const row=await nav.boundingBox(),map=await graph.boundingBox()
  assert.ok(map.x>=row.x+row.width-1&&Math.abs(row.y-map.y)<3)
  await card.screenshot({path:stage+'/character-relations.png'})
+
+ const diagonal=graph.getByRole('button',{name:'林澈与乔安 · 委托'})
+ const curve=await edgeMidpoint(diagonal)
+ await win.mouse.move(...curve)
+ await graph.locator('.lgd-relation-portrait').hover()
+ assert.equal(await diagonal.getAttribute('aria-pressed'),'true','crossing blank space keeps the hovered edge')
+ await graph.locator('h4').hover()
+ assert.match(await graph.locator('.lgd-relation-note').innerText(),/乔安托林澈保管船契/)
+ await win.mouse.click(...curve)
+ assert.equal(await diagonal.evaluate(el=>el.matches(':focus')&&getComputedStyle(el).outlineStyle==='none'),true,'clicking a path must not outline its bounding box')
+ await graph.screenshot({path:stage+'/relation-selected.png',animations:'disabled'})
+ await win.keyboard.press('Tab')
+ await win.keyboard.press('Shift+Tab')
+ assert.equal(await diagonal.evaluate(el=>el.matches(':focus-visible')&&getComputedStyle(el).outlineStyle==='none'),true)
+ await graph.locator('h4').click()
+ assert.equal(await diagonal.getAttribute('aria-pressed'),'true','blur keeps the current relationship')
+
  await checkEdgeTargets(win,graph)
  const theme=await win.evaluate(()=>document.body.getAttribute('data-ds-dark-theme'))
  await win.evaluate(()=>document.body.setAttribute('data-ds-dark-theme','dark'))
@@ -168,6 +217,9 @@ try{
  await graph.screenshot({path:stage+'/short-note.png'})
  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1450,980))
  await win.locator('.lgd-page').evaluate(el=>el.style.width='')
+ await portrait(graph,'季青').hover()
+ await graph.locator('h4').hover()
+ assert.equal(await mentor.getAttribute('aria-pressed'),'true','hovering an avatar replaces the clicked edge')
  const bands=await choice('人物内在').boundingBox(),categories=await choice('简介').boundingBox(),body=await card.getByRole('region',{name:'简介资料'}).boundingBox()
  assert.ok(bands.y+bands.height<=categories.y+1&&categories.y+categories.height<=body.y+1)
  await choice('简介').focus();await choice('简介').press('ArrowRight')
@@ -179,7 +231,7 @@ try{
  assert.match(await target.innerText(),/季青/)
  assert.match(await details.innerText(),/季青教林澈识别雾号/)
  assert.doesNotMatch(await details.innerText(),/阿远|摆渡时/)
- await peer.locator('.lgd-peer-portrait').hover()
+ await portrait(graph,'阿远').hover()
  assert.match(await target.innerText(),/阿远/)
  const outer=graph.locator('.lgd-relation-node[data-outer]')
  await outer.hover()
@@ -187,12 +239,10 @@ try{
  assert.match(await details.innerText(),/季青的态度/)
  assert.match(await details.innerText(),/敬重/)
  await graph.locator('h4').hover()
- assert.match(await target.innerText(),/季青/)
+ assert.equal(await outer.locator('.lgd-node-label').getAttribute('aria-pressed'),'true')
+ assert.match(await target.innerText(),/周遥/)
  const cross=graph.locator('g[data-kind=peer] .lgd-relation-hit')
- const point=await cross.evaluate(el=>{
-  const p=el.getPointAtLength(el.getTotalLength()/2).matrixTransform(el.getScreenCTM())
-  return [p.x,p.y]
- })
+ const point=await edgeMidpoint(cross)
  await win.mouse.move(...point)
  await details.getByText('季青和阿远共同领航。',{exact:true}).waitFor()
  assert.match(await details.innerText(),/季青 → 阿远/)
@@ -219,27 +269,42 @@ try{
  })
  assert.ok(positions,'graph names and relationship labels must not overlap')
  await checkEdgeTargets(win,graph)
- const touchPoint=await outer.locator('.lgd-peer-portrait').boundingBox()
+ const touchPoint=await outer.locator('.lgd-node-label').boundingBox()
  const session=await win.context().newCDPSession(win)
  const tap=async(x,y)=>{
   await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]})
   await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
  }
- const vertical=await cross.evaluate(el=>{
-  const p=el.getPointAtLength(el.getTotalLength()/2).matrixTransform(el.getScreenCTM())
-  return [p.x,p.y]
- })
+ const vertical=await edgeMidpoint(cross)
  await tap(vertical[0]+16,vertical[1])
  await details.getByText('季青和阿远共同领航。',{exact:true}).waitFor()
  await tap(touchPoint.x+touchPoint.width/2,touchPoint.y+touchPoint.height/2)
- await session.detach()
  await details.getByText('敬重',{exact:true}).waitFor()
- assert.equal(requests.length,initialReads,'paging, hovering, pinning and tapping must use the loaded graph')
+ assert.equal(requests.length,initialReads,'paging, hovering, clicking and tapping must use the loaded graph')
  await graph.screenshot({path:stage+'/narrow-relationship.png'})
+ const cartographerPixels=await pixels(portrait(graph,'周遥（渡口）'))
+ const travel=await portrait(graph,'周遥（渡口）').boundingBox()
+ await tap(travel.x+travel.width/2,travel.y+travel.height/2)
+ await session.detach()
+ const cartographer=story.getByRole('article',{name:'周遥（渡口）的人物卡'})
+ await focused(cartographer,'周遥（渡口）')
+ assert.match(await cartographer.getByRole('region',{name:'简介资料'}).innerText(),/测绘师/)
+ await checkGraphLabels(cartographer)
+ await checkBack(cartographer,'林澈',linPixels)
+ await cartographer.screenshot({path:stage+'/indirect-portrait.png'})
+ await portrait(cartographer,'季青').press('Enter')
+ const teacher=story.getByRole('article',{name:'季青的人物卡'})
+ await focused(teacher,'季青')
+ assert.ok(await teacher.locator('.lgd-relation-portrait').evaluate(el=>el===document.activeElement))
+ const longBack=await checkBack(teacher,'周遥（渡口）',cartographerPixels)
+ assert.ok(await longBack.locator('span').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'the six-character name fits at 375px')
  await win.locator('.lgd-page').evaluate(el=>el.style.width='')
+ await portrait(teacher,'林澈').click()
+ await focused(card,'林澈')
+ await choice('人物外在').check();await choice('关系').check()
  await peer.click()
  await graph.getByRole('button',{name:'下一页'}).click()
- const selected=graph.locator('.lgd-relation-node[aria-pressed=true] b')
+ const selected=graph.locator('.lgd-node-label[aria-pressed=true] b')
  assert.equal(await target.locator('dd').innerText(),await selected.innerText())
  await graph.getByRole('button',{name:'上一页'}).click()
  assert.equal(await target.locator('dd').innerText(),await selected.innerText())
@@ -295,7 +360,13 @@ try{
  await choice('性格').check()
  await settleStory(win)
  assert.doesNotMatch(await grid.innerText(),/原始记录|修订|原文依据/)
- await card.getByRole('button',{name:'返回人物',exact:true}).click()
+ // The loop back to 林澈 is a new visit. Characters abandons the entire path.
+ await checkBack(card,'季青',teacherPixels)
+ await story.getByRole('button',{name:'Characters',exact:true}).click()
+ await portrait(story,'林澈').click()
+ await focused(card,'林澈')
+ await firstVisit(card)
+ await story.getByRole('button',{name:'Characters',exact:true}).click()
  await settleStory(win)
  await story.getByRole('button',{name:'阿远 · 打开人物资料',exact:true}).click()
  const yuan=story.getByRole('article',{name:'阿远的人物卡'})
@@ -313,13 +384,92 @@ try{
  assert.match(await reverse.innerText(),/对方的态度/)
  assert.match(await reverse.getByRole('group',{name:'对象'}).innerText(),/林澈/)
  assert.doesNotMatch(await reverse.innerText(),/本人的态度/)
- assert.equal(requests.filter(k=>k==='index').length,1,'opening a second dossier reuses the reviewed index')
+ await followPortrait(portrait(back,'林澈'),card,'林澈')
+ assert.match(await card.getByRole('region',{name:'简介资料'}).innerText(),/蓝灯/)
+ assert.equal(await peer.getAttribute('aria-pressed'),'true','the reverse link is selected on arrival')
+ await card.screenshot({path:stage+'/focused-person.png'})
+ const preference=await win.evaluate(()=>document.body.dataset.dshClaudeMotion)
+ await win.evaluate(()=>document.body.dataset.dshClaudeMotion='reduced')
+ await followPortrait(portrait(graph,'阿远'),yuan,'阿远')
+ await win.evaluate(value=>value===undefined?delete document.body.dataset.dshClaudeMotion:document.body.dataset.dshClaudeMotion=value,preference)
+ assert.doesNotMatch(await yuan.innerText(),/蓝灯|守灯学徒/)
+ assert.equal(requests.length,initialReads,'changing the focal character reuses the book graph')
+ // 阿远 → 林澈 → 阿远 must unwind by visit, not by unique person.
+ const reads=dossierReads.length
+ assert.ok(reads>0)
+ await checkBack(yuan,'林澈',linPixels)
+ await win.keyboard.press('Escape')
+ await focused(card,'林澈')
+ const previousPerson=await checkBack(card,'阿远',yuanPixels)
+ assert.ok(await previousPerson.evaluate(el=>el===document.activeElement))
+ assert.equal(await peer.getAttribute('aria-pressed'),'true')
+ await followPortrait(portrait(graph,'阿远'),yuan,'阿远',{trigger:previousPerson,section:'关系'})
+ assert.match(await reverse.getByRole('group',{name:'对象'}).innerText(),/林澈/)
+ assert.equal(await back.locator('.lgd-relation-note').count(),0)
+ assert.equal(dossierReads.length,reads,'unchanged dossiers return without another read')
+ await firstVisit(yuan)
  await win.keyboard.press('Escape')
  await settleStory(win)
  await story.getByRole('button',{name:'阿远 · 打开人物资料',exact:true}).waitFor()
  assert.deepEqual(errors,[])
- console.log('PASS: shared protocol, custom fields, aligned excerpts, keyboard, Characters return and narrow layout')
+ console.log('PASS: shared protocol, custom fields, aligned excerpts, named portrait back button, animated history, keyboard, Characters reset and narrow layout')
 }finally{await app.close()}
+
+// Observe the actual painted portrait, including when a peer becomes the hub.
+async function followPortrait(button,character,name,{trigger=button,section='简介'}={}){
+ await trigger.scrollIntoViewIfNeeded()
+ const start=await button.boundingBox()
+ const host=button.locator('xpath=ancestor::article[1]')
+ const reduced=await host.evaluate(el=>{
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches||document.body.dataset.dshClaudeMotion==='reduced'
+  const frames=el.frames=[]
+  const until=performance.now()+3000
+  function sample(){
+   const plot=el.querySelector('.lgd-relation-plot'),hub=plot?.querySelector('.lgd-relation-portrait')
+   const box=hub?.getBoundingClientRect()
+   const moving=plot?.hasAttribute('data-moving')
+   const links=moving?[...plot.querySelectorAll('.lgd-relation-line')]:[]
+   const attached=links.every(line=>{
+    const {from,to}=line.parentElement.dataset
+    const inside=(id,len)=>{
+     const frame=plot.querySelector('[data-portrait-id="'+id+'"]').getBoundingClientRect()
+     const point=line.getPointAtLength(len).matrixTransform(line.getScreenCTM())
+     return Math.hypot(point.x-frame.x-frame.width/2,point.y-frame.y-frame.height/2)<frame.width/2+1
+    }
+    return inside(from,0)&&inside(to,line.getTotalLength())
+   })
+   frames.push([hub?.dataset.portraitId,box?.left+box?.width/2,box?.top+box?.height/2,moving,attached])
+   if(el.frames===frames&&el.isConnected&&performance.now()<until)requestAnimationFrame(sample)
+  }
+  sample()
+  return reduce
+ })
+ await trigger.click()
+ await focused(character,name,section)
+ const [frames,hub,plot]=await character.evaluate(el=>{
+  const frames=el.frames
+  delete el.frames
+  const center=s=>{const b=el.querySelector(s).getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2]}
+  return [frames,center('.lgd-relation-portrait'),center('.lgd-relation-plot')]
+ })
+ assert.ok(Math.hypot(hub[0]-plot[0],hub[1]-plot[1])<1,'new character is centered')
+ assert.ok(frames.every(f=>f[0]),'the graph never disappears between people')
+ const moving=frames.filter(f=>f[3])
+ if(reduced)assert.equal(moving.length,0)
+ else{
+  assert.ok(moving.length>3,'the portrait travels across intermediate frames')
+  assert.ok(moving.every(f=>f[4]),'lines stay attached while portraits change places')
+  assert.ok(Math.hypot(moving[0][1]-start.x-start.width/2,moving[0][2]-start.y-start.height/2)<6,'starts at the visible portrait')
+  assert.ok(moving.some(([,x,y])=>Math.hypot(x-hub[0],y-hub[1])>12&&Math.hypot(x-start.x-start.width/2,y-start.y-start.height/2)>12))
+ }
+}
+
+async function focused(character,name,section='简介'){
+ await character.getByRole('region',{name:section+'资料'}).waitFor()
+ await character.locator('.lgd-relation-plot[data-moving]').waitFor({state:'detached'})
+ assert.equal(await character.locator('.lgd-relation-hub strong').textContent(),name)
+ assert.equal(await character.locator('.lgd-relation-plot').count(),1,'outgoing layer released')
+}
 
 async function checkGraphLabels(graph){
  const errors=await graph.locator('.lgd-relation-plot').evaluate(plot=>{
@@ -337,7 +487,6 @@ async function checkGraphLabels(graph){
   const hits=[...plot.querySelectorAll('.lgd-relation-hit')]
   for(const node of plot.querySelectorAll('.lgd-relation-node')){
    const frame=node.querySelector('.lgd-peer-portrait').getBoundingClientRect()
-   if(node.dataset.side==='below'&&Math.abs(node.querySelector('b').getBoundingClientRect().top-boxes[0].top)>1)problems.push('unaligned names')
    const name=node.querySelector('b')
    if(name.scrollWidth>name.clientWidth+1||name.scrollHeight>name.clientHeight+1)problems.push('clipped name: '+name.textContent)
    const avatar=node.querySelector('svg.lgd-person-avatar').getBoundingClientRect()
@@ -359,6 +508,13 @@ async function checkGraphLabels(graph){
   return problems
  })
  assert.deepEqual(errors,[])
+}
+
+function edgeMidpoint(line){
+ return line.evaluate(el=>{
+  const p=el.getPointAtLength(el.getTotalLength()/2).matrixTransform(el.getScreenCTM())
+  return [p.x,p.y]
+ })
 }
 
 // Follow actual screen coordinates, including overlap near the avatar and
@@ -391,4 +547,5 @@ async function checkEdgeTargets(win,graph){
  }
  await graph.locator('h4').hover()
  assert.deepEqual(misses,[])
+ assert.deepEqual(await plot.locator('.lgd-relation-hit[aria-pressed=true]').evaluateAll(nodes=>nodes.map(n=>n.dataset.choice)),[paths.at(-1).key])
 }

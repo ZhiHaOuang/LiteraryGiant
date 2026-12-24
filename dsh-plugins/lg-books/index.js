@@ -21,7 +21,7 @@ import {candidateAnalysis} from './src/candidate-analysis.js'
 import {latestPublication,retryAnalyses} from './src/analysis-publication.js'
 import {timelineView} from './src/story-data/temporal.js'
 import {storyRecordHistory} from './src/story-data/store.js'
-import {readStoryTime} from './src/story-data/queries.js'
+import {readStoryTime,readNarrativeRecords,readPerspective,perspectiveMenu} from './src/story-data/queries.js'
 import {readStoryPage,readStoryTimeline,readStoryOverview} from './src/story-data/read-model.js'
 import {watchStory} from './src/story-data/watch.js'
 
@@ -57,6 +57,9 @@ export function apply(ctx, config) {
     storyTimeProjection:records=>timelineView(records),
     // Internal author-planning view. Avoid the dashboard's whole-book revision scan.
     storyRecordsAt:(path,through_chapter)=>readStoryTime(registered(path),{through_chapter,include_candidates:true}).records,
+    narrativeRecordsAt:(path,through_chapter)=>readNarrativeRecords(registered(path),through_chapter),
+    perspectiveAt:(path,options)=>readPerspective(registered(path),options),
+    perspectiveMenu:(path,through)=>perspectiveMenu(registered(path),through),
     storyTime:(path,options)=>readStoryTimeline(registered(path),options),
     storyData:(path,options)=>readStoryPage(registered(path),options),
     storyOverview:(path,options)=>readStoryOverview(registered(path),options),
@@ -171,7 +174,11 @@ export function apply(ctx, config) {
               const review = ctx.get('literaryReview')
               if (!review) throw new Error('请启用 lg-review 校验改稿审阅依据。')
               review.verifyFeedback(input.path, feedback)
-            },ctx.get('literaryPlanning')?.readDecisionInTransaction)
+            },ctx.get('literaryPlanning')?.readDecisionInTransaction,proof=>{
+              const trials=ctx.get('literaryTeams')?.trials
+              if(!trials)throw Error('请启用文学协作校验试稿来源。')
+              trials.verify(input.path,proof)
+            })
         }
         else throw new Error('未知作品操作。')
         return Response.json({ ok: true, value }, { headers: { 'cache-control': 'no-store' } })

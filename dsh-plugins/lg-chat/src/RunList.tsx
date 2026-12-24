@@ -11,7 +11,7 @@ function RunRow({run,open,onToggle,onClose,onStatus,onReply,onNative,onGoal,busy
  const [sending,setSending]=useState(false),[sent,setSent]=useState(false),[asked,setAsked]=useState(false)
  const locked=useRef(false)
  const disabled=busy||stale||sending||sent
- const ordinary=run.needsReply&&!run.native&&!run.goalBeatId
+ const ordinary=run.needsReply&&!run.pinned&&!run.native&&!run.goalBeatId&&!run.openTrial
  const scope=run.scope?.from||run.scope?.to?`第 ${run.scope.from??'…'}—${run.scope.to??'…'} 章`:''
  const toggle=()=>{setCustom(false);setError('');onToggle()}
  async function send(value:string,requestOptions=false){
@@ -32,8 +32,9 @@ function RunRow({run,open,onToggle,onClose,onStatus,onReply,onNative,onGoal,busy
     {(run.answer||scope)&&<span className="lgc-run-meta">{run.answer||scope}</span>}
    </div>
    {run.needsReply||run.answer||run.teamTaskId?<StatusBadge status={run.status}/>:<label className="lgc-status-select"><StatusBadge status={run.status}/><select aria-label={'更新待办状态：'+title} disabled={busy||stale} value={run.status==='unknown'?'paused':run.status} onChange={e=>onStatus(run.id,e.target.value)}>{taskStates.map(s=><option key={s} value={s}>{s}</option>)}</select></label>}
-   {run.continueCard&&<button className="lgc-reply" type="button" disabled={disabled} onClick={()=>void send(run.answer)}>{sent?'已发送':'继续拟卡'}</button>}
-   {run.needsReply&&<button className="lgc-reply" type="button" disabled={disabled} aria-expanded={ordinary?open:undefined}
+   {run.continueCard&&<button className="lgc-reply" type="button" disabled={disabled} onClick={()=>void send(run.answer)}>{sent?'已发送':run.recheck?'重验成员交稿':run.reopen?'重提计划':run.repair?'让规划继续修正':'继续拟卡'}</button>}
+   {run.openTrial&&<button className="lgc-reply" type="button" disabled={disabled} onClick={run.openTrial}>审阅</button>}
+   {run.needsReply&&!run.pinned&&!run.openTrial&&<button className="lgc-reply" type="button" disabled={disabled} aria-expanded={ordinary?open:undefined}
      onClick={()=>run.goalBeatId?onGoal(run):run.native?onNative(run):toggle()}>{sent?'已发送':run.goalBeatId?'审阅目标':run.native?'查看问题':open?'收起':'选择'}</button>}
   </div>
   {ordinary&&open&&<div className="lgc-decision">
@@ -49,7 +50,7 @@ function RunRow({run,open,onToggle,onClose,onStatus,onReply,onNative,onGoal,busy
    {error&&<span role="alert">{error}</span>}
   </div>}
   {run.continueCard&&error&&<span role="alert">{error}</span>}
-  {details&&<p className="lgc-run-detail">{details}</p>}
+  {details&&!run.pinned&&<p className="lgc-run-detail">{details}</p>}
  </li>
 }
 export function RunList({runs,theme,loading,stale,onEdit,onStatus,onReply,onNative,onGoal,busy}:any){

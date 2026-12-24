@@ -2,7 +2,8 @@ import React,{useId,useRef,useLayoutEffect,useState} from 'react'
 import contract from '../../lg-books/src/story-data/contract.json' with {type:'json'}
 import {storyFieldLabels} from '../../lg-books/src/story-data/labels.js'
 import {term} from './record-examples.js'
-import {valueLimits} from './registration.js'
+import {itemActions,valueLimits} from './registration.js'
+import {itemExample} from './item-examples.js'
 import {RegistrationValue as Sample} from './registration-value.jsx'
 import {protocolDomains} from './section-protocol.js'
 import {ProtocolRail} from './protocol-rail.jsx'
@@ -30,15 +31,30 @@ function ValueRow({label,hint,rule,children}){
   </div>
 }
 
-function ExampleRows({shape,value,label,quantity,depth=0}){
+function ExampleRows({shape,value,label,quantity,optional,depth=0}){
   if(shape.members)return shape.members.map(member=>
-    <ExampleRows key={member.id} shape={member.shape} value={value[member.id]} depth={depth+1}
+    <ExampleRows key={member.id} shape={member.shape} value={value?.[member.id]} depth={depth+1} optional={optional||member.optional}
       label={depth?label+' · '+member.label:member.label}/>)
   const hint=shape.choices?'单选 · '+shape.choices.length+' 项':hints[shape]
   const rule=shape.choices?.join(' / ')??(shape==='labels'?'每项最多 '+valueLimits.label+' 个字符，不能重复。':null)
-  return <ValueRow label={label} hint={[quantity,hint].filter(Boolean).join(' · ')} rule={rule}>
+  return <ValueRow label={label} hint={[quantity,optional&&'选填',hint].filter(Boolean).join(' · ')} rule={rule}>
     <Sample shape={shape} value={value}/>
   </ValueRow>
+}
+
+function ItemSnapshot({field,point}){
+  const values=point.values??[field.example]
+  if(!values.length)return <div className="lg-protocol-sheet lg-protocol-field lg-reg-unknown">本次只留观察记录，主档未更新。</div>
+  return <div className="lg-protocol-sheet lg-protocol-field" role="group" aria-label={point.at+' · '+field.label}>
+    {values.map((value,i)=><dl key={i} className="lg-field-values lg-item-snapshot">
+      {field.id==='knowledge'?<div>
+        <dt>{value.target} · {value.topic}</dt>
+        <dd>{value.conclusion}<span className="lg-reg-labels"><b>{value.method}</b><b>{value.stance}</b></span></dd>
+      </div>:field.shape.members.filter(m=>Object.hasOwn(value,m.id)).map(m=><div key={m.id}>
+        <dt>{m.label}</dt><dd><Sample shape={m.shape} value={value[m.id]}/></dd>
+      </div>)}
+    </dl>)}
+  </div>
 }
 
 function BookRows({field}){
@@ -72,17 +88,32 @@ function GroupExample({group,showTerms}){
 }
 
 function ProtocolBlock({item,index,current,section}){
-  const [showTerms,setShowTerms]=useState(false)
-  const sheet=useId(),single=item.fields?.length===1?item.fields[0]:null
+  const [showTerms,setShowTerms]=useState(false),[showChanges,setShowChanges]=useState(false)
+  const sheet=useId(),example=useId(),single=item.fields?.length===1?item.fields[0]:null
+  const sample=itemExample(item),steps=sample?.points
+  const [position,setPosition]=useState(-1)
+  const point=showChanges&&steps?.at(position)
   return <div className="lg-protocol-block" data-group={item.id} role="region"
     aria-label={item.label+'填写示例'} data-current={current||undefined}>
     <div className="lg-protocol-heading"><i style={{background:colorFor(item,index)}}/>{item.label}
       {single?.shape.members&&<span>{single.label!==item.label&&single.label+' · '}{single.many?'可多条':'单条'}</span>}
       <small>{item.fields?'人物登记':item.id===section?'Books 记录':'创作参考'}</small>
+      {steps&&<button type="button" aria-label={item.label+'变化示例'} aria-expanded={showChanges}
+        aria-controls={example} onClick={()=>setShowChanges(v=>!v)}>{showChanges?'收起变化':'变化示例'}</button>}
       {item.facets&&item.id!==section&&<button type="button" aria-label={item.label+'词项'} aria-expanded={showTerms}
         aria-controls={sheet} onClick={()=>setShowTerms(v=>!v)}>{showTerms?'隐藏词项':'词项'}</button>}
     </div>
-    <div id={sheet}><GroupExample group={item} showTerms={showTerms}/></div>
+    {item.main&&<p className="lg-protocol-rule">{item.main}</p>}
+    {steps&&<div id={example} hidden={!showChanges} className="lg-protocol-changes" role="radiogroup" aria-label={item.label+'示例时点'}>
+      {steps.map(({at,op,summary},i)=><label key={at}>
+        <input type="radio" name={example} checked={point===steps[i]} onChange={()=>setPosition(i)} aria-controls={sheet}/>
+        <small>{at}</small><b>{op?itemActions[op]:'观察'}</b><span>{summary}</span>
+      </label>)}
+      <p>{item.history}</p>
+    </div>}
+    <div id={sheet} aria-live={point?'polite':undefined}>
+      {point?<ItemSnapshot field={sample.field} point={point}/>:<GroupExample group={item} showTerms={showTerms}/>}
+    </div>
   </div>
 }
 

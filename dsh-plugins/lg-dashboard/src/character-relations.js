@@ -24,6 +24,8 @@ export function relationNetwork(person,page,registered,previous,archive=[]){
  for(const r of page?.records??[])if(r.type==='entity'&&r.payload.entity_kind==='character')characterRows.set(r.id,r)
  for(const e of page?.entities??[]){
   const row=characterRows.get(e.id)
+  // The paged fallback has IDs but no entity rows. A name alone cannot open a dossier.
+  if(e.kind==='character'&&!row)characterRows.set(e.id,null)
   entities.set(e.id,{...e,aliases:row?.payload.aliases??e.aliases,description:row?.payload.description??e.description,
    importance:row?.display?.character_role?.prominence})
  }
@@ -81,7 +83,7 @@ export function relationNetwork(person,page,registered,previous,archive=[]){
  }
  const direct=edges.get(own)??new Map()
  const peers=[...direct.values()].sort((a,b)=>b.notes.length-a.notes.length||a.name.localeCompare(b.name,'zh-CN',{numeric:true})||a.id.localeCompare(b.id))
- return {own,edges,direct,peers}
+ return {own,edges,direct,peers,characters:characterRows}
 }
 
 export function characterNeighbors(...args){return relationNetwork(...args).peers}
@@ -95,7 +97,7 @@ export function relationFields(own,peer){
  return [
   ...(indirect?[['人物',own]]:[]),['对象',peer.name],['关系',kind],
   ['方向',direction&&pair.join(direction==='mutual'?' ↔ ':' → ')],
-  ...(bond?[[indirect?(incoming?peer.name:own)+'的态度':incoming?'对方的态度':'本人的态度',bond.attitude],['适用情境',bond.scope]]:[['关系说明',detail]]),
+  ...(bond?[[indirect?(incoming?peer.name:own)+'的态度':incoming?'对方的态度':'本人的态度',bond.attitude],['适用情境',bond.scope],['约束',bond.obligation]]:[['关系说明',detail]]),
   ['来源',[scope,status].filter(Boolean).join(' · ')],
  ].filter(([,value])=>value)
 }

@@ -1,3 +1,7 @@
+import {reviewRequest} from './event-review.js'
+import {reviewTool} from './evidence-review.js'
+import {planAnchors} from './planning-drift.js'
+import {batchRequest,editRequest} from './planning-batches.js'
 import {chapterNoteSchema} from './board.js'
 import {withPlanningResult} from './planning-request.js'
 import {assessPlanning} from './planning-outcome.js'
@@ -6,9 +10,10 @@ import {assessPlanning} from './planning-outcome.js'
 // outline, any choice and the saved cards. The first unfinished step is live.
 export function receivePlan(work){
   const {candidate,contract}=work
+  work.anchors=planAnchors(candidate)
   let active=false
   work.plan=contract.deliverables.map(({title,kind})=>{
-    const delivered=kind==='evidence'||kind==='options'||kind==='choice'&&!!work.authorAnswer
+    const delivered=kind==='outline'&&!!work.outline||kind==='evidence'||kind==='options'||kind==='choice'&&!!work.authorAnswer
     const status=delivered?'done':active?'queued':'running'
     if(!delivered)active=true
     return {title,status}
@@ -18,11 +23,21 @@ export function receivePlan(work){
     fingerprint:candidate.source.fingerprint,
     chapters:candidate.basis?.chapters.map(c=>({number:c.number,version:c.version_id,paragraphs:c.paragraphs.length}))??[],
     records:candidate.basis?.records?.length??0,
-    checks:candidate.basis?.checks.map(({question,citations,missingChapter})=>({question,...missingChapter?{missingChapter}:{},locations:citations.map(({chapter,paragraph})=>({chapter,paragraph}))}))??[]
+    checks:candidate.basis?.checks.map(({question,citations,missingChapter,missingChapters,issue})=>({question,...issue?{issue}:{}, ...missingChapter?{missingChapter}:{},...missingChapters?{missingChapters}:{},locations:citations.map(({chapter,paragraph})=>({chapter,paragraph}))}))??[]
+  }
+  const previous=candidate.basis?.previous
+  const selected=previous?.alternatives.find(a=>a.id===previous.selected)
+  if(selected){
+    // Let an author compare the original chapter suggestions after expansion.
+    // Changed questions retain their old references, never credit for a new one.
+    const earlier=previous.checks.flatMap((question,i)=>contract.checks.includes(question)?[]:[{
+      question,locations:(previous.locations??[]).filter(c=>c.check===i+1)
+    }])
+    material.selection={title:selected.title,beats:selected.beats,earlier}
   }
   const reuseSummary=work.resumedPlan?'沿用上次 Main 拆分，按已选方案继续拟卡':'沿用已选规划候选，按原文复核后拟卡'
-  return {key:candidate.reused?'reuse:'+work.planning.messageId:'handoff:'+candidate.task_id,material,at:new Date().toISOString(),role:'coordinator',source:'execution',
-    status:'reported',summary:candidate.reused?reuseSummary:'规划交回 '+outcome.received+' / '+outcome.expected+' 个候选，附 '+outcome.checked+' / '+outcome.checks+' 项原文依据',steps,outcome}
+  return {...work.outline?{outline:work.outline}:{},key:candidate.reused?'reuse:'+work.planning.messageId:'handoff:'+candidate.task_id,material,at:new Date().toISOString(),role:'coordinator',source:'execution',
+    status:'reported',summary:candidate.reused?reuseSummary:(candidate.rechecked?'已重验原规划成员交稿 ':candidate.repaired?'原规划成员修正后交回 ':'规划交回 ')+outcome.received+' / '+outcome.expected+' 个候选，引文定位 '+outcome.checked+' / '+outcome.checks+' 项',steps,outcome}
 }
 
 export function branchOptions(work){
@@ -68,46 +83,52 @@ export function resumePlanning(receipt,board,id,answer){
   if(!row||!task||row.title!==task.title||row.note!==task.note||
      JSON.stringify(row.choices)!==JSON.stringify(task.choices))return
   const selected=row.options.find(o=>o.label===answer)
-  return {taskId:link.taskId,fingerprint:link.fingerprint,question:row.title,optionId:selected?.id,assignment:link.assignment}
+  return {taskId:link.taskId,fingerprint:link.fingerprint,question:row.title,answer,optionId:selected?.id,assignment:link.assignment}
 }
 
-// Only the immediately preceding failed refinement can reuse a saved choice.
-// A custom reply, edited task, intervening turn or newer board invalidates it.
-export function unfinishedChoice({activity,conversationView,board,revision}){
-  const events=activity.filter(e=>e.role==='coordinator')
-  const end=events.findLastIndex(e=>e.ended)
-  if(end<0||events[end].status!=='failed')return
-  const prior=events.findLastIndex(e=>e.ended&&e.status==='waiting')
-  if(prior<0)return
-  const receipt=events.slice(0,prior).findLast(e=>e.key?.startsWith('written:'))
-  const first=events.findIndex((e,i)=>i>prior&&e.ended)
-  const turn=events.slice(prior+1,first)
-  if(receipt?.key!=='written:'+(revision-1)||!turn.some(e=>e.key?.startsWith('plan-failed:')&&e.status==='failed'))return
-  const decisions=receipt.planningLink?.answers??[]
-  if(decisions.length!==1)return
-  const [{id,title}]=decisions
-  const record=conversationView?.answers?.[id]
-  if(!record||record.title!==title||!board.tasks.some(t=>t.id===id&&t.kind==='author_review'&&t.status==='done'))return
-  const seq=i=>Number(events[i].key.split(':').at(-1))
-  if(!(seq(prior)<record.seq&&record.seq<seq(first)))return
-  const resume=resumePlanning(receipt,board,id,record.answer)
-  if(!resume?.optionId)return
-  const cards=resume.assignment.cards??turn.find(e=>e.opening)?.contract?.cards
-  // If Main's own conversion failed before a draft, it already issued a
-  // plan. Only continue that plan across uninterrupted, source-bound attempts.
-  let opening
-  for(let i=first;i<end;){
-    const next=events.findIndex((e,k)=>k>i&&e.ended)
-    const attempt=events.slice(i+1,next)
-    const reuse=attempt.find(e=>e.key?.startsWith('reuse:'))
-    if(events[i].status!=='failed'||reuse?.material?.fingerprint!==resume.fingerprint||
-       attempt.some(e=>e.key?.startsWith('draft:')))return
-    opening??=attempt.find(e=>e.opening&&e.contract?.optionCount===1)
-    if(!opening||opening.contract.deliverables.at(-1)?.kind!=='cards')return
-    i=next
+// Only a server-issued receipt for the immediately preceding failed turn is
+// actionable. A selected label alone can never substitute for a member result.
+export function unfinishedChoice({activity,revision,recovery,board,conversationView}){
+  const end=activity.findLast(e=>e.role==='coordinator'&&e.ended)
+  if(!end)return
+  if(!recovery&&end.status==='failed'){
+    // The provider may reject Main's tool JSON before there is a contract or
+    // a new member. Only retry the exact, still-current author selection.
+    const receipt=activity.findLast(e=>e.key==='written:'+(revision-1))
+    const choices=receipt?.planningLink?.answers
+    if(choices?.length!==1)return
+    const [{id,title}]=choices,record=conversationView?.answers?.[id]
+    if(!record||title!==record.title||!board.tasks.some(t=>t.id===id&&t.kind==='author_review'&&t.status==='done'))return
+    const start=activity.findIndex(e=>e.role==='coordinator'&&e.started&&Number(e.key.split(':').at(-1))<record.seq&&
+      activity.indexOf(e)>activity.indexOf(receipt))
+    if(start<0||record.seq>=Number(end.key.split(':').at(-1)))return
+    const attempt=activity.slice(start+1,activity.indexOf(end))
+    if(!attempt.some(e=>e.key?.startsWith('context:'))||
+      attempt.some(e=>e.opening||e.taskId||e.key?.startsWith('plan-failed:')||e.role!=='coordinator'))return
+    const resume=resumePlanning(receipt,board,id,record.answer)
+    if(resume?.optionId)return {id:'opening:'+id,answer:record.answer,reopen:true,resume,
+      command:'【继续拟卡 '+id+' v'+revision+' #'+end.key.split(':').at(-1)+'】\n按上次选择重新提交执行计划。'}
+    return
   }
-  return {id,answer:record.answer,opening,resume:{...resume,assignment:{...resume.assignment,cards}},
-    command:'【继续拟卡 '+id+' v'+revision+' #'+seq(end)+'】\n沿用已选方向「'+record.answer+'」，'+(opening?'按上次的 Main 拆分继续拟章卡。':'按原任务继续拟章卡。')}
+  if(!recovery||end.key!==recovery.end||revision!==recovery.revision||recovery.exhausted&&!recovery.recheck)return
+  const {id,member,answer,question}=recovery
+  if(question&&answer&&!board.tasks.some(t=>t.title===question&&t.status==='done'&&conversationView?.answers?.[t.id]?.answer===answer))return
+  const action=recovery.recheck?'重验原规划成员已交修正，通过后继续拟卡':member?'让原规划成员继续修正':'沿用已交付的规划继续拟卡'
+  return {id,answer:answer||action,member,...recovery.recheck?{recheck:true}:{},command:'【继续拟卡 '+id+' v'+revision+' #'+end.key.split(':').at(-1)+'】\n'+action+'。'}
+}
+
+export function savedWork(work){
+  const fields=['task','planning','delivery','authorAnswer','plan','contract','batchMode','singleChapter',
+    'outline','candidate','anchors','staged','pending','decisions','edit','conflicts','evidenceReview','review','assessments']
+  return Object.fromEntries(fields.filter(k=>work[k]!==undefined).map(k=>[k,work[k]]))
+}
+export function restoreWork(state,turn,step,messageId){
+  const work={...state.work,turn,step,resumedPlan:state.id,outcomes:[]}
+  work.planning={...work.planning,messageId,...state.repair?{repair:state.repair}:{}}
+  if(work.staged)work.staged.step=-1
+  if(work.pending)work.pending.step=-1
+  if(work.review)work.review.step=-1
+  return work
 }
 
 export function waitingSteps(work){
@@ -137,6 +158,7 @@ export function singleCardBoard(board,number,card){
 // The request is a projection of the same receipt the author sees. Keep DSH's
 // session, controls, history and tool-call identities. No extra summary model.
 export function planningIntegration(options,messages,work,allowed){
+  if(work.review)return reviewRequest(options,work)
   const plan=work.candidate
   let tools=options.tools.filter(t=>allowed.has(t.name))
   let instruction=''
@@ -146,7 +168,22 @@ export function planningIntegration(options,messages,work,allowed){
       work.pending?'请核对刚才返回的候选与作者答复。符合则提交 verification，否则提交修订后的完整 board。':
       '请按本轮依据完成规划，可直接调用 lg_chat_update({revision,board}) 保存完整的工作板。保留已有作者任务及目标。把作者最新答复落实到具体章节。需作者先决定时允许只保存 author_review 待选任务，给出 2—4 个明确 choices，暂不写卡。'
     instruction=' 使用本次回执中的 revision，执行步骤已按成员成果自动推进，勿为逐项打勾重复汇报。'+next
-    if(work.singleChapter){
+    if(work.edit){
+      const edit=editRequest(tools.find(t=>t.name==='lg_chat_update'),work.edit.numbers)
+      tools=[edit.tool]
+      instruction=edit.instruction
+    }else if(work.batchMode){
+      const page=batchRequest(tools.find(t=>t.name==='lg_chat_update'),work)
+      tools=[page.tool]
+      instruction=page.instruction
+    }else if(work.pending&&work.decisions?.length){
+      const tool=tools.find(t=>t.name==='lg_chat_update')
+      const {revision,verification}=tool.parameters.properties
+      const check={...verification,properties:{...verification.properties,candidateId:{type:'string',enum:[work.pending.id]}}}
+      tools=[{...tool,description:'只复核已经过作者选择的候选，不能重写整版。',parameters:{
+        type:'object',properties:{revision,verification:check},required:['revision','verification'],additionalProperties:false}}]
+      instruction='对照作者的选择，只提交 revision 和 verification。章卡已冻结，不要重交。'
+    }else if(work.singleChapter){
       instruction=' 本轮只处理第 '+work.singleChapter+' 章的候选。章号、作者答复及待办由工作板保留。'+(work.pending?
         '单独提交 verification，引用刚拟章卡 note 中的原句核对作者答复与事实边界。如不符，单独重交 card 修订。':
         '只调用 lg_chat_update({revision,card:{plot,summary,title,note}}) 一次。按已选方案给出情节名、情节梗概、章名和具体的章卡。缺失部分只能作为假设，勿冒充已读正文。')
@@ -176,8 +213,46 @@ export function planningIntegration(options,messages,work,allowed){
       })
     }
   }
+  if(plan.basis?.checks?.length&&(work.pending||choiceBeforeCards(work))){
+    const field=work.pending?'verification':'decision'
+    tools=tools.map(t=>t.name==='lg_chat_update'?reviewTool(t,field):t)
+    instruction+=' 同次在 '+field+'.evidenceReview 按 basis.checks 逐题核对引文。每项填 index（从1开始）、verdict（supported 充分、partial 只答一部分、unsupported 无依据）、reason（简述引文能说明或缺少什么）。判 supported 必须另填 passage，逐字摘引该题 citations 的直接原句（2—160字）。若有 direct，仅用其中从 1 开始的引文序号。topicHint 只表示措辞不同，按事件实义判断。同名、同章、规划推测或只回答一半都不算充分。'
+  }
+  if(plan.basis?.previous?.selected){
+    instruction+=' 以 basis.previous 的已选方案为对照，保留其中明确到章的安排。若需调整，复核时在 check 中写明哪些章发生什么变化与原因，不能把调整说成作者已经决定。previous.locations 仅对应原核实项。'
+  }
+  if(work.anchors?.length)instruction+=' originalChapters 是从作者所选原方案提取的逐章约定。逐项落实到章卡事件，不要为匹配而抄写标题。'
+  if(work.anchors?.length&&work.batchMode&&!work.edit&&!work.pending)instruction+=' 若主动改期、更换或取消原安排，必须在本批 batch.changes 说明对应原约定的序号、发生章号、章卡原句和原因，等作者决定。不得将设想写为作者授权。'
+  if(work.decisions?.length)instruction+=' 以 authorDecisions 中作者对具体变更的答复为准。保留原安排表示重拟有偏移的章卡，落实原约定，不得沿用被拒的提议。按此调整继续只允许已确认的变更。'
+  if(work.pending?.comparison?.findings.length)instruction+=' draft.comparison 中有待核对的差异，先检查对应章卡。确有遗漏或改期应优先修订。保留差异时在 check 说明变化与理由，仍需作者决定。'
+  if(work.pending)instruction+=' verification 只核对候选章卡是否遵循作者选择。passage 必须是章卡原句。check 只写简洁的公开核对结论，勿将候选情节说成已读章节中的事实，勿代替原文核实。'
   const progress=work.contract?assessPlanning(work,work.plan):{}
   const result={...plan,...progress}
-  if(work.pending)result.draft={candidateId:work.pending.id,revision:work.pending.revision,chapters:work.pending.changed}
+  if(work.outline)result.outline=work.outline
+  if(work.outline&&plan.sections&&work.decisions?.some(d=>d.answer==='保留原安排'&&d.changes.some(c=>c.outline))){
+    // Keep the member's immutable submission in its own task. A later Main
+    // request has exactly one active segmentation, not two rejected copies
+    // in sections and alternative.beats alongside the author's decision.
+    const {summary,alternatives,...evidence}=plan.artifact
+    result.sections=undefined
+    result.artifact={...evidence,alternatives:alternatives.map(({beats,...identity})=>identity)}
+    instruction+=' 唯一有效分段是 outline。authorDecisions 中保留原安排所列 proposal 为已否决的对照，按对应原约定 expected 拟卡。已决定的保留不必再次申报变更。'
+  }
+  if(work.decisions?.length)result.authorDecisions=work.decisions.map(({answer,changes})=>({answer,changes}))
+  if(work.anchors?.length)result.originalChapters=work.anchors
+  if(work.decisions?.some(d=>d.changes.some(c=>c.kind==='continuity')))instruction+=' 跨章衔接中，保留原安排表示保留早章承诺，只调整后章行动或补足缺失的过渡。按此调整继续表示当前两段已核对，不要重报原问题。'
+  if(work.edit){
+    result.repairChapters=work.edit.numbers
+    if(work.edit.board)result.repairDraft=work.edit.board.beats.flatMap(b=>b.chapters)
+  }
+  if(work.staged&&!work.pending)result.staged={count:work.staged.rows.length,chapters:work.staged.rows}
+  if(work.pending){
+    const {id,revision,changed,board}=work.pending
+    result.draft={candidateId:id,revision,chapters:changed}
+    if(work.pending.comparison)result.draft.comparison=work.pending.comparison
+    if(work.batchMode)result.draft.plots=board.beats.map(({title,note,chapters})=>({
+      title,note,from:chapters[0].number,to:chapters.at(-1).number
+    }))
+  }
   return {...options,tools,messages:withPlanningResult(messages,result,instruction),purpose:'lg-chat-plan-integration'}
 }

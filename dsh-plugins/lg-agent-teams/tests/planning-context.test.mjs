@@ -110,7 +110,7 @@ test('contracted planner may return an observable shortage but cannot forge quot
 
 test('one question can require several distinct passages without inflating question coverage',t=>{
   const s=fixture(t).source()
-  s.plan.contract.checks.push('还有没有旁观者？')
+  s.plan.contract.checks.push('旧船是否在雾里？')
   const a={id:'a',title:'晨雾',premise:'旧船没有离岸',beats:['守卫追向船头'],tradeoffs:['慢一拍']}
   const plan={summary:'一条路线',alternatives:[a],open_questions:[],constraints:[]}
   const one={check:1,chapter:94,paragraph:1,quote:'旧船在雾里'}
@@ -129,10 +129,44 @@ test('one question can require several distinct passages without inflating quest
     assert.deepEqual(planningBasis(s,indirect).checks[0],{question:q,citations:[one],missingChapter:98})
     assert.equal(planningMetrics(s,checked).checked,1)
   }
+  for(const q of ['94、98章中有哪些变化？','第94章、第九十八章的原文里有什么？','94章开头和98章结束时有什么差别？']){
+    s.plan.contract.checks[0]=q
+    const misplaced=validate([one,{...two,check:2}])
+    assert.equal(planningMetrics(s,misplaced).checked,1)
+    assert.equal(planningBasis(s,misplaced).checks[0].missingChapter,98)
+    assert.equal(planningMetrics(s,validate([one,two,{...two,check:2}])).checked,2)
+  }
+  s.plan.contract.checks[0]='94、95、98章中有哪些变化？'
+  assert.deepEqual(planningBasis(s,validate([one])).checks[0].missingChapters,[95,98])
+  s.plan.contract.checks[0]='第94—98章中有什么线索？'
+  assert.equal(planningMetrics(s,validate([one])).checked,1)
   s.plan.contract.checks[0]='第20章之后旧船如何移动？'
   assert.equal(planningMetrics(s,validate([one])).checked,1)
   assert.throws(()=>validate([one,one]),/重复/)
   assert.throws(()=>validate([one,{...two,chapter:101}]),/引文/)
   assert.throws(()=>validate([one,{...two,quote:'编造'}]),/引文/)
   assert.throws(()=>validate(['旧','船','在','雾','里'].map(quote=>({...one,quote}))),/过多/)
+})
+
+test('an authentic quote is not proof of a different passage or subject',t=>{
+  const s=fixture(t).source()
+  const paragraphs=Array.from({length:40},(_,i)=>i===39?'天上有只白鸟。':'港口停着旧船。')
+  s.chapters.find(c=>c.number===98).paragraphs=paragraphs
+  const check=(q,n)=>{
+    s.plan.contract.checks=[q]
+    const result={evidence:[{check:1,chapter:98,paragraph:n,quote:paragraphs[n-1]}],alternatives:[]}
+    const [row]=planningBasis(s,result).checks
+    assert.deepEqual(row.citations,result.evidence)
+    assert.equal(planningMetrics(s,result).checked,row.issue||row.missingChapter?0:1)
+    return row
+  }
+  assert.match(check('第98章末旧船停在哪里？',14).issue,/章末/)
+  assert.match(check('第九十八章的结尾旧船停在哪里？',40).topicHint,/核对原意/)
+  assert.match(check('98章开头写了什么？',38).issue,/章首/)
+  assert.match(check('谁见到旁观者？',10).topicHint,/核对原意/)
+  assert.match(check('第98章收束的疑问',10).issue,/章末/)
+  assert.equal(check('第98章中是否明确了双方关系或矛盾？',24).issue,undefined)
+  assert.equal(check('第98章末白鸟飞到哪里？',40).issue,undefined)
+  assert.equal(check('第95章白鸟飞到哪里？',40).missingChapter,95)
+  assert.equal(check('第98章旧船停在哪里？',10).issue,undefined)
 })

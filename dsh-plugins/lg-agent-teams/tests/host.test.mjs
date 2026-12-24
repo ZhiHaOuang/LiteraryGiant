@@ -12,6 +12,7 @@ const {default:AgentLoop} = await native('dsh-agent-loop')
 const {default:SubagentRuntime} = await native('dsh-subagent')
 const Spawn = await native('dsh-subagent-spawn-in-process')
 const Persistence = await native('dsh-session-persistence-jsonl')
+const {default:SessionQuery}=await native('dsh-session-query')
 import * as plugin from '../index.js'
 import * as presets from '../presets/index.js'
 import * as chatPlugin from '../../lg-chat/index.js'
@@ -98,8 +99,17 @@ async function harness(t,mode='team',limit=100,selected,budgetMode='limited',pro
     const step=stages.get(task.id)??0;stages.set(task.id,step+1)
     if(mode==='progress'&&step===0)response=chunks('lg_chat_progress',{summary:'正在核对本场人物认知'},'progress-'+requests.length)
     else if(step===(mode==='progress'?1:0))response=chunks('lg_team_context',{},'c'+requests.length)
+    else if(task.trial?.step==='write'||task.trial?.step==='revise')response=chunks('lg_writing_submit',{
+     ...writing,text:task.trial.step==='write'?'她停在桥头。\r\n\r\n她很难过。\r\n雨还没停。':'门缝渗进一线水。',checks:['自检无误']},'dw'+requests.length)
+    else if(task.trial?.step==='review'){
+     const prior=ctx.literaryTeams.store.task(task.trial.draft)
+     response=chunks('lg_analysis_submit',{summary:'校对完毕',unknowns:[],findings:prior.trial.step==='write'?
+       [{claim:'情绪直说，改成一个可见动作',kind:'inference',category:'style',evidence:[{candidate_task_id:prior.id,paragraph:2,quote:'她很难过。'}]}]:[]},'dr'+requests.length)
+    }
     else if(mode==='plan-empty')response=answer('尚未提交')
-    else if(assignment&&task.role==='planning')response=chunks('lg_planning_submit',assignment.response,'c'+requests.length)
+    else if(options.purpose==='lg-team-refinement')response=answer(typeof assignment.refinement==='function'?assignment.refinement(options,step):assignment.refinement)
+    else if(assignment?.rejectOnce&&task.role==='planning'&&step===1)response=answer('尚未提交')
+    else if(assignment&&task.role==='planning')response=chunks('lg_planning_submit',typeof assignment.response==='function'?assignment.response(step):assignment.response,'c'+requests.length)
     else if(task.role==='planning'&&task.option_count>1){
      const alternatives=Array.from({length:task.option_count},(_,i)=>({...planning.alternatives[0],id:'a'+i,title:'方案'+i}))
      response=chunks('lg_planning_submit',{...planning,alternatives},'c'+requests.length)
@@ -136,7 +146,9 @@ async function harness(t,mode='team',limit=100,selected,budgetMode='limited',pro
     // The fixture Main never requests delegation. It can only use an actual returned candidate.
     const report=JSON.stringify(options.messages).includes(planning.alternatives[0].premise)
     if(options.purpose==='lg-chat-opening-plan'){
-     response=chunks('lg_chat_progress',{summary:'先核对试探，再整理章节卡。',titles:['推演门口的线索','把结果写入章节卡'],delivery:'chapter_plan',...assignment?.opening},'opening-'+requests.length)
+     if(assignment?.rejectOpening){assignment.rejectOpening=false;throw Error('MALFORMED_RESPONSE')}
+     if(!options.tools?.length)response=answer('概括|等雨停再过桥。\n核实|原题核实城门状态\n分段|按桥头和城里两个地点细化情节\n拟卡|逐章核对第3—32章\n交稿')
+     else response=chunks('lg_chat_progress',{summary:'先核对试探，再整理章节卡。',titles:['推演门口的线索','把结果写入章节卡'],delivery:'chapter_plan',...assignment?.opening},'opening-'+requests.length)
     }else if(assignment?.integrate)response=chunks('lg_chat_update',assignment.integrate({state:ctx.literaryChat.read('main'),results}),'apply-'+requests.length)
     else if(!report)response=answer('Main 没有收到规划')
     else{
@@ -406,6 +418,88 @@ test('native main and members publish work progress before candidate completion'
  await chat.dispose()
 })
 
+test('trial: author can acknowledge a future chapter without publishing or inventing a document',async t=>{
+ const h=await harness(t,'blank',16,'standard','limited',true)
+ await h.ctx.plugin(chatPlugin)
+ const chat=h.ctx.literaryChat,trials=h.ctx.literaryTeams.trials
+ const board={...chat.read('main').board,mode:'planning',beats:[{id:'gate',title:'试探',status:'current',chapters:[
+   {id:'later',number:101,note:'用水迹暗示有人。',status:'current',title:'桥头'}]}]}
+ chat.update('main',0,board,'author')
+ const reply=await ask(h,'按第101章章卡试写并独立审读。【工作板 v1】')
+ const trial=trials.panel('main')
+ assert.match(reply,/第 101 章试稿/)
+ assert.equal(trial.status,'waiting')
+ assert.equal(trial.hasTarget,false)
+ const qty=h.requests.length
+ assert.throws(()=>trials.save('main',trial.id,1),/不符/)
+ assert.throws(()=>trials.retain('other',trial.id,1),/会话/)
+ const kept=trials.retain('main',trial.id,1)
+ assert.equal(kept.changesManuscript,false)
+ assert.deepEqual(trials.retain('main',trial.id,1),kept)
+ assert.equal(trials.panel('main').status,'retained')
+ assert.equal(trials.panel('main').text,trial.text)
+ assert.equal(h.requests.length,qty)
+ assert.equal(h.db.prepare('select count(*) as n from document_versions').get().n,2)
+})
+
+for(const preset of ['lg','standard'])test(preset+' trial: write, review independently, repair one paragraph and recheck in separate native sessions',async t=>{
+ const h=await harness(t,'blank',22,preset,'limited',true)
+ await h.ctx.plugin(chatPlugin)
+ const chat=h.ctx.literaryChat,teams=h.ctx.literaryTeams
+ const board={...chat.read('main').board,mode:'planning',beats:[{id:'gate',title:'试探',status:'current',chapters:[
+  {id:'two',number:2,note:'用水迹暗示有人。',status:'current',title:'桥头'},
+  {id:'three',number:3,note:'不应读取这张卡',status:'planned',title:'秘密'}]}]}
+ chat.update('main',0,board,'author')
+ const reply=await ask(h,'按第2章章卡试写并独立审读，参考第1章。【工作板 v1】')
+ assert.match(reply,/独立审读/,reply)
+ const before=teams.trials.panel('main')
+ assert.equal(before.status,'waiting')
+ assert.equal(before.findings[0].paragraph,2)
+ assert.ok(reply.includes(before.text))
+ const tasks=teams.store.tasks('main')
+ assert.deepEqual(tasks.map(t=>[t.role,t.trial.step]),[['analysis','evidence'],['writing','write'],['analysis','review']])
+ const context=task=>h.results.find(r=>r.name==='lg_team_context'&&r.session===task.child).value
+ assert.deepEqual(context(tasks[1]).inputs.map(v=>v.id),[tasks[0].id])
+ assert.deepEqual(context(tasks[2]).inputs[0].artifact,{text:before.text})
+ assert.doesNotMatch(JSON.stringify(tasks.map(context)),/不应读取这张卡|未来秘密|自检无误/)
+ assert.equal(teams.trials.panel('someone'),undefined)
+ assert.throws(()=>teams.trials.save('someone',before.id,1),/会话/)
+ const command=before.findings[0].command
+ const revised=await ask(h,command)
+ const after=teams.trials.panel('main')
+ assert.match(revised,/门缝渗进一线水。/,revised)
+ assert.equal(after.text,before.text.replace('她很难过。','门缝渗进一线水。'))
+ assert.deepEqual(after.findings,[])
+ assert.equal(new Set(teams.store.tasks('main').map(t=>t.child)).size,5)
+ assert.equal(teams.store.tasks('main').at(-1).inputs[0],teams.store.tasks('main').at(-2).id)
+ const qty=h.requests.length
+ const compare=answer=>teams.trials.compare('main',after.id,answer)
+ const pair=compare()
+ assert.equal(pair.revised,undefined)
+ assert.deepEqual(compare(),pair)
+ assert.deepEqual(new Set(pair.texts),new Set([before.text,after.text]))
+ const response={key:pair.key,choice:'equal',use:'minor',reason:'合成场景仅测试评阅记录。'}
+ assert.throws(()=>compare({...response,key:'old'}),/本次选择/)
+ assert.throws(()=>compare({...response,reason:''}),/理由/)
+ const rating=compare(response)
+ assert.equal(pair.texts[rating.revised==='A'?0:1],after.text)
+ assert.deepEqual(compare(response),rating)
+ assert.throws(()=>compare({...response,choice:'A'}),/已评阅/)
+ assert.equal(teams.trials.panel('main').rated,true)
+ assert.equal(h.requests.length,qty)
+ assert.match(await ask(h,command),/最新一次审读/)
+ assert.equal(h.requests.length,qty)
+ assert.throws(()=>teams.trials.save('main',before.id,1),/最新/)
+ chat.update('main',1,{...board,goal:'作者改变安排'},'author')
+ assert.throws(()=>teams.trials.save('main',after.id,2),/最新/)
+ assert.throws(()=>teams.trials.save('main',after.id,1),/变化/)
+ assert.throws(()=>compare(),/变化/)
+ assert.match(await ask(h,'按第2章章卡试写并独立审读。【工作板 v1】'),/当前工作板版本/)
+ assert.match(await ask(h,'按第2章章卡试写并独立审读，参考第2章。'),/早于目标章/)
+ assert.equal(h.requests.length,qty)
+ assert.equal(h.db.prepare('select count(*) as n from document_versions').get().n,2)
+})
+
 async function ask(h,text){
  h.handle.agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text}]}))
  await h.handle.agent.whenIdle()
@@ -477,12 +571,20 @@ test('the native route carries a fresh Main contract into the child before it st
 
 
 for(const [route,name] of [
+ ['expand','Main can expand the verified choice directly, with the original evidence and no second member'],
+ ['new-check','a new check overrides a request to expand, and reaches a second planning member'],
+ ['opening','a malformed post-choice opening retains the selected scope and still dispatches a planner on author retry'],
  ['normal','native two-turn route: Main can ask first, then carry the exact chosen branch and verify the changed text'],
- ['recover','an explicit continuation after failed refinement reuses just the chosen branch, with no phantom delegation'],
+ ['recover','an explicit continuation returns to the failed child with the original contract, not to a Main-only expansion'],
  ['malformed','a malformed conversion resumes the actual opening and verifies a single card on explicit retry'],
+ ['long','the selected member returns chapter ranges without retyping JSON or the chosen proposal'],
+ ['remap','one member repairs excessive references and out-of-range notes without repeating its outline'],
+ ['correction','a sealed invalid submission is corrected by the same child, locking the accepted sections'],
+ ['multi','an explicit long repair retains the same assignment and only writes after all 30 cards are checked'],
  ['changed','a changed manuscript blocks continuation even when the old choice and working board still match']
 ])test(name,async t=>{
- const recover=route!=='normal'
+ const direct=route==='expand'||route==='new-check'
+ const recover=['recover','malformed','multi','changed'].includes(route),multi=['multi','long','correction','remap','opening'].includes(route)
  const evidence=[{check:1,chapter:1,paragraph:1,quote:'城门已经关闭'}]
  const other={id:'b',title:'等过第3章的雨',premise:'主角避开门口绕到桥头',beats:['桥头等人'],tradeoffs:['晚一步']}
  const assignment={
@@ -491,11 +593,38 @@ for(const [route,name] of [
    response:{...planning,evidence,alternatives:[planning.alternatives[0],other]},
    integrate:({state})=>({revision:state.revision,decision:{title:'走哪条线？',note:'等雨会晚一步。'}})
  }
+ const outline=[{from:3,to:10,title:'桥头',summary:'等人'},{from:11,to:32,title:'进城',summary:'躲雨'}]
+ if(route==='opening')other.beats=['第3—10章：她在桥头等到雨停','第11—32章：她在桥头等到雨停']
+ if(multi){
+   assignment.opening.titles[3]=recover?'写入第3—32章卡':'按所选方向拟卡'
+   assignment.refinement=['摘要|在桥上等雨停','情节|3-10|桥头|等人','情节|11-32|进城|躲雨','依据|1|1|1',recover?'':'交稿'].join('\n')
+ }
+ if(route==='remap'){
+   const draft=assignment.refinement.replace('交稿',[
+     '依据|1|1|1|城门','依据|1|1|1|已经','依据|1|1|1|关闭','依据|1|1|3',
+     '待核|1|来人身份','待核|2|开门时刻','交稿'
+   ].join('\n'))
+   assignment.refinement=(opts,step)=>{
+     if(step===1)return draft
+     const data=JSON.parse(opts.messages[0].content[0].text)
+     assert.equal(data.source,undefined)
+     assert.deepEqual(data.notes,['来人身份','开门时刻'])
+     assert.deepEqual(data.choices.map(c=>[c.check,c.passages.length]),[[1,5]])
+     return '选引|1\n归类|0,1'
+   }
+ }
+ if(route==='correction'){
+   const good=assignment.refinement
+   assignment.refinement=(opts,step)=>{
+     if(step===1)return good.replace('交稿','依据|1|1|1\n'.repeat(4)+'交稿')
+     const {repair}=JSON.parse(opts.messages[0].content[0].text)
+     assert.deepEqual(repair.only,[1])
+     assert.match(repair.reason,/最多 4|至多 4/)
+     return '依据|1|1|1\n交稿'
+   }
+ }
  const h=await harness(t,'auto-plan',18,'standard','limited',true,null,assignment)
- if(!h.ctx.get('sessionQuery'))h.ctx.provide('sessionQuery',{observeSession:()=>{
-   const events=h.handle.agent.session.snapshotEvents()
-   return {header:h.handle.agent.session.header,cursor:events.length-1,inheritedEventCount:0,events,[Symbol.dispose](){}}
- }})
+ if(!h.ctx.get('sessionQuery'))await h.ctx.plugin(SessionQuery)
  await h.ctx.plugin(chatPlugin)
  h.db.exec("UPDATE documents SET sequence=3 WHERE id=2; INSERT INTO documents VALUES(9,'chapter','draft',2,9,'第二章'); INSERT INTO document_versions VALUES(9,9,'')")
  h.db.prepare('UPDATE document_versions SET content=? WHERE id=1').run('城门已经关闭。\n'+'夜雨。'.repeat(250)+'\n第三段留给巡夜人。')
@@ -526,17 +655,76 @@ for(const [route,name] of [
  assert.deepEqual(req.tools[0].parameters.required,['revision','decision'])
  const note='她在桥头等到雨停。'+(route==='malformed'?'等'.repeat(1242)+'回头':'')
  let malformed=route==='malformed',retryCommand
- if(!recover)assignment.response={...planning,evidence,alternatives:[{...other,beats:[note]}]}
+ if(recover&&!multi)assignment.rejectOnce=true
+ assignment.response={...planning,evidence,alternatives:[{...other,beats:[note]}]}
  assignment.opening={titles:['按作者的决定改为等雨','写入第3章卡'],
    contract:{stepKinds:['outline','cards'],optionCount:1,checks:['城门是否开着']}}
+ if(route==='long'||route==='correction'||route==='remap'){
+   assert.equal(reports[0].contract.cards,undefined)
+   assignment.opening.titles[1]='整理所选路线章卡'
+   assignment.opening.contract.cardRange={from:3,to:32}
+ }
+ if(route==='opening'){
+   assignment.rejectOpening=true
+   assignment.opening={titles:['细化桥头走向','交回完整章卡']}
+ }
+ if(direct)assignment.opening.contract.selection='expand'
+ if(route==='new-check')assignment.opening.contract.checks.push('巡夜人在哪里')
  assignment.integrate=({state,results})=>{
    const draft=results.findLast(r=>r.value?.candidateId)?.value
    if(draft)return {revision:state.revision,verification:{candidateId:draft.candidateId,chapter:3,passage:'桥头等到雨停',check:'没有去门口。'}}
+   if(multi){
+     assert.equal(state.revision,2)
+     assert.equal(state.board.beats.length,0)
+     assert.ok(state.members.at(-1).status==='completed')
+     const from=results.findLast(r=>r.value?.next?.from)?.value.next.from??3
+     return {revision:state.revision,batch:{from,chapters:Array.from({length:6},(_,i)=>({
+       title:'等雨'+(from+i),note
+     }))}}
+   }
    if(malformed){malformed=false;throw Error('MALFORMED_RESPONSE')}
    return {revision:state.revision,card:{plot:'桥头',summary:'避开门口。',title:'等雨',note}}
  }
  let second=await ask(h,'【作者答复 '+item.id+'】\n'+item.title+'\n决定：'+other.title)
+ if(route==='opening'){
+   const waiting=h.ctx.literaryChat.read('main')
+   assert.equal(waiting.members.length,1)
+   assert.equal(waiting.board.beats.length,0)
+   const action=unfinishedChoice(waiting)
+   assert.equal(action?.reopen,true)
+   assert.equal(action?.answer,other.title)
+   assert.equal(unfinishedChoice({...waiting,revision:3}),undefined)
+   const count=h.requests.length
+   second=await ask(h,action.command)
+   assert.equal(h.requests[count].purpose,'lg-chat-opening-plan')
+   assert.deepEqual(h.requests[count].tools,[])
+   assert.equal(h.ctx.literaryChat.read('main').activity.findLast(e=>e.opening).format,'main-public-lines')
+   assert.ok(h.requests[count].system.includes('第 3—32 章'))
+   assert.notEqual(h.requests[count+1].sessionId,'main')
+ }
  const memberInputs=h.results.filter(r=>r.name==='lg_team_context').map(job=>h.requests.find(r=>r.sessionId===job.session))
+ if(direct){
+   const openings=h.requests.filter(r=>r.purpose==='lg-chat-opening-plan')
+   assert.equal(openings[0].tools[0].parameters.properties.contract.properties.selection,undefined)
+   assert.deepEqual(openings[1].tools[0].parameters.properties.contract.properties.selection.enum,['expand','refine'])
+   assert.ok(JSON.stringify(openings[1].messages).includes(other.premise))
+   const last=h.ctx.literaryChat.read('main')
+   assert.equal(last.revision,3,second)
+   assert.equal(last.activity.findLast(e=>e.opening).contract.selection,route==='expand'?'expand':'refine')
+   assert.equal(last.board.beats[0].chapters[0].note,note)
+   assert.equal(last.board.tasks[0].status,'done')
+   assert.ok(last.activity.some(e=>e.key==='verified:3'))
+   assert.ok(second.includes('工作板 v3')&&second.includes(note))
+   if(route==='expand'){
+     assert.equal(memberInputs.length,1)
+     assert.equal(last.members.length,1)
+     const reused=last.activity.find(e=>e.key.startsWith('reuse:'))
+     assert.deepEqual(reused.material.selection,{title:other.title,beats:other.beats,earlier:[]})
+     assert.equal(reused.outcome.checked,1)
+     assert.equal(reused.outcome.expected,1)
+     return
+   }
+ }
  assert.equal(memberInputs.length,2)
  for(const [i,request] of memberInputs.entries()){
    const params=request.tools.find(t=>t.name==='lg_planning_submit').parameters.properties
@@ -551,16 +739,45 @@ for(const [route,name] of [
  const selected=h.results.filter(r=>r.name==='lg_team_context')[1]?.value.source
  assert.equal(selected?.plan.authorAnswer,other.title,second)
  assert.equal(selected.plan.previous.selected,other.id)
+ assert.deepEqual(selected.plan.previous.locations,[{check:1,chapter:1,paragraph:1}])
+ if(route==='new-check')assert.deepEqual(selected.plan.contract.checks,['城门是否开着','巡夜人在哪里'])
  assert.deepEqual(selected.plan.previous.alternatives,[other])
  assert.equal(selected.plan.previous.brief,'规划第2章之后的内容')
  assert.deepEqual(selected.chapters,memberSource.chapters,'chapter number in a label must not expand scope')
  assert.equal(selected.plan.revision,2)
  assert.ok(!JSON.stringify(h.requests).includes('守卫是她父亲'))
+ if(multi){
+   assert.deepEqual(selected.plan.contract.cards,{from:3,to:32,total:30})
+   const meter=h.ctx.literaryTeams.store.requestSnapshot('main')
+   assert.equal(meter.budget.used,h.requests.length)
+   const attempts=recover?3:route==='correction'||route==='remap'?2:1
+   assert.equal(meter.conversation.by_role.planning,3+attempts)
+   const compact=h.requests.filter(r=>r.purpose==='lg-team-refinement')
+   assert.equal(compact.length,attempts)
+   assert.ok(compact.every(r=>r.sessionId===compact[0].sessionId))
+   assert.equal(compact[0].tools?.length??0,0)
+   assert.deepEqual(JSON.parse(compact[0].messages[0].content[0].text).source,selected)
+   assert.equal(h.requests.filter(r=>r.sessionId===compact[0].sessionId).length,attempts+1)
+   if(!recover){
+     const latest=h.ctx.literaryTeams.store.taskForChild(compact[0].sessionId)
+     assert.equal(latest.status,'completed',JSON.stringify({second,error:latest.error,correction:latest.correction}))
+     assert.deepEqual(latest.sections,outline)
+     assert.equal(latest.artifact.alternatives[0].id,other.id)
+     if(route==='remap'){
+       assert.equal(latest.rejections,1)
+       assert.deepEqual(latest.artifact.open_questions,['来人身份','第 1 项 · 开门时刻'])
+       assert.equal(JSON.parse(compact[1].messages[0].content[0].text).task_id,latest.id)
+     }
+     assert.deepEqual(latest.artifact.evidence,[{...evidence[0],quote:'城门已经关闭。'}])
+   }
+ }
  if(recover){
    const failed=h.ctx.literaryChat.read('main')
    assert.equal(failed.revision,2)
    assert.equal(failed.board.beats.length,0)
-   assert.match(second,/最多 6 次请求/)
+   assert.match(second,/已保留原任务/)
+   const task=failed.members.at(-1)
+   assert.equal(task.status,'failed')
    const retry=unfinishedChoice(failed)
    assert.equal(retry?.answer,other.title)
    assert.equal(unfinishedChoice({...failed,revision:3}),undefined)
@@ -574,15 +791,30 @@ for(const [route,name] of [
      assert.equal(h.results.filter(r=>r.name==='lg_team_context').length,2)
      return
    }
+   if(multi)assignment.refinement+='交稿'
    assignment.opening.contract.checks=['核对新问题','城门是否开着']
+   const callCount=h.requests.length
    retryCommand=retry.command
    second=await ask(h,retryCommand)
+   const resumedRequest=h.requests[callCount]
+   assert.equal(resumedRequest?.sessionId,task.child,second)
+   if(multi){
+     const receipt=JSON.parse(resumedRequest.messages[0].content[0].text)
+     assert.equal(receipt.task_id,task.id)
+     assert.deepEqual(receipt.source,selected)
+     assert.equal(resumedRequest.purpose,'lg-team-refinement')
+   }else assert.ok(JSON.stringify(resumedRequest.messages).includes('继续原任务 '+task.id))
+   const repaired=h.ctx.literaryTeams.store.task(task.id)
+   assert.equal(repaired.status,'completed',second)
+   assert.equal(repaired.child,task.child)
+   assert.equal(repaired.continuations,1)
+   assert.equal(h.ctx.literaryTeams.store.tasks('main').length,2)
    if(route==='malformed'){
      const interrupted=h.ctx.literaryChat.read('main')
      assert.equal(interrupted.revision,2)
      assert.equal(interrupted.board.beats.length,0)
      const resume=unfinishedChoice(interrupted)
-     assert.equal(resume?.opening?.key,interrupted.activity.findLast(e=>e.opening).key)
+     assert.equal(resume?.member,false)
      assert.notEqual(resume.command,retryCommand)
      retryCommand=resume.command
      const count=h.requests.length
@@ -594,14 +826,25 @@ for(const [route,name] of [
    const call=h.requests.findLast(r=>r.purpose==='lg-chat-plan-integration')
    const message=call.messages.at(-1).content[0].text
    const restored=JSON.parse(message.slice(message.indexOf('\n')+1))
-   assert.equal(restored.reused,true)
+   assert.equal(restored.repaired,true)
+   assert.equal(restored.task_id,task.id)
+   assert.deepEqual(restored.contract,selected.plan.contract)
    const verification=call.tools[0].parameters.properties.verification
    assert.deepEqual(verification.properties.candidateId.enum,[restored.draft.candidateId])
-   assert.deepEqual(verification.properties.chapter.enum,[3])
+   if(multi){
+     assert.deepEqual(restored.draft.plots,[
+       {title:'桥头',note:'等人',from:3,to:10},{title:'进城',note:'躲雨',from:11,to:32}
+     ])
+     assert.equal(restored.draft.chapters.length,30)
+     assert.deepEqual(restored.draft.chapters.map(c=>c.number),Array.from({length:30},(_,i)=>i+3))
+     assert.equal(verification.properties.chapter.maximum,32)
+   }else assert.deepEqual(verification.properties.chapter.enum,[3])
    assert.equal(restored.draft.chapters[0].note,note)
-   assert.deepEqual(restored.artifact.alternatives,[other])
-   assert.equal(restored.basis.checks[0].citations.length,0)
-   assert.equal(restored.basis.checks[1].citations[0].check,2)
+   assert.deepEqual(restored.artifact.alternatives,repaired.artifact.alternatives)
+   assert.deepEqual(restored.basis.previous.alternatives,[other])
+   assert.deepEqual(restored.basis.previous.locations,[{check:1,chapter:1,paragraph:1}])
+   assert.equal(restored.basis.checks.length,1)
+   assert.equal(restored.basis.checks[0].citations[0].check,1)
    assert.equal(h.results.filter(r=>r.name==='lg_team_context').length,2)
    assert.deepEqual(call.tools.map(t=>t.name),['lg_chat_update'])
  }
@@ -610,11 +853,22 @@ for(const [route,name] of [
  assert.equal(unfinishedChoice(saved),undefined)
  assert.equal(saved.board.tasks[0].status,'done')
  assert.equal(saved.board.beats[0].chapters[0].note,note)
+ if(multi){
+   assert.deepEqual(saved.board.beats.map(b=>b.chapters.length),[8,22])
+   const pages=saved.activity.filter(e=>e.key.startsWith('batch:'))
+   assert.deepEqual(pages.map(r=>r.outcome.drafted),[6,12,18,24])
+   assert.deepEqual(saved.activity.find(e=>e.outline)?.outline,outline)
+   assert.ok(pages.every(r=>r.steps.find((_,i)=>r.outcome.kinds[i]==='outline')?.status==='done'))
+   assert.equal(saved.activity.findLast(e=>e.steps).steps.at(-2).status,'done')
+   assert.ok(pages.every(r=>r.outcome.changedCards===0&&r.steps.at(-1).status==='running'))
+   assert.equal(saved.activity.findLast(e=>e.steps).outcome.changedCards,30)
+   assert.ok(second.includes('第 32 章'))
+ }
  assert.ok(second.includes(note)&&second.includes('工作板 v3')&&second.includes(other.title))
  const draft=saved.activity.find(e=>e.key.startsWith('draft:'))
  assert.equal(draft.steps.at(-1).status,'running')
  assert.equal(draft.outcome.changedCards,0)
- assert.ok(saved.activity.some(e=>e.key==='verified:3'))
+ assert.deepEqual(saved.activity.find(e=>e.key==='verified:3')?.review,{chapter:3,passage:'桥头等到雨停',check:'没有去门口。'})
  assert.equal(saved.activity.findLast(e=>e.steps).outcome.status,'missing')
  assert.equal(h.results.filter(r=>r.isError&&!(recover&&r.name==='lg_planning_submit')).length,0)
  if(recover){
@@ -626,6 +880,37 @@ for(const [route,name] of [
  }
 })
 
+test('citation repair binds only erroneous checks in the original member and keeps both plots intact',async t=>{
+ const contract={optionCount:2,stepKinds:['evidence','options','choice','cards'],checks:['守卫的位置','她是否确定']}
+ const a={check:1,chapter:1,paragraph:1,quote:'守卫仍在桥上'},b={check:2,chapter:1,paragraph:1,quote:'她以为'}
+ const initial={...planning,alternatives:[...planning.alternatives,{...planning.alternatives[0],id:'b',title:'另一条路',beats:['过桥前折返']}],
+   evidence:[a,...Array(5).fill(b)]}
+ const h=await harness(t,'auto-plan',15,'standard','limited',true,null,{
+   opening:{titles:['查证守卫位置','比较两条路线','请作者选择','整理第3章卡'],contract},response:step=>step===1?initial:step===2?{evidence:[a]}:{evidence:[b]},
+   integrate:()=>({revision:0,decision:{title:'要过桥吗？',note:'选择方向'}})
+ })
+ await h.ctx.plugin(chatPlugin)
+ const answer=await ask(h,'参考第1章的正文，规划第三章')
+ const tasks=h.ctx.literaryTeams.store.tasks('main')
+ assert.equal(tasks.length,1,answer)
+ const [member]=tasks
+ const attempts=h.results.filter(r=>r.name==='lg_planning_submit')
+ assert.equal(attempts.length,3,answer)
+ assert.equal(attempts.every(r=>r.session===member.child),true)
+ assert.match(attempts[0].content[0].text,/只提交第 2 题/)
+ assert.doesNotMatch(attempts[0].content[0].text,/重交完整/)
+ assert.ok(attempts[1].isError)
+ assert.equal(member.status,'completed',answer)
+ assert.equal(member.evidenceDraft,undefined)
+ assert.deepEqual(member.artifact,{...initial,evidence:[a,b]})
+ const calls=h.requests.filter(r=>r.sessionId===member.child)
+ for(const call of calls.slice(-2)){
+   const tool=call.tools.find(t=>t.name==='lg_planning_submit')
+   assert.deepEqual(Object.keys(tool.parameters.properties),['evidence'])
+   assert.deepEqual(tool.parameters.properties.evidence.items.properties.check.enum,[2])
+ }
+ assert.ok(h.ctx.tools.get('lg_planning_submit').parameters.properties.alternatives)
+})
 test('a rejected planning member receives joint diagnostics, and its safe reason survives the per-member stop',async t=>{
  const contract={optionCount:1,stepKinds:['evidence','cards'],checks:['城门的状态']}
  const wrong={...planning,alternatives:[planning.alternatives[0],{id:'two',title:'另一条路',premise:'不同',beats:['场景']}],
@@ -644,7 +929,10 @@ test('a rejected planning member receives joint diagnostics, and its safe reason
  const panel=h.ctx.literaryChat.read('main')
  assert.equal(panel.revision,0)
  assert.equal(panel.members[0].status,'failed')
+ assert.equal(unfinishedChoice(panel),undefined)
+ assert.equal(panel.recovery.exhausted,true)
  assert.equal(panel.activity.findLast(e=>e.steps).outcome.status,'failed')
+ assert.equal(h.handle.agent.session.snapshotEvents().findLast(e=>e.type==='turn/end').data.reason.kind,'error')
 })
 
 test('tasks-only board save is legal for actionable author review without manufactured chapter progress',async t=>{

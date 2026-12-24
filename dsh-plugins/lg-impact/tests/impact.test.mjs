@@ -41,6 +41,16 @@ test('document-only timeline and foreshadowing links stay separate from version-
   assert.throws(()=>s.inspect(1,6),/不属于/)
   assert.throws(()=>s.inspect(1,0),/编号/)
 })
+test('trial handoffs identify the exact reference chapter and reject a receipt from a different target',()=>{
+  const s=setup()
+  const sources=[{document_id:3,version_id:3}]
+  const save=document=>s.write(db=>metadata(db,8,{generation:{teamTrial:{document,sources}}}))
+  save(1)
+  assert.deepEqual(s.inspect(3,3).items.map(i=>i.relation),['章卡试写参考章'])
+  assert.equal(s.inspect(6,6).items.length,0)
+  save(6)
+  assert.equal(s.inspect(3,3).items.length,0)
+})
 test('actual context service receipt links admitted documents, ignores options-only and refuses a foreign book',()=>{
   const s=setup(), context=createContext(s.books,{})
   const receipt=context.build(s.path,{documents:[6]}).receipt

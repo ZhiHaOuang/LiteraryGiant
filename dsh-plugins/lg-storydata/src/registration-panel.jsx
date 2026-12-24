@@ -10,9 +10,9 @@ import {isGuideOperation,protocolDomains,protocolGroups} from './section-protoco
 import {RegistrationValue as Sample} from './registration-value.jsx'
 export {Sample}
 
-function leaves(shape,path=[],labels=[]){
-  if(shape.members)return shape.members.flatMap(m=>leaves(m.shape,[...path,m.id],[...labels,m.label]))
-  return [{id:path.join('.'),path,label:labels.join(' · '),shape}]
+function leaves(shape,path=[],labels=[],optional=false){
+  if(shape.members)return shape.members.flatMap(m=>leaves(m.shape,[...path,m.id],[...labels,m.label],optional||m.optional))
+  return [{id:path.join('.'),path,label:labels.join(' · '),shape,optional}]
 }
 function shapeName(shape){
   return shape.choices?'单选 · '+shape.choices.join(' / '):primitiveNames[shape]
@@ -58,7 +58,7 @@ function Preview({op,catalog}){
   return <div><strong>{category?'新增类别 · '+category.label+'（'+(category.band==='inner'?'人物内在':'人物外在')+'）':'新增字段 · '+(target?.label??op.category)}</strong>
     {(category?category.fields:[op.field]).map(f=><div key={f.id} className="lg-reg-proposed-field">
       <strong>{f.label}</strong> <small>{f.many?'可登记多条':'单项'}</small>
-      {leaves(f.shape).map(line=><div key={line.id}>{line.label&&line.label+' · '}{shapeName(line.shape)}</div>)}
+      {leaves(f.shape).map(line=><div key={line.id}>{line.label&&line.label+' · '}{line.optional&&'可选 · '}{shapeName(line.shape)}</div>)}
       <div className="lg-reg-preview-sample"><small>示例</small><Sample shape={f.shape} value={f.example}/></div>
     </div>)}</div>
 }

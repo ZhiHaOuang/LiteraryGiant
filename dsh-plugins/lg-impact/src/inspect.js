@@ -79,6 +79,14 @@ export function inspect(db, path, document, version, offset, readManaged) {
     }
     const generation = metadata.generation
     if (generation?.source) link(generation.source.document, generation.source.version, '生成来源版本')
+    if (generation?.teamTrial) {
+      const {sources,document:target}=generation.teamTrial
+      if(target!==row.document_id || !Array.isArray(sources) || sources.length>8) stats.invalid++
+      else for(const source of sources){
+        if(!positive(source?.document_id)||!positive(source?.version_id)) stats.invalid++
+        else link(source.document_id,source.version_id,'章卡试写参考章')
+      }
+    }
     contextReferences(generation?.context, book, link, stats)
     if (metadata.generation_sources) {
       const output = body.get(row.id).content

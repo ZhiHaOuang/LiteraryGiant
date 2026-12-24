@@ -26,14 +26,128 @@ export async function apply(ctx){
  ctx.on('tools/result',(exec,res)=>{
    record({tool:exec.name,agent:exec.agent?.id,ok:!res.isError,error:res.isError?res.content?.[0]?.text?.slice(0,110):undefined,painted:res.value?.presentation?.status})
  })
+ async function* longPlan(opts,task,text){
+   const waitFor=async stage=>{
+     const until=Date.now()+20000
+     while(!existsSync(process.env.LG_TEST_LOG+'.'+stage)){
+       if(Date.now()>until)throw Error('desktop did not inspect '+stage)
+       await sleep(50,null,{signal:opts.signal})
+     }
+   }
+   const outline=[{from:3,to:5,title:'渡口',summary:'先看灯'},{from:6,to:10,title:'城里',summary:'递消息'}]
+   if(task){
+     if(!seen.has(task.id)){seen.add(task.id);yield* call('lg_team_context',{});return}
+     if(opts.purpose==='lg-team-refinement'){
+       const {source}=JSON.parse(opts.messages[0].content[0].text)
+       if(source.plan.previous.selected!=='two'||source.plan.previous.alternatives.length!==1)throw Error('wrong proposal')
+       yield* answer('摘要|等雨停后再去传消息。\n情节|3-5|渡口|先看灯\n情节|6-10|城里|递消息\n交稿')
+       return
+     }
+     yield* call('lg_planning_submit',{summary:'雨夜渡口的两种走法。',alternatives:[
+       {id:'one',title:'连夜开船',premise:'不等引渡人。',beats:['趁夜出发'],tradeoffs:['暴露行迹']},
+       {id:'two',title:'等雨停',premise:'先看渡口的灯。',beats:['第3章等守卫换班','第4章船夫熄灭灯火','第6章传消息后进城'],tradeoffs:['脚印可能冲淡']}
+     ],constraints:[],open_questions:[],evidence:[]})
+     return
+   }
+   if(opts.purpose==='lg-chat-opening-plan'){
+     const chosen=text.includes('等雨停')
+     yield* call('lg_chat_progress',{delivery:'chapter_plan',summary:chosen?'按已选方向分两段展开。':'选定方向后再拟章卡。',
+       titles:chosen?['安排两段情节','写入第3—10章卡']:['比较两个方案','交作者选择','写入第3—10章卡'],
+       contract:chosen?{selection:process.env.LG_TEST_SCENARIO,stepKinds:['outline','cards'],optionCount:1,checks:[]}:{stepKinds:['options','choice','cards'],optionCount:2,checks:[]}})
+     return
+   }
+   if(opts.purpose==='lg-chat-event-review'){
+     const {revision,reviewId,checks,cards}=JSON.parse(opts.messages.at(-1).content[0].text)
+     if(opts.tools.length!==1||checks.length!==1||cards.length!==1||cards[0].number!==4||
+        checks[0].expected!=='船夫熄灭灯火'||opts.tools[0].parameters.properties.batch)throw Error('unscoped comparison')
+     yield* call('lg_chat_update',{revision,reviewId,judgments:[{index:1,chapter:4,passage:'引渡人吹灭了提灯',verdict:'same',reason:'船夫吹熄了灯。'}]})
+     return
+   }
+   if(opts.purpose==='lg-chat-card-edit'){
+     const fields=opts.tools[0].parameters.properties
+     if(opts.tools.length!==1||fields.board||fields.batch||String(fields.edits.items.properties.number.enum)!=='7')throw Error('exposed extra edits')
+     const revision=JSON.parse(opts.messages.at(-1).content[0].text.split('\n').at(-1)).revision
+     yield* call('lg_chat_update',{revision,edits:[{number:7,note:revision===5?'先让引渡人点起黄灯。':'守卫不许阿离出城。'}]})
+     return
+   }
+   if(opts.purpose!=='lg-chat-plan-integration'){yield* answer('普通回复');return}
+   const msg=opts.messages.at(-1).content[0].text,report=JSON.parse(msg.slice(msg.indexOf('\n')+1))
+   const {revision,draft}=report
+   if(!report.basis.previous){yield* call('lg_chat_update',{revision,decision:{title:'雨夜过河还是等天亮？',note:'先选方向。'}});return}
+   if(!report.outline){yield* call('lg_chat_update',{revision,outline});return}
+   if(JSON.stringify(report.outline)!==JSON.stringify(outline)||report.originalChapters.length!==3)throw Error('lost chapter assignments')
+   const response=report.authorDecisions?.[0]
+   const keep=response?.answer==='保留原安排'
+   if(response&&(response.changes[0].chapter!==8||response.changes[0].from!==6))throw Error('lost author decision')
+   if(draft){
+     if(draft.plots.length!==2||draft.chapters.length!==8||draft.comparison.findings.length||!response)throw Error('incomplete comparison')
+     await waitFor('reviewed')
+     yield* call('lg_chat_update',{revision,verification:{candidateId:draft.candidateId,chapter:3,passage:'等守卫换班',check:'保留了换班时点。'}})
+     return
+   }
+   if(report.repairChapters){
+     if(!keep||JSON.stringify(report.repairChapters)!=='[6,8]'||report.staged.count!==6)throw Error('wrong repair scope')
+     if(opts.tools[0].parameters.properties.batch||!opts.tools[0].parameters.properties.edits)throw Error('repair exposed full page')
+     yield* call('lg_chat_update',{revision,edits:[{number:6,note:'传消息后进城。'},{number:8,note:'处理线索「水迹」。'}]})
+     return
+   }
+   const first=!report.staged,from=first?3:9
+   if(!first){
+     if(!response)throw Error('continued before decision')
+     await waitFor('inspected')
+   }
+   const titles=['等灯','船票','暗号','入夜','敲门','水迹','门框','送达']
+   const batch={from,chapters:Array.from({length:first?6:2},(_,i)=>{
+     const number=i+from,title=titles[number-3],note=number===3?'等守卫换班，灯灭后再走。':number===4?'引渡人吹灭了提灯。':number===9?'阿离走出城门，踏上石桥。':number===(keep?6:8)?'传消息后进城。':'处理线索「'+title+'」。'
+     return {number,title,note}
+   })}
+   yield* call('lg_chat_update',{revision,batch:{...batch,check:'已复查本批。'}})
+ }
  class Offline extends LlmAdapter{
   async resolveModel(){return coords}
   async listModels(){return [coords]}
   async *stream(opts){
-   if(++attempts>18)throw Error('test request limit')
+   if(++attempts>(process.env.LG_TEST_SCENARIO==='trial'?26:18))throw Error('test request limit')
    const task=ctx.literaryTeams.store.taskForChild(opts.sessionId)
    record({request:opts.purpose??'normal',agent:opts.sessionId,role:task?.role??'Main'})
    const text=JSON.stringify(opts.messages)
+   if(process.env.LG_TEST_SCENARIO==='character'){
+     if(opts.purpose!=='lg-team-character'||task?.role!=='character'||opts.tools?.length||opts.messages.length!==1||
+       opts.messages[0].role!=='user'||opts.messages[0].content.length!==1||attempts>2)throw Error('actor did not get a fresh request')
+     const payload=JSON.parse(opts.messages[0].content[0].text)
+     const first=payload.profile.includes('守灯人'),all=JSON.stringify([opts.system,payload])
+     if(/医馆|严守秘密|伤口愈合|event:|person:|lg_chat_|lg_team_/.test(all)||
+       (first?(!all.includes('父亲已经死亡')||!all.includes('believes')||/查清去向|铜钥匙|船夫/.test(all)):
+         (!all.includes('铜钥匙')||/守灯人|父亲|避开旧事|信封压进衣襟/.test(all))))throw Error('actor perspective leaked')
+     record({isolated:task.role,persona:first?1:2,model:opts.model.id??opts.model})
+     yield* answer(JSON.stringify(first?{choice:2,action:'她把信封压进衣襟。',line:'让它跟我回去。',basis:[1],cost:'错过查明信件来历的机会。'}:
+       {choice:1,action:'他停下解缆的手，点了点封口。',line:'要找人，先得知道去处。',basis:[1],cost:'可能耽误出航。'}))
+     return
+   }
+   if(process.env.LG_TEST_SCENARIO==='trial'&&task?.trial){
+     if(!seen.has(task.id)){seen.add(task.id);yield* call('lg_team_context',{});return}
+     const {source,inputs}=JSON.parse(opts.messages.findLast(m=>m.role==='tool').content[0].text)
+     const withRef=process.env.LG_TEST_PRESET==='lg'
+     if(!source.trial?.chapter.note.includes('把信收回袖中')||source.chapters.length!==Number(withRef)||
+       withRef&&source.chapters[0].number!==1)throw Error('trial received incorrect chapter card')
+     const step=task.trial.step
+     record({trial:step,session:opts.sessionId})
+     if(step==='evidence'){
+       yield* call('lg_analysis_submit',{summary:'核对了关灯动作',findings:[{kind:'observation',category:'knowledge',
+         claim:'第一章写到林澈关灯。',evidence:[{chapter:1,paragraph:1,quote:'林澈关上灯。'}]}],unknowns:[]})
+       return
+     }
+     if(step==='write'&&withRef&&inputs[0]?.artifact?.findings[0]?.evidence[0]?.quote!=='林澈关上灯。')throw Error('writer lost upstream evidence')
+     if(step==='review'){
+       const draft=inputs[0]
+       if(Object.keys(draft.artifact).length!==1)throw Error('writer self-review leaked')
+       const findings=draft.artifact.text.includes('她很紧张')?[{kind:'observation',category:'style',claim:'可以用动作收住情绪。',
+         evidence:[{candidate_task_id:draft.id,paragraph:2,quote:'她很紧张。'}]}]:[]
+       yield* call('lg_analysis_submit',{summary:findings.length?'第二段可再克制。':'保留了来信。',findings,unknowns:[]})
+     }else yield* call('lg_writing_submit',{summary:'以船期试探。',text:step==='write'?'她攥住袖口。\n她很紧张。\n“末班船什么时候走？”':'水从衣袖滴在船票上。',checks:['未露信件'],open_questions:[]})
+     return
+   }
+   if(['refine','expand'].includes(process.env.LG_TEST_SCENARIO)){yield* longPlan(opts,task,text);return}
    if(task){
     if(!seen.has(task.id)){
      seen.add(task.id)

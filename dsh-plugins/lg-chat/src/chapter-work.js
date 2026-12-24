@@ -1,4 +1,5 @@
 import {outcomeLines} from './planning-outcome.js'
+import {anchorLabel,driftLabel} from './planning-drift.js'
 // Solo reports advance sequentially. A real member receipt can satisfy more
 // than one promised deliverable, but cannot prove a save or an author choice.
 export function reportChapterStep(work, steps, delivery) {
@@ -43,7 +44,14 @@ export function renderChapterReply(snapshot, before, authorAnswer, outcome, alte
   const old=new Map(before.beats.flatMap(b=>b.chapters.map(c=>[c.id,c])))
   const lines=['情节规划草案 · 工作板 v'+revision]
   lines.push(...outcomeLines(outcome))
+  for(const c of outcome?.evidence??[])if(c.verdict!=='supported')
+    lines.push('待核实 · '+quote(c.question)+'　'+quote(c.reason))
   if(authorAnswer)lines.push('**本轮作者答复**',quote(authorAnswer))
+  if(outcome?.decisions?.length)lines.push('**拟卡中的作者决定**',...outcome.decisions.map(d=>quote(d.title)+' · '+quote(d.answer)))
+  if(outcome?.comparison?.findings.length){
+    lines.push('**与已选方案核对**')
+    lines.push(outcome.comparison.findings.map(item=>'- '+anchorLabel(item)+'原定「'+quote(item.expected)+'」 · '+quote(driftLabel(item))).join('\n'))
+  }
   if(outcome?.expected>1&&alternatives?.length){
     lines.push('**规划成员的候选**')
     for(const a of alternatives){

@@ -7,6 +7,16 @@ export function createBoardStore(file){
   db.exec('PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS boards (session TEXT PRIMARY KEY, revision INTEGER NOT NULL, body TEXT NOT NULL, history TEXT NOT NULL)')
   db.exec('CREATE TABLE IF NOT EXISTS activity (session TEXT NOT NULL, key TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(session,key))')
   db.exec('CREATE TABLE IF NOT EXISTS conversation_view (session TEXT PRIMARY KEY, cursor INTEGER NOT NULL, body TEXT NOT NULL)')
+  // Private continuation data must not be projected into the panel or chat.
+  db.exec('CREATE TABLE IF NOT EXISTS planning_state (session TEXT PRIMARY KEY, revision INTEGER NOT NULL, body TEXT NOT NULL)')
+  function saveProgress(id,revision,state){
+    db.prepare('INSERT INTO planning_state VALUES(?,?,?) ON CONFLICT(session) DO UPDATE SET revision=excluded.revision,body=excluded.body')
+      .run(sessionKey(id),revision,JSON.stringify(state))
+  }
+  function progress(id,revision){
+    const row=db.prepare('SELECT body FROM planning_state WHERE session=? AND revision=?').get(sessionKey(id),revision)
+    return row&&JSON.parse(row.body)
+  }
   function conversation(id){
     const row=db.prepare('SELECT cursor,body FROM conversation_view WHERE session=?').get(sessionKey(id))
     return row && {cursor:row.cursor,view:JSON.parse(row.body)}
@@ -19,7 +29,7 @@ export function createBoardStore(file){
     const row=db.prepare('SELECT * FROM boards WHERE session=?').get(id)
     return row?{revision:row.revision,board:validateBoard(JSON.parse(row.body)),history:JSON.parse(row.history)}:{revision:0,board:emptyBoard(),history:[]}
   }
-  function update(id,revision,value,actor){
+  function update(id,revision,value,actor,state){
     sessionKey(id)
     if(!Number.isSafeInteger(revision)||revision<0)throw Error('版本无效')
     if(!['author','agent'].includes(actor))throw Error('来源无效')
@@ -40,6 +50,7 @@ export function createBoardStore(file){
       const goalChanges=board.beats.flatMap(b=>{const old=previous.board.beats.find(p=>p.id===b.id)?.goal??'';return old===b.goal?[]:[{beatId:b.id,from:old,to:b.goal}]})
       const next={revision:revision+1,board,history:[...previous.history,{revision:revision+1,actor,at:new Date().toISOString(),...(goalChanges.length?{goalChanges}:{}),text:actor==='author'?'作者调整了工作计划':'Main Agent 更新了工作进度'}].slice(-40)}
       db.prepare('INSERT INTO boards VALUES(?,?,?,?) ON CONFLICT(session) DO UPDATE SET revision=excluded.revision, body=excluded.body, history=excluded.history').run(id,next.revision,JSON.stringify(board),JSON.stringify(next.history))
+      if(state)saveProgress(id,next.revision,state)
       db.exec('COMMIT');return next
     }catch(error){db.exec('ROLLBACK');throw error}
   }
@@ -49,5 +60,5 @@ export function createBoardStore(file){
     db.prepare('INSERT OR IGNORE INTO activity VALUES(?,?,?)').run(id,event.key,JSON.stringify(event))
     db.prepare('DELETE FROM activity WHERE session=? AND rowid NOT IN (SELECT rowid FROM activity WHERE session=? ORDER BY rowid DESC LIMIT 160)').run(id,id)
   }
-  return {read,update,activity,record,conversation,saveConversation,close:()=>db.close()}
+  return {read,update,activity,record,conversation,saveConversation,progress,saveProgress,close:()=>db.close()}
 }

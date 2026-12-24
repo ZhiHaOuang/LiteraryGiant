@@ -59,7 +59,8 @@ export function turnMembers(members,thisTurn){
 }
 export function teamSnapshot(tasks){
   const sorted=[...tasks].sort((a,b)=>String(a.created_at??'').localeCompare(String(b.created_at??''))||a.id.localeCompare(b.id))
-  return sorted.slice(-48).map(({id,role,status,objective,error,correction,artifact,metrics,inputs=[],created_at,updated_at,completed_at,child})=>({id,role,status,objective,error,...correction?{correction}:{},summary:artifact?.summary??'',inputs,created_at,updated_at,completed_at,child,
+  const trials={evidence:'核对指定参考章',write:'按章卡试写场景',review:'对照章卡和试稿原句独立审读',revise:'按作者选定的问题修订原段'}
+  return sorted.slice(-48).map(({id,role,status,objective,trial,error,correction,artifact,metrics,inputs=[],created_at,updated_at,completed_at,child})=>({id,role,status,objective:trials[trial?.step]??objective,error,...correction?{correction}:{},summary:artifact?.summary??'',inputs,created_at,updated_at,completed_at,child,
     ...(role==='planning'&&status==='completed'&&metrics?.status?{delivery:metrics}:{})}))
 }
 export function teamActivity(tasks){
@@ -103,8 +104,12 @@ export function workFeed(members,activity,thisTurn){
         saves.set(revision,row)
       }
       row.at=e.at
-      if(!e.key.startsWith('written:'))row.lines.push(e.summary)
-      else row.status=e.status
+      if(e.key.startsWith('written:')){
+        row.status=e.status
+        if(e.outcome?.comparison)row.comparison=e.outcome.comparison
+      }
+      else if(e.key.startsWith('verified:')&&e.review)row.review=e.review
+      else row.lines.push(e.summary)
     }else if(e.detail||e.status==='failed'||!delivered.has(e.summary))log.push(e)
   }
   return [...log,...handoffs].sort((a,b)=>Number(!!b.active)-Number(!!a.active)||String(b.at).localeCompare(String(a.at)))

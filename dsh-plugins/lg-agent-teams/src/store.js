@@ -10,6 +10,7 @@ import {hash,text} from './contracts.js'
 const now=()=>new Date().toISOString()
 const decode=row=>row?JSON.parse(row.json):null
 const teamRoles=['coordinator','analysis','planning','writing']
+const usageRoles=rows=>rows.some(r=>r.role==='character')?[...teamRoles,'character']:teamRoles
 export const memberRequestLimit=6
 export const memberLimitMessage='单个成员最多 '+memberRequestLimit+' 次请求，请查看失败原因后明确重派'
 export class TeamStore {
@@ -58,7 +59,7 @@ export class TeamStore {
   sessionBindings(){return new Map(this.db.prepare('SELECT id,role,path,task FROM sessions').all().map(row=>[row.id,row]))}
   task(id){const value=decode(this.db.prepare('SELECT json FROM tasks WHERE id=?').get(id));if(!value)throw Error('任务不存在');return value}
   taskForChild(child){return decode(this.db.prepare('SELECT json FROM tasks WHERE child=?').get(child))}
-  tasks(owner){return this.db.prepare('SELECT json FROM tasks'+(owner?' WHERE owner=?':'')).all(...(owner?[owner]:[])).map(decode)}
+  tasks(owner){return this.db.prepare('SELECT json FROM tasks'+(owner?' WHERE owner=?':'')+' ORDER BY rowid').all(...(owner?[owner]:[])).map(decode)}
   createTask(owner,input){
     text(input.operation,'操作标识',100);text(input.objective,'任务目标',8000)
     const fingerprint=hash(input)
@@ -79,6 +80,13 @@ export class TeamStore {
   recover(isLive){
     for(const task of this.tasks())if(['starting','running'].includes(task.status)&&!isLive(task.child))this.update(task.id,{status:'interrupted',error:'宿主重新加载；未自动重试，可查看历史后重新委派'})
   }
+  refinementCalls(task){
+    return this.db.prepare('SELECT json FROM requests WHERE session=? AND task=? AND budget=? ORDER BY rowid DESC LIMIT 12')
+      .all(task.child,task.id,this.budgetId).map(decode).filter(r=>r.purpose==='lg-team-refinement')
+  }
+  memberAtLimit(id){
+    return this.requestLimit!==null&&this.db.prepare('SELECT count(*) AS n FROM requests WHERE task=? AND budget=?').get(id,this.budgetId).n>=memberRequestLimit
+  }
   reserve(options){
     return this.transaction(()=>{
       if(this.requestLimit!==null){
@@ -87,7 +95,7 @@ export class TeamStore {
         if(count>=this.requestLimit)throw Error('本轮模型请求额度已耗尽')
       }
       const identity=this.session(options.sessionId);if(!identity)throw Error('文学请求没有会话身份')
-      if(this.requestLimit!==null&&identity.task&&this.db.prepare('SELECT count(*) AS n FROM requests WHERE task=? AND budget=?').get(identity.task,this.budgetId).n>=memberRequestLimit)throw Error(memberLimitMessage)
+      if(identity.task&&this.memberAtLimit(identity.task))throw Error(memberLimitMessage)
       const id=randomUUID(),started=now()
       const row={...identity,id,session:identity.id,budget:this.budgetId,provider:options.provider,model:options.model,purpose:options.purpose??'agent-step',started,status:'pending',usage:null}
       this.db.prepare('INSERT INTO requests VALUES(?,?,?,?,?,?,?,?)').run(id,this.budgetId,identity.id,identity.role,identity.path,identity.task,started,JSON.stringify(row))
@@ -103,7 +111,7 @@ export class TeamStore {
     const counts=this.db.prepare(`SELECT r.role, count(*) AS n FROM requests r
       LEFT JOIN tasks t ON t.child=r.session
       WHERE r.budget=? AND (r.session=? OR t.owner=?) GROUP BY r.role`).all(this.budgetId,owner,owner)
-    const by_role=Object.fromEntries(teamRoles.map(role=>[role,0]))
+    const by_role=Object.fromEntries(usageRoles(counts).map(role=>[role,0]))
     for(const {role,n} of counts)if(Object.hasOwn(by_role,role))by_role[role]=n
     const used=this.db.prepare('SELECT count(*) AS n FROM requests WHERE budget=?').get(this.budgetId).n
     return {as_of:now(),scope:'读取结果时当前计量分区的账本快照；不包含此后生成最终回答的请求',
@@ -155,7 +163,7 @@ export class TeamStore {
       rows=this.db.prepare('SELECT json FROM requests WHERE started>=? AND started<?'+scope+' AND NOT EXISTS (SELECT 1 FROM dashboard_archives a WHERE a.request_id=requests.id) ORDER BY started,rowid')
         .all(start,end,...(path?[path]:[])).map(decode)
     }
-    const roles=teamRoles.map(role=>{
+    const roles=usageRoles(rows).map(role=>{
       const own=rows.filter(r=>r.role===role),sum=key=>own.reduce((n,r)=>n+(Number.isFinite(r.usage?.[key])?r.usage[key]:0),0)
       const input=sum('inputTokens')+sum('cacheReadTokens')+sum('cacheWriteTokens'),output=sum('outputTokens')
       return {role,requests:own.length,inputTokens:input,outputTokens:output,tokens:input+output,knownUsage:own.filter(r=>r.usage).length,failed:own.filter(r=>r.status==='failed').length,pending:own.filter(r=>r.status==='pending').length}

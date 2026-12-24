@@ -1,4 +1,4 @@
-import {baseRegistration,moduleFor,checkRegistrationItem} from './registration.js'
+import {baseRegistration,moduleFor,checkRegistrationItem,checkItemIdentity} from './registration.js'
 import {readFileSync} from 'node:fs'
 import {core, digest, fingerprint} from './contracts.js'
 
@@ -82,6 +82,19 @@ export function compareBatch(db, proposal, catalog=baseRegistration) {
     const meaning = value => fingerprint([value.text.trim(),value.basis,[...value.links].sort(),
       value.entries?.map(({sources,tags,...fields})=>({...fields,...(tags&&{tags:[...tags].sort()})})).sort((a,b)=>a.key.localeCompare(b.key))])
     const previous = prior && JSON.parse(prior.item)
+    if(item.operations){
+      if(item.operations.length)changed.push(item)
+      continue
+    }
+    if(previous&&item.module.startsWith('core@2.')){
+      const group=catalog.categories.find(c=>moduleFor(c.id)===item.module)
+      for(const old of previous.entries){
+        const entry=item.entries.find(e=>e.key===old.key)
+        if(!entry)throw Error('不能遗漏旧事项，结束事项请使用 retire')
+        checkItemIdentity(old,entry,group.fields.find(f=>f.id===old.facet))
+        if(old.suspended)throw Error('包含暂停事项，请使用按事项更新')
+      }
+    }
     if (!previous || meaning(previous) !== meaning(item) || !previous.evidence.every(check)) changed.push(item)
   }
   return changed

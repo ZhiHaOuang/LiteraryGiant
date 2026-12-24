@@ -1,11 +1,13 @@
 import {createHash} from 'node:crypto'
-import {chapterNumber} from './chapter-selection.js'
+import {planningChecks} from './planning-evidence.js'
+export {planningChecks}
 export const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
 export const hanCount=value=>(value.match(/\p{Script=Han}/gu)??[]).length
 export function text(value,label,max=4000){if(typeof value!=='string'||!value.trim()||value.length>max)throw Error(label+'为空或过长');return value}
 function strings(value,label,max=16){if(!Array.isArray(value))throw Error(label+'必须提供字符串数组；没有内容用 []，不得省略');if(value.length>max)throw Error(label+'当前 '+value.length+' 项，最多 '+max+' 项，请合并或缩减');value.forEach(v=>text(v,label,2000));return value}
 function keys(value,allowed){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!allowed.includes(k)))throw Error('候选含未知字段或格式错误')}
-const perCheck=4
+export const planningLimits=Object.freeze({perCheck:4,constraints:8,open_questions:6,beats:8,tradeoffs:6})
+const {perCheck}=planningLimits
 function validateChecks(checks,source){
   const questions=source.plan?.contract?.checks??[]
   if(!Array.isArray(checks)||checks.length>questions.length*perCheck)throw Error('每个核实问题最多提交 '+perCheck+' 条原文依据')
@@ -25,19 +27,6 @@ function validateChecks(checks,source){
   }
 }
 
-// Keep every valid quote as context, but a different chapter alone cannot
-// fulfil a request about the text or ending of a specific chapter. A timeline
-// boundary ("第 N 章之后") is not itself a request for a quote from N.
-export function planningChecks(source,artifact){
-  const evidence=artifact.evidence??[]
-  return (source.plan?.contract?.checks??[]).map((question,i)=>{
-    const citations=evidence.filter(e=>e.check===i+1)
-    const targets=[...question.matchAll(/第\s*([\d零〇一二两三四五六七八九十百千]+)\s*章\s*(?:的\s*)?(?:中|内|开头|结尾|开场|末尾|末段|原文|正文)/gu)]
-    const target=targets.length===1?chapterNumber(targets[0][1]):null
-    return {question,citations,...target&&!citations.some(e=>e.chapter===target)?{missingChapter:target}:{}}
-  })
-}
-
 // A transport receipt closes the member session. It does not certify that all
 // deliverables arrived. Count independent proposals, not just different IDs.
 export function planningMetrics(source,artifact){
@@ -46,7 +35,7 @@ export function planningMetrics(source,artifact){
   const unique=new Set(artifact.alternatives.map(a=>JSON.stringify([a.premise.trim(),a.beats.map(b=>b.trim())])))
   const received=unique.size,expected=contract.optionCount
   const checks=contract.checks.length
-  const checked=planningChecks(source,artifact).filter(c=>c.citations.length&&!c.missingChapter).length
+  const checked=planningChecks(source,artifact).filter(c=>c.citations.length&&!c.missingChapter&&!c.issue).length
   const missing=source.narrative&&!source.narrative.anchorAvailable?source.narrative.after:null
   const tradeoffs=artifact.alternatives.every(a=>a.tradeoffs.length>0)
   const partial=received<expected||expected>1&&!tradeoffs||checked<checks
@@ -81,10 +70,10 @@ export function validateArtifact(role,value,source,optionCount=1,closedCheck=fal
     if(contract&&optionCount!==contract.optionCount)throw Error('实际派单数量与 Main 契约不符')
     if(!Array.isArray(value.alternatives)||value.alternatives.length<1||value.alternatives.length>optionCount||!contract&&value.alternatives.length!==optionCount)throw Error('本任务必须提交 '+optionCount+' 个方案')
     if(value.evidence!==undefined)validateChecks(value.evidence,source)
-    strings(value.constraints,'约束',8);strings(value.open_questions,'待决问题',6)
+    strings(value.constraints,'约束',planningLimits.constraints);strings(value.open_questions,'待决问题',planningLimits.open_questions)
     const ids=new Set()
     for(const a of value.alternatives){keys(a,['id','title','premise','beats','tradeoffs']);for(const k of ['id','title','premise'])text(a[k],k,2000)
-      if(ids.has(a.id))throw Error('方案 ID 重复');ids.add(a.id);strings(a.beats,'场景步骤',8);if(!a.beats.length)throw Error('方案缺少步骤');strings(a.tradeoffs,'取舍',6)}
+      if(ids.has(a.id))throw Error('方案 ID 重复');ids.add(a.id);strings(a.beats,'场景步骤',planningLimits.beats);if(!a.beats.length)throw Error('方案缺少步骤');strings(a.tradeoffs,'取舍',planningLimits.tradeoffs)}
   }else if(role==='writing'){
     keys(value,['summary','text','checks','open_questions']);text(value.text,'正文',24000);strings(value.checks,'检查');strings(value.open_questions,'待决问题')
     const n=hanCount(value.text),min=source.constraints?.min_han??0,max=source.constraints?.max_han??20000
@@ -107,9 +96,14 @@ artifactSchemas.planning.properties.evidence={type:'array',maxItems:6*perCheck,d
 
 // Agent-scoped projections. Never mutate a global registration shared by
 // parallel members, and always validate the original frozen source at submit.
-export function planningParameters(source,count){
+export function planningParameters(source,count,correction){
   const params=structuredClone(artifactSchemas.planning)
   const {alternatives,evidence}=params.properties
+  for(const field of ['constraints','open_questions']){
+    params.properties[field]={...params.properties[field],maxItems:planningLimits[field]}
+  }
+  const fields=alternatives.items.properties
+  for(const field of ['beats','tradeoffs'])fields[field]={...fields[field],maxItems:planningLimits[field]}
   const numbers=source.chapters.map(c=>c.number)
   const checks=source.plan.contract.checks.length
   Object.assign(alternatives,{minItems:1,maxItems:count,
@@ -121,9 +115,48 @@ export function planningParameters(source,count){
     fields.chapter.enum=numbers
     fields.paragraph.minimum=1
     fields.quote.maxLength=500
-    evidence.description='只引用 source.chapters 中第 '+numbers.join('、')+' 章的原句，每题最多 '+perCheck+' 处。历史记录、缺章和旧规划只能作为线索，无法核实的题列入 open_questions。'
+    evidence.description='只引用 source.chapters 中第 '+numbers.join('、')+' 章的原句，每题最多 '+perCheck+' 处。问章首、章末就引用该章最前或最后约五分之一的段落（至多六段），覆盖所问人物、行动和条件，不能只看同章或人名。历史记录、缺章和旧规划只能作为线索，无法核实的题列入 open_questions。'
   }else evidence.description='本次没有可直接引用的正文章段或核实问题，请留空。'
+  if(correction){
+    const scope=correction.checks
+    evidence.maxItems=numbers.length?scope.length*perCheck:0
+    if(scope.length)evidence.items.properties.check.enum=scope
+    evidence.description=correctionNote(correction)+' 每题最多 '+perCheck+' 条。只引用已给正文章段。'
+    return objectSchema({evidence})
+  }
   return params
+}
+
+// Lock valid proposals only if removing the evidence alone restores a valid
+// submission. Each valid question keeps its exact citations across repairs.
+export function evidenceDraft(value,source,count){
+  if(!source.plan?.contract||value?.evidence===undefined)return
+  let base
+  try{base=validateArtifact('planning',{...value,evidence:[]},source,count)}catch{return}
+  const groups=new Map()
+  if(Array.isArray(value.evidence))for(const entry of value.evidence){
+    const n=entry?.check
+    if(!groups.has(n))groups.set(n,[])
+    groups.get(n).push(entry)
+  }
+  const checks=[]
+  for(const [n,rows] of groups){
+    try{validateChecks(rows,source);base.evidence.push(...structuredClone(rows))}
+    catch{if(Number.isSafeInteger(n)&&n>0&&n<=source.plan.contract.checks.length)checks.push(n)}
+  }
+  if(!checks.length)source.plan.contract.checks.forEach((_,i)=>{if(!groups.has(i+1))checks.push(i+1)})
+  return {base,checks}
+}
+
+export function correctionNote({checks}){
+  const target=checks.length?'只提交第 '+checks.join('、')+' 题修正后的 evidence 数组，保持原题号，无依据用 []':'只提交 evidence 空数组，移除越界引用'
+  return '原方案和有效引文已暂存。'+target+'。勿重交方案或其他题。'
+}
+
+export function patchEvidence(correction,patch){
+  if(!patch||Object.keys(patch).length!==1||!Array.isArray(patch.evidence)||
+    patch.evidence.some(e=>!correction.checks.includes(e?.check)))throw Error('引文修正超出本次范围。')
+  return {...correction.base,evidence:[...correction.base.evidence,...patch.evidence]}
 }
 
 // Report independent shape and scope mistakes together. Never echo rejected
@@ -132,7 +165,13 @@ export function planningFeedback(value,source,count){
   const notes=[],options=value?.alternatives
   if(!Array.isArray(options)||!options.length||options.length>count)notes.push('本次只交 '+count+' 个方向，分章和阶段都放入 beats')
   if(Array.isArray(options)&&options.some(a=>!Array.isArray(a?.tradeoffs)))notes.push('每个方向须有 tradeoffs 数组')
+  for(const [key,title] of [['constraints','约束'],['open_questions','待决问题']]){
+    if(value?.[key]?.length>planningLimits[key])notes.push(title+'当前 '+value[key].length+' 项，最多 '+planningLimits[key]+' 项，请合并或缩减')
+  }
   if(Array.isArray(value?.evidence)){
+    const counts=new Map()
+    for(const e of value.evidence)if(Number.isSafeInteger(e?.check))counts.set(e.check,(counts.get(e.check)??0)+1)
+    for(const [n,k] of counts)if(k>perCheck)notes.push('核实问题 '+n+' 引文 '+k+' 条，保留至多 '+perCheck+' 条，勿改题号')
     const chapters=new Map(source.chapters.map(c=>[c.number,c.paragraphs]))
     const bad=new Set()
     for(const e of value.evidence){

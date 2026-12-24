@@ -6,11 +6,37 @@ import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {createStoryFixture} from './story-data-fixture.mjs'
 import {readStoryData,importStoryData,decideStoryRecord,previewStoryMigration,migrateStoryData} from '../src/story-data/store.js'
-import {readStoryTime} from '../src/story-data/queries.js'
+import {readStoryTime,readPerspective,readNarrativeRecords} from '../src/story-data/queries.js'
 import {contractHash,legacyContractHash,validateRecord,verifyGraph} from '../src/story-data/validate.js'
 import {createContext} from '../../lg-context/src/service.js'
 
 const fixture=()=>{const root=mkdtempSync(join(process.env.LG_STORY_TEST_ROOT??tmpdir(),'lg-time-'));return {root,batch:createStoryFixture(root)}}
+test('model perspectives retain a mistaken belief independently of a later reader reveal and author intentions',()=>{
+ const {root,batch}=fixture()
+ const reader={audience:'reader',through_chapter:3}
+ const actor={audience:'character',subject:'person:lin',event:'event:injury',phase:'after',through_chapter:3}
+ assert.deepEqual(readPerspective(root,reader).payload.items,[])
+ assert.throws(()=>readPerspective(root,actor),/可见|人物/)
+ for(const {record} of batch.records)approve(root,record.id)
+ assert.deepEqual(readPerspective(root,{...reader,through_chapter:2}).payload.items,[])
+ assert.match(JSON.stringify(readPerspective(root,reader).payload),/医馆醒来/)
+ const knowledge=structuredClone(batch.records.find(r=>r.record.id==='knowledge:death').record)
+ knowledge.story_time={kind:'relative',label:'摔伤后',after_event:'event:injury',before_event:null}
+ knowledge.title='未知的作者注释绝不入模'
+ knowledge.author_note='严守秘密'
+ update(root,batch,knowledge,'character-mind');approve(root,knowledge.id)
+ assert.deepEqual(readPerspective(root,{...actor,phase:'before'}).payload.items,[])
+ const value=readPerspective(root,actor)
+ assert.deepEqual(value.payload,{audience:'character',items:[{proposition:'父亲已经死亡。',stance:'believes'}]})
+ assert.doesNotMatch(JSON.stringify(value.payload),/医馆|未知的作者|严守秘密|追查来信|person:|knowledge:/)
+ assert.deepEqual(readPerspective(root,{...actor,subject:'person:yuan'}).payload.items,[])
+ assert.throws(()=>readPerspective(root,{...actor,notes:true}))
+ assert.throws(()=>readPerspective(root,{...reader,event:'event:injury'}))
+ assert.throws(()=>readPerspective(root,{audience:'reader'}))
+ const bounded=readNarrativeRecords(root,2)
+ assert.ok(!bounded.some(r=>r.id==='revelation:alive'))
+ assert.ok(bounded.find(r=>r.id===knowledge.id).dependencies.includes(actor.subject))
+})
 const approve=(root,id)=>{const r=readStoryData(root,{id}).records[0];return decideStoryRecord(root,{book_id:'test-book',operation:'approve:'+r.revision,id,expected_revision:r.revision,approval:'confirmed',author:'测试作者',reason:'合成场景确认'})}
 function update(root,batch,r,operation){const current=readStoryData(root,{id:r.id}).records[0];return importStoryData(root,{...batch,contract_hash:contractHash,operation,run:{id:operation,producer:'author',method:'合成测试'},records:[{record:r,expected_revision:current?.revision??null}]})}
 

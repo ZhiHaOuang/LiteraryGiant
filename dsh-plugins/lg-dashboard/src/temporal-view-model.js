@@ -13,7 +13,7 @@ export function formatStoryTime(time={},directory={}){
   const o=time.offset
   parts.push(`相对 ${directory[o.anchor_event]?.title??o.anchor_event} 的${o.anchor_point==='start'?'开始':'结束'}：${range(o.min,o.max)} ${units[o.unit]??o.unit}`)
  }
- if(time.kind==='unknown')parts.push('发生时间未确定')
+ if(time.kind==='unknown'&&!/未确定[。.]?$/.test(time.label??''))parts.push('发生时间未确定')
  if(time.kind==='all')parts.push('适用范围内持续成立')
  return parts.join(' · ')||({relative:'相对事件时间',interval:'事件之间的区间',range:'时间范围'}[time.kind]??'未登记时间')
 }

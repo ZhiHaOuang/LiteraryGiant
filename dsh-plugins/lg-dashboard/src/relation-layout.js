@@ -4,6 +4,7 @@ function strength(edge,network){
  return (reviewed?16:0)+Math.min(4,edge.notes.length)*3+(prominence[edge.importance]??0)+Math.min(5,network.edges.get(edge.id)?.size??0)
 }
 const at=(x,y)=>({x,y})
+export const spokeInset=11
 
 // Display at most six direct contacts. A small maximum-weight path cover along
 // the two margins gives cross-links their own lanes, away from hub spokes/text.
@@ -30,15 +31,16 @@ export function relationLayout(network,page=0){
  // their column, and a two-person cross-link uses the base of a triangle.
  const triangle=count===2&&Boolean(pairs[0][1])
  const top=branch?21:16
- if(triangle)center.y=branch?70:65
- else if(count===2&&branch)center.y=59
+ // Keep the focal portrait fixed even for small networks. A two-hop link
+ // can use the top row when the left column already forms a triangle.
+ const topRow=branch&&(count===1||triangle)
  const slots=direct.map((_,i)=>{
+  if(topRow)return at(24,i?100-top:top)
   const side=i%2,rows=side?Math.floor(count/2):Math.ceil(count/2)
-  const y=triangle?(branch?43:26):rows===1?center.y:top+Math.floor(i/2)*(100-2*top)/(rows-1)
+  const y=triangle?22:rows===1?center.y:top+Math.floor(i/2)*(100-2*top)/(rows-1)
   return at(side?76:24,y)
  })
- if(count===1){center.x=branch?16:29;slots[0].x=branch?50:71}
- const bridge=branch&&at(count===1?84:50,count===1?center.y:top)
+ const bridge=branch&&at(topRow?76:50,top)
  let order=direct.map((_,i)=>i),score=-1
  const visit=(path,used,total)=>{
   const n=path.length
@@ -54,7 +56,7 @@ export function relationLayout(network,page=0){
  if(count>2&&weights.some(row=>row.length))visit([],0,0)
  else if(branch){const i=local.get(branch.origin.id);order[0]=i;order[i]=0}
  const nodes=order.map((index,i)=>({
-  peer:direct[index],point:slots[i],side:count===1?'below':i%2?'right':'left',
+  peer:direct[index],point:slots[i],side:slots[i].x<50?'left':'right',
  }))
  const lines=nodes.map(({peer,point})=>({edge:peer,kind:'direct',from:center,to:point}))
  const sides=[]
@@ -67,7 +69,7 @@ export function relationLayout(network,page=0){
  lines.push(...sides.slice(0,3))
  if(branch){
   lines.push({edge:branch,kind:'outer',from:slots[0],to:bridge})
-  nodes.push({peer:branch,point:bridge,outer:true,side:count===1?'below':'above'})
+  nodes.push({peer:branch,point:bridge,outer:true,side:topRow?'right':'above'})
  }
  return {nodes,lines,center,first:direct[0]}
 }
@@ -84,7 +86,7 @@ export function relationPaths(layout,width,height){
   let a=from,b,c
   if(kind==='direct'&&dy&&height){
    const unit=Math.sign(dy)*100/height
-   a=at(from.x,from.y+11*unit)
+   a=at(from.x,from.y+spokeInset*unit)
    b=at(from.x+.58*dx,from.y+20*unit)
    c=at(from.x+.54*dx,from.y+16*unit)
   }else if(kind==='peer'&&!dx&&width&&height){

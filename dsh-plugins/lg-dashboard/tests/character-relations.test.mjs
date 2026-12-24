@@ -26,7 +26,10 @@ test('direct and indirect portraits reuse the character descriptions by ID',()=>
   id:e.id,type:'entity',payload:{entity_kind:'character',name:e.name,description:e.id==='sailor'?'银色卷发':'黑色短发'}
  }))
  const records=[...people,relation('a','lead','sailor','交接'),relation('b','sailor','other','委托')]
- const {nodes}=relationLayout(relationNetwork(person,{entities,records}))
+ const graph=relationNetwork(person,{entities,records})
+ const {nodes}=relationLayout(graph)
+ assert.equal(graph.characters.get('other'),people.find(p=>p.id==='other'))
+ assert.equal(graph.characters.has('port'),false)
  assert.deepEqual(nodes.map(n=>[n.peer.id,n.peer.description]),[['sailor','银色卷发'],['other','黑色短发']])
 })
 
@@ -35,8 +38,10 @@ test('explicit IDs survive homonyms and unresolved names do not create links to 
  const entries=['阿远','初夏','小林'].map((target,i)=>({key:String(i),facet:'bond',structured:{target,kind:'同伴'}}))
  entries.push({...entries[0],key:'explicit',target_id:'second'})
  const item={id:'lead',freshness:'current',module:'core@2.relation',entries}
- const graph=characterNeighbors(person,{records:[],entities:[...entities,duplicate]},{items:[item]})
- assert.deepEqual(new Set(graph.map(p=>p.id)),new Set(['name/初夏','second']))
+ const {peers,characters}=relationNetwork(person,{records:[],entities:[...entities,duplicate]},{items:[item]})
+ assert.deepEqual(new Set(peers.map(p=>p.id)),new Set(['name/初夏','second']))
+ assert.equal(characters.has('name/初夏'),false)
+ assert.equal(characters.get('second'),null,'a known ID without a timeline row can be read by ID')
 })
 test('relation reads are book and participant scoped, follow every page, and reject mixed revisions',async()=>{
  const calls=[],signal=new AbortController().signal
@@ -104,6 +109,7 @@ test('every visible edge resolves to its actual endpoints on wide, tall and comp
   if(adjacent)for(const [i,{id}] of cast.entries())for(const other of cast.slice(i+1))records.push(relation(id+'-'+other.id,id,other.id,'同窗'))
   if(branch)records.push(relation('branch','c0','sailor','师徒'))
   const layout=relationLayout(relationNetwork(person,{records,entities:[...entities,...cast]}))
+  assert.deepEqual(layout.center,{x:50,y:50})
   const coordinates=new Map([['lead',layout.center],...layout.nodes.map(n=>[n.peer.id,n.point])])
   for(const {from,to,edge,kind} of layout.lines){
    assert.deepEqual(from,coordinates.get(edge.origin.id))

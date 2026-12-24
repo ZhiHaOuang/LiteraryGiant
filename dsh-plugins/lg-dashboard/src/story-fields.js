@@ -35,6 +35,12 @@ export function chapterRange(scope){
 }
 
 export function previousLabel(type){return {knowledge:'此前认知',relation:'此前关系',state:'此前状态'}[type]??'前序记录'}
+
+export function evidenceLabel(display){
+ const chapters=display?.source_chapters??[display?.source?.chapter]
+ const numbers=[...new Set(chapters.filter(n=>Number.isSafeInteger(n)&&n>0))].sort((a,b)=>a-b)
+ return numbers.length?'依据 第 '+numbers.join('、')+' 章':''
+}
 export function recordQualifier(record){
  if(record.type==='knowledge')return record.payload.topic?`认知主题：${record.payload.topic}`:'认知主题未登记'
  if(record.type==='revelation')return ({narration:'旁白披露',statement:'人物陈述',hint:'暗示',correction:'纠正先前信息',reveal:'揭晓'})[record.payload.presentation]??''

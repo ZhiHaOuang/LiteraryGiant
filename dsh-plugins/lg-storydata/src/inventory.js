@@ -65,7 +65,8 @@ export function bookInventory(books,path,{offset=0,module,facet:category,section
     const total=initialized(db)?db.prepare('SELECT count(*) AS n'+entries+where).get(...args).n:0
     const items=total ? db.prepare(`SELECT h.id,h.module,h.revision,r.section,json_extract(r.item,'$.title') AS title,
       json_extract(e.value,'$.key') AS key,`+facet+` AS facet,coalesce(json_extract(e.value,'$.value'),json_extract(e.value,'$.structured')) AS value,
-      e.value -> '$.structured' AS structured,json_extract(e.value,'$.tags') AS tags,json_extract(e.value,'$.scope') AS scope`+entries+where+
+      e.value -> '$.structured' AS structured,json_extract(e.value,'$.tags') AS tags,json_extract(e.value,'$.scope') AS scope,
+      json_extract(e.value,'$.suspended') AS suspended`+entries+where+
       'ORDER BY r.section,h.id,h.module,e.key LIMIT ? OFFSET ?').all(...args,limit,offset)
       .map(({structured,...row})=>({...row,...(structured!=null&&{structured:JSON.parse(structured)}),tags:JSON.parse(row.tags??'[]')})) : []
     return {version:'lg.storydata.inventory.v1',...summary,items,total,limit,offset}

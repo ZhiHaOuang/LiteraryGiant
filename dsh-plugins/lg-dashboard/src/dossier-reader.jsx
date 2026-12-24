@@ -4,29 +4,35 @@ import {ProtocolRail} from '../../lg-storydata/src/protocol-rail.jsx'
 import {StorySlide} from './story-slide.jsx'
 import {useReducedMotion} from '../../shared/motion.js'
 
-export function DossierBack({label,onBack}){
- const button=useRef(null)
+// The first Characters page keeps its keyboard shortcut without a visible button.
+export function useDossierEscape(target,onBack){
  useLayoutEffect(()=>{
-  const node=button.current
+  if(!onBack)return
   function escape(event){
-   if(event.key!=='Escape'||event.defaultPrevented||node.closest('[inert],[hidden]'))return
+   const node=target.current
+   if(event.key!=='Escape'||event.defaultPrevented||!node||node.closest('[inert],[hidden]'))return
    const owner=node.closest('.lgd-story-module')
    if(!owner||event.target!==document.body&&!owner.contains(event.target))return
    const active=[...owner.querySelectorAll('.lgd-dossier-back')].filter(b=>!b.closest('[inert],[hidden]'))
-   if(active.at(-1)!==node)return
+   if(active.length&&active.at(-1)!==node)return
    if(event.target.closest('input:not([type=radio]),select,textarea,[contenteditable=true],[role=dialog]'))return
    event.preventDefault()
    onBack()
   }
   document.addEventListener('keydown',escape)
   return ()=>document.removeEventListener('keydown',escape)
- },[onBack])
+ },[target,onBack])
+}
+
+export function DossierBack({label,onBack,children}){
+ const button=useRef(null)
+ useDossierEscape(button,onBack)
  return <button type="button" className="lgd-dossier-back" ref={button} aria-label={label} title={label+' (Esc)'} aria-keyshortcuts="Escape" onClick={onBack}>
-  <ArrowLeft aria-hidden="true" size={16}/><span>返回</span>
+  <ArrowLeft aria-hidden="true" size={16}/>{children??<span>返回</span>}
  </button>
 }
 
-export function DossierTabs({label,bands,areas,active,onSelect,resetKey,children}){
+export function DossierTabs({label,bands,areas,active,onSelect,resetKey,toolbar,scroll=false,children}){
  const groupId=useId(),contentId=useId(),last=useRef({})
  const options=areas.filter(item=>item.band===active.band)
  function selectBand(band){
@@ -40,9 +46,11 @@ export function DossierTabs({label,bands,areas,active,onSelect,resetKey,children
    <ProtocolRail label={label+'分组'} items={bands.filter(b=>areas.some(c=>c.band===b.id))} selected={active.band} controls={groupId} onSelect={selectBand} plain horizontal/>
    <div id={groupId}><ProtocolRail label={label+'分类'} items={options} selected={active.id} controls={contentId} onSelect={onSelect} horizontal/></div>
   </nav>
-  <div className="lg-protocol-example" id={contentId}>
+  <div className="lg-protocol-example" id={contentId} data-toolbar={toolbar?true:undefined}>
+   {toolbar}
    <StorySlide immediate route={active.id} order={areas.indexOf(active)}>
-    <DossierReader key={resetKey} label={active.label}>{children}</DossierReader>
+    {scroll?<div key={resetKey} className="lgd-source-scroll" role="region" aria-label={active.label+'提取记录'} tabIndex={0}>{children}</div>:
+     <DossierReader key={resetKey} label={active.label}>{children}</DossierReader>}
    </StorySlide>
   </div>
  </div>

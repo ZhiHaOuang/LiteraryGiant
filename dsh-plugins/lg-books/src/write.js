@@ -10,8 +10,8 @@ import {compactFingerprint} from './analysis-snapshot.js'
 import {candidateLineage} from './legacy-chapter.js'
 
 /** Author API only. Model plugins receive a separate candidate-only service. */
-export function writeManuscript(path,input,generation,verifyReferences,verifyContext,verifyDraft,verifyFeedback,readDecision) {
-  let saved=saveVersion(path,input,'commit',generation,verifyReferences,verifyContext,verifyDraft,verifyFeedback,readDecision)
+export function writeManuscript(path,input,generation,verifyReferences,verifyContext,verifyDraft,verifyFeedback,readDecision,verifyTrial) {
+  let saved=saveVersion(path,input,'commit',generation,verifyReferences,verifyContext,verifyDraft,verifyFeedback,readDecision,verifyTrial)
   if (saved.sync==='mirror-pending') {
     try { saved=retryChapterMirror(path,saved.chapter,saved.operation) }
     catch (error) { saved.syncError=error.message }
@@ -31,7 +31,7 @@ export function adjudicateAcceptance(path,input,...checks) {
   return saveVersion(path,{...input,action:'accept'},'adjudicate',...checks)
 }
 
-function saveVersion(path, input, mode, generation = null, verifyReferences = null, verifyContext = null, verifyDraft = null, verifyFeedback = null, readDecision = null) {
+function saveVersion(path, input, mode, generation = null, verifyReferences = null, verifyContext = null, verifyDraft = null, verifyFeedback = null, readDecision = null, verifyTrial = null) {
   if (!['edit', 'candidate', 'accept', 'reject'].includes(input.action)) throw new Error('未知编辑操作。')
   if (typeof input.operation !== 'string' || !/^[\w-]{16,80}$/.test(input.operation)) throw new Error('操作收据标识无效。')
   if (typeof input.token !== 'string' || !/^[a-f0-9]{64}$/.test(input.token)) throw new Error('请先读取整章快照。')
@@ -80,8 +80,16 @@ function saveVersion(path, input, mode, generation = null, verifyReferences = nu
       if (input.action === 'accept') {
         const chain=candidateLineage(db,doc,selected,snapshot.token,readDecision)
         legacySource=chain.legacy
+        const reviewedTrials=[]
         for(const ancestor of chain.native){
           const proof=ancestor.metadata.generation
+          if (proof?.teamTrial) {
+            if (!verifyTrial) throw new Error('采用前需要校验独立审读和章卡版本。')
+            if (proof.teamTrial.document!==doc.id || proof.teamTrial.textHash!==digest(ancestor.content))
+              throw new Error('试稿正文或目标与独立审读不符。')
+            verifyTrial(proof.teamTrial)
+            reviewedTrials.push(proof.teamTrial)
+          }
           if (proof?.references?.length) {
             if (!verifyReferences) throw new Error('此候选使用参考资料，采用前需要启用 lg-library 校验来源。')
             verifyReferences(proof.references)
@@ -103,7 +111,9 @@ function saveVersion(path, input, mode, generation = null, verifyReferences = nu
         activate(db, doc, target, 'accepted')
         const inspection=check?.(target,mode!=='commit')
         supervision=inspection?.review
-        const reviewToken=legacySource?digest({supervision:supervision??null,legacySource,target,content:digest(selected.content)}):digest(supervision??null)
+        const needsPreview=!!legacySource||reviewedTrials.length>0
+        const reviewToken=needsPreview?digest({supervision:supervision??null,legacySource,target,content:digest(selected.content),
+          ...(reviewedTrials.length?{reviewedTrials}:{})}):digest(supervision??null)
         if (mode!=='commit') {
           book.verify()
           const decision=mode==='adjudicate'?recordAdjudication(book,inspection,input,reviewToken):null
@@ -111,7 +121,7 @@ function saveVersion(path, input, mode, generation = null, verifyReferences = nu
           if (decision) return decision
           return {supervision:supervision??null,reviewToken,...(legacySource?{legacySource}:{})}
         }
-        if ((legacySource||input.reviewToken!==undefined)&&input.reviewToken!==reviewToken) throw new Error('采用预览中的监督依据已变化，请重新预览。')
+        if ((needsPreview||input.reviewToken!==undefined)&&input.reviewToken!==reviewToken) throw new Error('采用预览中的监督依据已变化，请重新预览。')
         if (inspection) publication=queueAnalyses(book,inspection)
       } else db.prepare("UPDATE document_versions SET state='rejected' WHERE id=?").run(target)
     }

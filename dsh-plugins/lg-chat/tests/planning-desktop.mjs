@@ -4,13 +4,14 @@ import {join} from 'node:path'
 import {startDesktop} from './desktop-host.mjs'
 
 const preset=process.env.LG_TEST_PRESET??'standard'
-const {app,root,chat}=await startDesktop(preset)
+const trial=process.env.LG_TEST_SELECTION==='trial'
+const {app,root,chat}=await startDesktop(preset,trial?'trial':'')
 const result={root,chat,preset,turns:[],errors:[]}
 let page
 try{
  page=await app.firstWindow();page.setDefaultTimeout(14000);page.on('pageerror',e=>result.errors.push(e.message))
  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1450,1060))
- const workspace=page.locator('[data-row-key^="workspace:"]').filter({hasText:'守灯人工作室'})
+ const workspace=page.locator('[data-row-key^="workspace:"]').filter({hasText:trial?'潮汐来信 · 验证书稿':'守灯人工作室'})
  await workspace.waitFor();if(await workspace.getAttribute('aria-expanded')==='false')await workspace.press('ArrowRight')
  await page.locator('[data-row-key="session:lg-dialogue-acceptance"]').click()
  const panel=page.locator('[data-lg-chat]'),editor=panel.locator('[contenteditable=true]').last()
@@ -113,5 +114,129 @@ try{
  assert.deepEqual(trace().slice(events.length).filter(e=>e.request).map(e=>[e.request,e.role]),[['normal','Main']])
  assert.deepEqual(result.errors,[])
  result.inspect={revision:inspected.revision,members:inspected.members.length}
+ if(trial){
+  const plot=panel.locator('.lgc-plot'),dialog=panel.getByRole('dialog',{name:'章卡详情'})
+  await plot.getByRole('button',{name:/^第 3 章/}).first().click()
+  const withRef=preset==='lg'
+  if(withRef)await dialog.getByRole('textbox',{name:/试写参考章/}).fill('1')
+  await dialog.getByRole('button',{name:'试写并审读'}).click()
+  assert.match(await editor.innerText(),/第3章章卡试写并独立审读.*工作板 v3/)
+  await editor.press('Enter')
+  const trialBar=panel.locator('.lgc-trial')
+  await trialBar.getByText('待审阅').waitFor()
+  const one=(await state()).trial
+  assert.equal(one.status,'waiting')
+  assert.equal(one.chapter,3)
+  assert.equal(one.findings[0].paragraph,2)
+  const reminder=panel.locator('[data-run-id^="plan:trial:"][data-status=waiting]')
+  assert.doesNotMatch(await relay.innerText(),/candidate_task_id|unknowns|findings/)
+  await reminder.getByRole('button',{name:'审阅'}).click()
+  const check=panel.getByRole('dialog',{name:'试稿与审读'})
+  await check.getByText(/她攥住袖口/).waitFor()
+  await page.screenshot({path:join(root,'trial.png')})
+  await check.getByRole('button',{name:'只修第 2 段并复核'}).click()
+  assert.match(await editor.innerText(),/只修第1项并复核/)
+  await editor.press('Enter')
+  await chatBody.getByText(/水从衣袖滴在船票上/).last().waitFor()
+  await trialBar.getByText('待审阅').waitFor()
+  const two=await state()
+  assert.equal(two.revision,3)
+  assert.deepEqual(two.board,inspected.board)
+  assert.notEqual(one.id,two.trial.id)
+  assert.equal(two.trial.text,one.text.replace('她很紧张。','水从衣袖滴在船票上。'))
+  assert.equal(two.trial.findings.length,0)
+  const sessions=withRef?5:4
+  assert.deepEqual(trace().filter(e=>e.trial).map(e=>e.trial),[...withRef?['evidence']:[],'write','review','revise','review'])
+  assert.equal(new Set(trace().filter(e=>e.trial).map(e=>e.session)).size,sessions)
+  await trialBar.getByRole('button',{name:/查看试稿/}).click()
+  const beforePair=trace().filter(e=>e.request).length
+  await check.getByRole('button',{name:'匿名比较两稿'}).click()
+  await check.getByText('稿件 B',{exact:true}).waitFor()
+  assert.doesNotMatch(await check.innerText(),/修订稿|独立审读/)
+  assert.deepEqual(new Set(await check.locator('section p').allTextContents()),new Set([one.text,two.trial.text]))
+  await check.screenshot({path:join(root,'blind.png')})
+  await check.getByRole('combobox',{name:'偏好'}).selectOption('equal')
+  await check.getByRole('combobox',{name:'采用程度'}).selectOption('minor')
+  await check.getByRole('textbox',{name:'主要原因'}).fill('合成测试，仅验证记录，不计入质量结果。')
+  await check.getByRole('button',{name:'记录评阅'}).click()
+  await check.getByText(/已记录.*是修订稿/).waitFor()
+  await check.getByRole('button',{name:'返回试稿'}).click()
+  assert.equal(trace().filter(e=>e.request).length,beforePair)
+  if(process.env.LG_TEST_RETAIN_TRIAL==='1'){
+    assert.equal(two.trial.hasTarget,false)
+    assert.equal(await check.getByRole('button',{name:'保存为候选'}).count(),0)
+    await check.getByRole('button',{name:'保留会话试稿'}).click()
+    await trialBar.getByText('已留会话').waitFor()
+    await reminder.waitFor({state:'detached'})
+    await check.getByRole('button',{name:'关闭试稿'}).click()
+    await trialBar.getByRole('button',{name:/查看试稿/}).click()
+    await check.getByText(/水从衣袖滴在船票上/).waitFor()
+    await check.screenshot({path:join(root,'retained.png')})
+    const kept=await state()
+    assert.equal(kept.trial.status,'retained')
+    assert.equal(kept.trial.saved,undefined)
+    assert.deepEqual(kept.board,inspected.board)
+    assert.equal(trace().filter(e=>e.request).length,beforePair)
+    assert.deepEqual(result.errors,[])
+    result.trial={sessions,changed:[2],retained:true,publication:false}
+  }else{
+    await check.getByRole('button',{name:'保存为候选'}).click()
+    await check.getByRole('button',{name:'对照正文'}).waitFor()
+    await reminder.waitFor({state:'detached'})
+    const saved=await state()
+    assert.ok(Number.isInteger(saved.trial.saved))
+    const {readManuscript}=await import('../../lg-books/src/manuscript.js')
+    const snapshot=readManuscript(join(root,'story'),5,saved.trial.saved)
+    assert.equal(snapshot.selected.content,two.trial.text)
+    assert.equal(snapshot.selected.state,'candidate')
+    assert.equal(snapshot.document.activeVersion,5)
+    assert.equal(snapshot.document.content,'')
+    await page.screenshot({path:join(root,'trial-saved.png')})
+    assert.equal(trace().filter(e=>e.ok===false).length,0)
+    assert.deepEqual(result.errors,[])
+    result.trial={sessions,changed:[2],saved:saved.trial.saved,unchangedBeforeApproval:true}
+    // The only acceptance exercised here is the disposable synthetic book
+    // created by desktop-host. Never perform this in an author's workspace.
+    assert.equal(saved.bookPath,join(root,'story'))
+    assert.equal(saved.trial.document,5)
+    const requests=trace().filter(e=>e.request).length
+    await check.getByRole('button',{name:'对照正文'}).click()
+    await check.getByText('拟采用的整章内容',{exact:true}).waitFor()
+    const confirm=check.getByRole('button',{name:'确认采用整章'})
+    assert.equal(await confirm.isDisabled(),true)
+    assert.equal(readManuscript(join(root,'story'),5).document.activeVersion,5)
+    await check.screenshot({path:join(root,'approval.png')})
+    const stale=process.env.LG_TEST_STALE_TRIAL==='1'
+    if(stale){
+      assert.equal(withRef,true)
+      const {writeManuscript}=await import('../../lg-books/src/write.js')
+      const before=readManuscript(join(root,'story'),1)
+      assert.equal(before.document.title,'第一章 旧码头')
+      writeManuscript(join(root,'story'),{action:'edit',document:1,token:before.token,operation:'synthetic-stale-ref-001',
+        content:'林澈留着灯。海风停了。',reason:'仅在合成书中验证旧的试稿来源失效'})
+    }
+    await check.getByRole('checkbox',{name:/替换第 3 章全文/}).check()
+    await confirm.click()
+    if(stale){
+      await check.getByRole('alert').filter({hasText:/参考章或资料已变化/}).waitFor()
+      const unchanged=readManuscript(join(root,'story'),5,saved.trial.saved)
+      assert.equal(unchanged.selected.state,'candidate')
+      assert.equal(unchanged.document.activeVersion,5)
+      assert.equal(unchanged.document.content,'')
+      await check.screenshot({path:join(root,'stale.png')})
+    }else{
+      await trialBar.getByText('已采用',{exact:true}).waitFor()
+      const adopted=readManuscript(join(root,'story'),5)
+      assert.equal(adopted.document.activeVersion,saved.trial.saved)
+      assert.equal(adopted.document.content,two.trial.text)
+      assert.deepEqual(adopted.selected.metadata.generation.teamTrial.sources,withRef?[{document_id:1,version_id:1}]:[])
+      assert.equal(adopted.document.state,'accepted')
+    }
+    assert.deepEqual((await state()).board,inspected.board)
+    assert.equal(trace().filter(e=>e.request).length,requests)
+    assert.deepEqual(result.errors,[])
+    result.trial.adoption=stale?'stale-reference-blocked':'synthetic-only'
+  }
+ }
  console.log(JSON.stringify(result,null,2))
 } catch(e){console.error('Evidence:',root);if(page){console.error('界面摘要',(await page.locator('body').innerText()).slice(-1240));await page.screenshot({path:join(root,'failure.png')})}throw e}finally{await app.close()}

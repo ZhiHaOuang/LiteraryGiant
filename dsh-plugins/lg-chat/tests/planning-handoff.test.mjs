@@ -1,12 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {initialView,foldEvent} from '../src/conversation.js'
+import {stageBatch,stageEdits} from '../src/planning-batches.js'
 import {parseChapterPlan} from '../src/plan-file.js'
 import {chapterNoteLimit,emptyBoard,validateBoard} from '../src/board.js'
 import {panelProgress,projectReminders,teamActivity,turnMembers,workFeed,publicEvent} from '../src/activity.js'
 import {plotStatus} from '../src/plot-status.js'
 import {reportChapterStep,requireWriteStep,renderChapterReply} from '../src/chapter-work.js'
-import {assessPlanning} from '../src/planning-outcome.js'
+import {assessPlanning,coverageCorrection} from '../src/planning-outcome.js'
 import {receivePlan,decisionBoard,branchOptions,waitingSteps,planningLink,resumePlanning,singleCardBoard} from '../src/planning-handoff.js'
 
 function assignment(){
@@ -116,6 +117,93 @@ test('long chapter notes survive parsing, storage and rendering without changing
  assert.throws(()=>validateBoard({...board,tasks:[{id:'a',title:'检查',kind:'review',note:'灯'.repeat(1001),status:'queued'}]}))
 })
 
+test('an explicit false chapter gap is flagged against the frozen reading list',()=>{
+ const p={recent:[94,95,98],missing:[96,97,99,100]}
+ for(const s of ['按计划推进。稿98/99/100缺失','缺第 98、99、100 章','第98章缺正文','第96—100章缺失','缺第 96 章至第 100 章'])assert.match(coverageCorrection(s,p),/已读取第 94、95、98 章正文。缺第 96、97、99、100 章/)
+ assert.equal(coverageCorrection('已读94、95、98，缺第96、97、99、100章。',p),undefined)
+ assert.equal(coverageCorrection('第98章结尾留下了线索。',p),undefined)
+ assert.equal(coverageCorrection('第96—100章部分缺失。',p),undefined)
+})
+
+test('public review keeps the full note apart from the draft quote and from verified source evidence',()=>{
+ const review={chapter:3,passage:'收起了信',check:'取舍。'.repeat(90)}
+ const events=[
+  {key:'verified:3',source:'agent',summary:'核对第 3 章与作者选择',review},
+  {key:'board:3:scene',source:'board',summary:'已更新渡口'},
+  {key:'written:3',source:'board',summary:'工作板 v3',status:'partial'}
+ ]
+ const [entry]=workFeed([],events,events)
+ assert.deepEqual(entry.review,review)
+ assert.deepEqual(entry.lines,['已更新渡口'])
+ assert.equal(entry.status,'partial')
+ assert.equal(entry.material,undefined)
+})
+
+test('a changed question keeps the original selected beats and old locations visible, without false credit',()=>{
+ const work=assignment()
+ const [first,other]=work.candidate.artifact.alternatives
+ work.candidate.basis={chapters:[],checks:[],previous:{
+   selected:other.id,alternatives:[first,other],checks:['巡夜人去哪里'],locations:[{check:1,chapter:95,paragraph:2}]
+ }}
+ work.candidate.reused=true
+ const reuse=receivePlan(work)
+ assert.equal(reuse.outcome.checked,0)
+ assert.deepEqual(reuse.material.selection,{title:other.title,beats:other.beats,
+   earlier:[{question:'巡夜人去哪里',locations:[{check:1,chapter:95,paragraph:2}]}]})
+ assert.ok(!JSON.stringify(reuse.material).includes(first.title))
+ assert.deepEqual(workFeed([], [reuse], [reuse])[0].material,reuse.material)
+})
+
+test('the staging cursor rejects stale pages, gaps, missing content and attempts to replace an existing plot',()=>{
+ const w={step:1,contract:{cards:{from:101,to:108,total:8}}}
+ const b=emptyBoard(),rows=Array.from({length:6},(_,i)=>({title:'渡口'+i,note:'查验旧信。'}))
+ const first={from:101,chapters:rows}
+ assert.throws(()=>stageBatch(w,b,first),/情节名/)
+ assert.equal(w.staged,undefined)
+ rows[0].plot='晚渡'
+ assert.throws(()=>stageBatch(w,b,{from:101,chapters:rows.slice(0,4)}),/6 项/)
+ const page=stageBatch(w,b,first)
+ assert.equal(page.next.from,107)
+ assert.equal(b.beats.length,0)
+ const final={from:107,chapters:rows.slice(2,4)}
+ assert.throws(()=>stageBatch(w,b,final),/步骤/)
+ w.step++
+ assert.throws(()=>stageBatch(w,b,first),/步骤/)
+ assert.throws(()=>stageBatch(w,b,{...final,from:108}),/步骤/)
+ assert.throws(()=>stageBatch(w,page.draft,final),/步骤/)
+ assert.throws(()=>stageBatch(w,b,{...final,chapters:[rows[1],{...rows[2],note:''}]}),/108 章/)
+ assert.equal(w.staged.rows.length,6)
+ const result=stageBatch(w,b,final)
+ assert.equal(result.next,null)
+ assert.equal(result.draft.beats[0].chapters.length,8)
+ w.pending={id:'old'}
+ w.step++
+ assert.throws(()=>stageBatch(w,b,{...first,chapters:[{...rows[0],note:'只读旧信。'},...rows.slice(1)]}),/不能重交/)
+ w.pending=null
+ w.edit={numbers:[101]}
+ const revised=stageEdits(w,b,[{number:101,note:'只读旧信。'}])
+ assert.equal(revised.draft.beats[0].chapters[0].note,'只读旧信。')
+ assert.equal(result.draft.beats[0].chapters[0].note,'查验旧信。')
+ assert.deepEqual(revised.draft.beats[0].chapters.slice(1),result.draft.beats[0].chapters.slice(1))
+ assert.deepEqual(b,emptyBoard())
+})
+
+test('page metadata and redundant fields must agree with the exact chapter positions and content',()=>{
+ const page={from:11,plot:'渡口',summary:'等雨停。',chapters:[{number:11,title:'伞',note:'看伞。'},{number:12,title:'船',note:'留船。'}]}
+ const run=batch=>stageBatch({step:1,contract:{cards:{from:11,to:12,total:2}}},emptyBoard(),batch).draft
+ const [{number,title,note},last]=page.chapters
+ const enriched={number,title,note,name:title,content:note,plot:page.plot,summary:page.summary}
+ const expected=run(page)
+ assert.deepEqual(run({...page,chapters:[enriched,last]}),expected)
+ assert.deepEqual(run({from:11,chapters:[{...enriched},last]}),expected)
+ assert.equal(expected.beats[0].title,page.plot)
+ assert.deepEqual(expected.beats[0].chapters.map(c=>c.number),[11,12])
+ for(const changes of [{number:10},{number:'11'},{name:'另一个标题'},{content:'没过河。'},{summary:'换一个梗概'},{plot:'甲板'},{status:'completed'}]){
+   assert.throws(()=>run({...page,chapters:[{...enriched,...changes},last]}),/第 11 章/)
+ }
+ assert.throws(()=>run({...page,tasks:[]}),/batch/)
+})
+
 test('the panel explains known provider errors without copying private error messages',()=>{
  const reason=error=>publicEvent({type:'turn/end',seq:5,time:7000,data:{reason:{kind:'error',error}}})
  const malformed=reason({code:'MALFORMED_RESPONSE',message:'private request'})
@@ -149,4 +237,29 @@ test('a rendered choice with chapter-shaped examples cannot create fallback card
  foldEvent(v,assistant(msg))
  assert.equal(v.outline[0].chapters[0].number,101)
  assert.equal(v.questions.length,1)
+})
+
+test('source screening and Main review are separate and missing evidence always wins',()=>{
+ const w=assignment()
+ const citations=[{check:1,chapter:98,paragraph:1,quote:'守卫敲门'}]
+ w.candidate.basis={checks:[{question:w.contract.checks[0],citations}],chapters:[]}
+ w.candidate.metrics={...w.candidate.metrics,missing:null,checked:1}
+ const project=()=>assessPlanning(w,w.contract.deliverables.map(d=>({title:d.title,status:'done'})))
+ assert.equal(project().outcome.supported,0)
+ const response={index:1,verdict:'supported',reason:'守卫正在门口敲门',passage:'守卫敲门'}
+ for(const passage of ['臆造引文',undefined,'敲']){
+   w.evidenceReview=[{...response,passage}]
+   assert.equal(project().outcome.supported,0)
+ }
+ w.evidenceReview=[response]
+ assert.equal(project().outcome.supported,1)
+ assert.equal(project().steps[0].status,'done')
+ w.evidenceReview=[{...response,verdict:'partial',reason:'只知敲门，不知哪道门'}]
+ assert.equal(project().steps[0].status,'partial')
+ w.evidenceReview=[response,response]
+ assert.equal(project().outcome.supported,0)
+ w.evidenceReview=[response]
+ w.candidate.basis.checks[0].issue='未引第 98 章末段落'
+ assert.equal(project().outcome.supported,0)
+ assert.match(renderChapterReply({revision:1,board:emptyBoard()},emptyBoard(),null,project().outcome),/待核实 · 守卫在哪.*未引第 98 章末/)
 })

@@ -13,7 +13,7 @@ assert.ok(process.env.LG_PLAYWRIGHT_MODULE, 'Set LG_PLAYWRIGHT_MODULE to an inst
 assert.ok(process.env.LG_CHAT_UI_TEST_ROOT, 'Set LG_CHAT_UI_TEST_ROOT to an isolated LitIsLand directory')
 const parent = resolve(process.env.LG_CHAT_UI_TEST_ROOT)
 assert.ok(parent.split('/').includes('LitIsLand'), 'Use LitIsLand, never the daily app profile')
-export async function startDesktop(preset){
+export async function startDesktop(preset,scenario=''){
 if(preset)assert.ok(['lg','standard'].includes(preset))
 mkdirSync(parent, {recursive:true})
 const root = mkdtempSync(join(parent, 'desktop-'))
@@ -22,7 +22,15 @@ const fixture = join(root, 'fixture')
 mkdirSync(profile, {recursive:true})
 mkdirSync(fixture)
 copyFileSync(join(tests, preset?'planning-fixture.mjs':'session-fixture.mjs'), join(fixture, 'index.js'))
-if(preset){
+if(scenario==='character'){
+ const {createCharacterFixture}=await import('../../lg-agent-teams/tests/character-fixture.mjs')
+ createCharacterFixture(join(root,'story'))
+}else if(scenario==='trial'){
+ const {createBook}=await import('../../lg-books/tests/fixture.mjs')
+ const {db}=createBook(join(root,'story'))
+ if(process.env.LG_TEST_RETAIN_TRIAL==='1')db.exec("UPDATE documents SET state='archived' WHERE id=5")
+ db.close()
+}else if(preset){
  const {initializeBook,previewCreation}=await import(join(source,'dsh-plugins/lg-books/src/initialize.js'))
  initializeBook({...previewCreation(join(root,'story'),'守灯人工作室'),operation:'lg-planning-desktop-test'})
 }else{
@@ -36,7 +44,7 @@ const dependencies = {
   'dsh-claude-style':'link:'+join(source,'dsh-plugins/dsh-claude-style'),
   'dsh-better-sidebar':'link:'+join(source,'dsh-plugins/dsh-better-sidebar'),
   'lg-brand':'link:'+brand,
-  ...preset?{'lg-books':'link:'+join(source,'dsh-plugins/lg-books'),'lg-agent-teams':'link:'+join(chat,'../lg-agent-teams')}:{},
+  ...preset?{'lg-books':'link:'+join(chat,'../lg-books'),'lg-agent-teams':'link:'+join(chat,'../lg-agent-teams')}:{},
   'lg-chat':'link:'+chat,
   'lg-chat-ui-fixture':'link:'+fixture,
 }
@@ -54,7 +62,7 @@ writeFileSync(join(profile,'cordis.patch.yml'), '- id: locale\n  name: "@deepsee
 
 const env={...process.env,DSH_HOME:join(root,'home')}
 if(preset){
- Object.assign(env,{LG_TEST_PRESET:preset,LG_TEST_LOG:join(root,'trace.jsonl'),LG_FIXTURE_BOOK:join(root,'story'),LG_DSH_ROOT:join(source,'dsh')})
+ Object.assign(env,{LG_TEST_PRESET:preset,LG_TEST_SCENARIO:scenario,LG_TEST_LOG:join(root,'trace.jsonl'),LG_FIXTURE_BOOK:join(root,'story'),LG_DSH_ROOT:join(source,'dsh')})
  appendFileSync(join(profile,'cordis.patch.yml'),`- id: lg-books
   config:
     projects: [${JSON.stringify(env.LG_FIXTURE_BOOK)}]

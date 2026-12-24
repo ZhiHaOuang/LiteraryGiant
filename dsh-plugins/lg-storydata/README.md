@@ -2,7 +2,7 @@
 
 **Story Data → Information Protocol** 从左到右是资料域、分类和连续阅读区。点按、悬停或用方向键选择分类，右栏会定位到对应字段。也可以直接在右栏上下滚动，分类会跟随当前阅读位置。聚焦阅读区后，Home 和 End 分别跳到首尾。目录、示例和对话滚到边界后，滚轮可以继续移动页面。
 
-- **人物登记** 沿用六类人物协议。字段旁显示数量、类型和长度上限。带点线的约束可以展开，查看单选值或列表限制。缺少年龄时留空，不能用 0 代表未知。
+- **人物登记** 在六类目录中查看字段、数量、格式及选填规则。点击“变化示例”后用鼠标或方向键选择情节时点，查看受影响事项的当时取值。收起后恢复完整目录。示例在本地切换，不调模型、不登记作品。
 - **创作参考** 的 28 个情节与环境主题按成员拆开，例如“事件先后与并行”包括事件、顺序和参照事件。参考示例复用人物字段的类型校验。点击分类右侧的“词项”可查看内置或已采纳的词表。早期保存在本机的文字示例仍可阅读。
 - **Books 记录** 的情节与环境示例按 [Books 契约](../lg-books/src/story-data/contract.json) 展示字段、关联 ID、枚举及数量限制。示例均为虚构。扩展创作参考不会改写书内数据库。
 - **Protocol Assistant** 在同一段聊天中解释已有协议、澄清意图和预览新增提议。草稿保留开始输入时的资料域和分类。对话保存在本机，Enter 发送，Shift+Enter 换行。
@@ -67,9 +67,39 @@
 
 ## 人物登记 v2
 
-人物内在包括简介、能力、性格，人物外在包括状态、经历、关系。单项或多项由每个字段的 `many` 指定。称谓保存一个主称谓和一个别称数组。身份每条都有自己的过去／当前标记。年龄存为非负整数，未知时省略。每项目标将意图、动机和进展放在一起。经历将梗概与详述放在一起。面板示例仅用于解释字段。
+Story Data、Dashboard 和 Agent Teams 共用 [登记协议](src/registration.js)。六类用于展示，作品内用人物 ID、`core@2.<类别 id>` 和稳定的事项 `key` 定位。字段 `facet` 决定结构，`many` 决定能否并列多项。选填成员可以省略，显式 `null` 表示未知。旧配置读取时保留本地增补的字段、类别和枚举，不自动重写已存协议或作品。
 
-Story Data 和 Agent Teams 共用 [登记协议](src/registration.js)。新人物条目写入对应的 `core@2.<类别 id>` 模块。沿用现有候选、独立审查、证据与版本检查。例如，简介的一个条目可写为 `{"key":"age","facet":"age","structured":26,"sources":[1]}`。一条身份则可写为 `{"key":"doctor","facet":"identity","structured":{"name":"渡口医师","period":"当前"},"sources":[1]}`。一次候选提交该模块完整的有效条目集，每个来源序号指向本次模块证据。读取用 `literaryStoryData.registeredCharacter(path,{id})`，返回结构值。Book Records 同时支持按模块、字段筛选。
+| 类别 | Main 中的一项 | 更新时的取舍 |
+| --- | --- | --- |
+| 简介 | 一个主称谓及别称、年龄、种族、外貌各自独立，每个身份一条 | 年龄未知时省略。转任时更新原身份的时间状态，再登记新身份 |
+| 能力 | 一项技能，分开写表现、程度、用途和限制 | 实际用途可以单独补充。没有证据时不填条件和代价 |
+| 性格 | 一种倾向和典型行为 | 单次举动留作观察，重复印证时只补证据 |
+| 状态 | 每项目标、每个认知主题及其他当前处境 | 认知按持有人、对象和主题区分。改变判断时用新依据，旧判断留在原版本 |
+| 经历 | 关键事件的一句话梗概和详述 | 可后补影响，情节原貌由事件保存 |
+| 关系 | 对象、关系及本人的态度、适用情境与约束 | 关系身份和主观态度可分别更新 |
+
+### 按事项提议
+
+在原 [候选格式](src/contract.json) 的单个 change 中使用 `operations`。外层保留模块摘要、依据性质、关联、原文锚点及 `expected_revision`。下列示例只变更一项技能的程度和表现，保留已有用途及证据。
+
+```json
+{
+  "operations": [
+    {
+      "op": "update", "key": "fire", "sources": [1],
+      "structured": {"level": "熟练", "performance": "训练时能同时控制多指火苗。"}
+    }
+  ]
+}
+```
+
+- `create` 同时填 `facet` 和 `structured`。例如 `{"op":"create","key":"age","facet":"age","structured":26,"sources":[1]}`。
+- `update` 提交改变的属性或新的单值。`extend` 只补缺失属性或追加不重复的短标签。`suspend` 暂停技能或目标，保留掌握程度或目标内容，通过 `update` 加 `resume:true` 恢复。`retire` 结束当前事项，旧版仍可查。暂停和结束都需要 `reason`。
+- `support` 只补证据，重复证据不产生修订。新增佐证经审查会推进模块版本，事项内容及其最后变更版本保持不变。
+- 每个 `key` 每批只操作一次，`sources` 从 1 起指向该模块本次提交的 `evidence`。每项操作引用 1–8 条，新引文池最多 192 条，每模块最多 24 项。合并时重新编号、去重，有效属性沿用的旧依据不占新引文额度。旧整组 `entries` 输入仍限 8 条依据，不与 `operations` 混用，不能靠省略原有事项来结束它。
+- 用 `field_sources` 将顶层属性映射到本项的引文编号。如 `{"op":"update","key":"fire","structured":{"level":"熟练","limit":null},"sources":[1,2],"field_sources":{"level":[1],"limit":[2]}}`。省略属性沿用旧值及其依据，清空可选属性须显式提交 `null`。旧值可通过历史版本回查。没有细分依据时按整项来源追溯，定向 Teams 对多属性、多引文另有约束。
+- 同一模块内不同事项可以独立推进。通过审查后若仅有其他事项更新，服务可在最新版本重放已审操作。相同事项被改过、关联发生变化或经过整组替换均须重新比较。Teams 的任务范围须覆盖引用的旧依据和新依据。
+- `registeredCharacter(path,{id})` 返回当前事项及 `entryProof` 章节索引，`changedAtRevision` 标出内容最后一次变更的模块版本。当前 Main 是作者视图，不改写时序候选。`history` 按模块查历史。`entrySources(path,{id,module,revision,key,member,offset,limit})` 可查单个顶层成员的引文，省略 `member` 查整项。提供任一分页参数返回 `{items,offset,limit,total}`，每页默认 30 条、最多 100 条。不分页时沿用数组返回，超过 100 条须分页。
 
 协议助手使用 App 默认模型。每次发送结合草稿开始时选中的分类、该资料域的有效协议和近期对话，一次模型请求即可解释、追问或生成提议。人物可以新增类别、字段或枚举值；情节、环境的创作目录可以新增类别、主题或词项。模型生成提议后，由作者预览并点击 **Apply**。服务核对操作范围、提议与当前版本，将增量修订存入 App 配置目录的 `lg-storydata/registration.sqlite3`，作用于该配置下的协议。情节与环境的目录修订用于浏览和解释，Books 的作品资料字段由其自身协议定义。人物的新字段可登记到 Main，沿用原有来源和审查流程。本地 CLI 用 `registered-character ID` 读取新版人物，通过 `LG_STORYDATA_PROFILE` 选择同一配置目录。
 
@@ -91,8 +121,8 @@ DSH 提供 `literaryOutline` 服务，依赖 `literaryBooks`。作品登记和�
 
 1. 用 `main(path,{section,id,offset,limit})` 读取作者当前视图，取得待更新模块的 revision。单页默认 30 条，最多 100 条。
 2. 用 `propose(path,proposal,actor)` 提交符合 [更新 Schema](src/contract.json) 的对象。新模块填 `expected_revision: 0`。同批可引用新建档案。服务返回不可变的候选 token，或 `no_change`。
-3. 审查员用 `inspect(path,token)` 比较每项 before / after 及原文，判断信息是否值得保留。用 `review(path,token,{decision,reason},reviewer)` 提交 approved 或 rejected。调用方从实际会话身份绑定 actor 与 reviewer。两者必须不同。此接口信任宿主插件身份，不是操作系统的身份认证。
-4. `commit(path,token)` 只应用通过审查的精确候选。按条目溯源使用 `history(path,{id,module,offset,limit})`。
+3. 审查员用 `inspect(path,token)` 比较前后值和原文。`review_items` 列出本候选的编号及实际变更、沿用和清空的结构成员。用 `review(path,token,{items:[{ref:"r1",decision:"approved",reason:"与引文相符"}]},reviewer)` 一次交齐每个编号的决定和理由，可分别批准或退回。相互依赖的操作使用相同 `review_group`，必须同进同退。单事项及旧整组提议仍支持 `{decision,reason}`。宿主用两个不同的真实会话绑定提议人和审查人。
+4. 混合结论返回 `partial:true` 和 `approved`、`rejected` 编号列表。`commit(path,token)` 只提交获准操作，全部退回则无法提交。原始提议和逐项判决留在 `inspect`，按模块溯源使用 `history(path,{id,module,offset,limit})`。结构或引文不合格的提议在审查前退回修正。
 5. Novel Dashboard 的人物卡按当前 Story Data 协议分为人物内在与人物外在。每个栏目优先显示已审查的新版登记，缺少该模块时可查看对应的旧版资料。人物卡展示适用范围与候选状态。资料服务可通过 `entrySources` 按人物、模块、修订和条目标识查阅引文。情节与环境的已审查摘要位于各自板块末尾。
 
 宿主或本地调用方可用 `enablePack(path,{id,version,modules})` 启用书级扩展，例如 `{"id":"example","version":1,"modules":{"note":["people"]}}`。之后该书的人物档案可选填 `example@1.note`。每本书固定包定义，`packs(path)` 可读取。首版扩展复用同一摘要结构，新的字段类型和包升级迁移可随实际内容 core 增加。

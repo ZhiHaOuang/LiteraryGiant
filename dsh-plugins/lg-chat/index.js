@@ -5,10 +5,14 @@ import {publicEvent,teamSnapshot,teamActivity,isWorkBeat,boardChanges} from './s
 import {briefSection,buildBrief} from './src/brief.js'
 import {reportChapterStep,requireWriteStep,renderChapterReply,chapterReplyStream} from './src/chapter-work.js'
 import {chapterPlanInput,openingPlan,withOpeningReceipts} from './src/opening-plan.js'
-import {planningRequest,soloRequest,newPlanningChoices,planningChoiceSource} from './src/planning-request.js'
-import {receivePlan,choiceBeforeCards,decisionBoard,waitingSteps,planningLink,resumePlanning,unfinishedChoice,singleCardBoard,planningIntegration} from './src/planning-handoff.js'
+import {planningRequest,focusedChapter,soloRequest,newPlanningChoices,planningChoiceSource} from './src/planning-request.js'
+import {receivePlan,choiceBeforeCards,decisionBoard,waitingSteps,planningLink,resumePlanning,unfinishedChoice,savedWork,restoreWork,singleCardBoard,planningIntegration} from './src/planning-handoff.js'
+import {beginReview,completeReview} from './src/event-review.js'
+import {checkedConflicts} from './src/story-continuity.js'
+import {draftComparison,suspendDraft,continueDraft,reviewView,reviewFocusedEdit} from './src/plan-review.js'
+import {stageBatch,stageEdits,focusedRequest,needsOutline,validateOutline,batchRange,pageWidth} from './src/planning-batches.js'
 import {contractSchema,planningContract} from './src/planning-contract.js'
-import {recordPreparation,assessPlanning} from './src/planning-outcome.js'
+import {recordPreparation,assessPlanning,coverageCorrection} from './src/planning-outcome.js'
 import {boardDiscussion,discussionRequest,completedDiscussionStep,executeDiscussionStep,discussionSummary} from './src/discussion-step.js'
 import {createPlanPresentation} from './src/plan-presentation.js'
 import {workGuidance,teamWorkGuidance,memberGuidance} from './src/guidance.js'
@@ -26,6 +30,7 @@ export function apply(ctx){
   ctx.inject(['literaryTeams','tools'],scope=>{
     scope.tools.guard(exec=>{
       if(soloTurns.has(exec.agent)&&exec.name==='lg_team_delegate')return '作者要求本轮由 Main 独立处理'
+      if(chapterWork.get(exec.agent)?.focus&&exec.name!=='lg_chat_update')return '本轮仅可修正作者指定的章卡'
       if(chapterWork.get(exec.agent)?.candidate&&!integrationTools.has(exec.name))return '整理规划候选时只能使用工作板和作者澄清工具'
     })
   })
@@ -36,8 +41,12 @@ export function apply(ctx){
         yield* next();return
       }
       const agent=scope.agents.get(id),work=chapterWork.get(agent)
+      if(work?.waitingNotice){
+        yield* chapterReplyStream(work.waitingNotice,options.signal)
+        return
+      }
       if(work?.staleChoice){
-        yield* chapterReplyStream('原方案或工作板已变化，请按最新进展重新规划。',options.signal)
+        yield* chapterReplyStream(work.notice??'原方案或工作板已变化，请按最新进展重新规划。',options.signal)
         return
       }
       if(!options.tools?.some(t=>t.name==='lg_chat_progress')){
@@ -50,8 +59,8 @@ export function apply(ctx){
         work.reply=null
         const current=store.read(id)
         const text=current.revision===reply.revision
-          ?renderChapterReply(current,reply.before,work.authorAnswer,reply.outcome,reply.alternatives)
-          :renderChapterReply(current,reply.before,work.authorAnswer)
+          ?reply.pause??renderChapterReply(current,reply.before,work.authorAnswer,reply.outcome,reply.alternatives)
+          :reply.pause?'面板已变化，请重新查看当前待办。':renderChapterReply(current,reply.before,work.authorAnswer)
         yield* chapterReplyStream(text,options.signal)
         return
       }
@@ -62,13 +71,17 @@ export function apply(ctx){
           if(((chunk.type==='text-delta'||chunk.type==='reasoning-delta')&&chunk.text) ||
              (chunk.type==='tool-call-delta'&&(chunk.name||chunk.argumentsDelta))){
             if(!work?.candidate)attempt.phase='receiving'
-            else if(work.pending)attempt.phase='review'
+            else if(work.correctingBatch)attempt.phase='correcting'
+            else if(work.pending||work.review)attempt.phase='review'
             else if(choiceBeforeCards(work))attempt.phase='compare'
             else attempt.phase='organize'
           }
         }
         if(work?.planning&&!Object.hasOwn(work.planning,'prepared')){
           try{
+            // Persist the actual click before Main's opening request, even if
+            // the panel is backgrounded and the provider rejects its first call.
+            if(work.planning.resume?.optionId)await readConversation(id,options.signal)
             const prepared=ctx.get('literaryTeams').preparePlanning?.(agent,work.planning)??null
             work.planning.prepared=prepared
             if(prepared)recordPreparation(store,id,work.planning.messageId,prepared)
@@ -97,20 +110,29 @@ export function apply(ctx){
               const board={...snapshot.board,beats:beats.length?beats:orderedBeats(snapshot.conversationView?.outline??[])}
               work.candidate=await ctx.get('literaryTeams').plan(agent,{
                 ...work.planning,contract:work.contract,board,revision:snapshot.revision,
-                authorAnswer:work.planning.reuse??snapshot.conversationView?.authorReply??null,steps:work.plan?.map(s=>s.title)??[]
+                authorAnswer:work.planning.repair?work.authorAnswer:work.authorAnswer??snapshot.conversationView?.authorReply??null,steps:work.plan?.map(s=>s.title)??[]
               },options.signal)
               options.signal?.throwIfAborted()
               ctx.get('literaryTeams').checkPlan(agent,work.candidate)
               const target=work.contract?.cards
-              if(work.planning.resume?.optionId&&work.authorAnswer&&target?.total===1&&target.from&&
-                 !board.beats.length&&!snapshot.board.beats.length)work.singleChapter=target.from
+              const selected=work.planning.resume?.optionId&&work.authorAnswer
+              const direct=target?.total>6&&work.contract.optionCount===1&&!work.contract.deliverables.some(d=>d.kind==='choice')
+              if(work.delivery==='chapter_plan'&&(selected||direct)&&target?.from&&!board.beats.length&&!snapshot.board.beats.length){
+                if(target.total===1)work.singleChapter=target.from
+                else if(target.total<=120&&target.total===target.to-target.from+1){
+                  work.batchMode=true
+                  work.outline=work.candidate.sections
+                }
+              }
               if(work.contract)store.record(id,receivePlan(work))
             }
           }catch(error){
             options.signal?.throwIfAborted()
             work.stopStatus=/缺少正文|缺少材料|章节不存在|阅读截止章超出作品/u.test(error.message)?'missing':'failed'
-            store.record(id,{key:'plan-failed:'+work.planning.messageId,at:new Date().toISOString(),role:'coordinator',source:'execution',status:work.stopStatus,summary:'本轮规划未完成，未写入章节卡'})
-            yield* chapterReplyStream('规划未完成。'+error.message,options.signal)
+            if(error.repair)work.failedMember=error.repair
+            const failure=error.repair?'规划未完成，已保留原任务'+(error.repair.exhausted?'。本成员额度已用完':''):'本轮规划未完成，未写入章节卡'
+            store.record(id,{key:'plan-failed:'+work.planning.messageId,at:new Date().toISOString(),role:'coordinator',source:'execution',status:work.stopStatus,summary:failure})
+            yield* chapterReplyStream(failure+'。'+error.message+(error.repair&&!error.repair.exhausted?' 可在阶段待办让原规划成员继续修正。':''),options.signal)
             return
           }
         }
@@ -125,7 +147,14 @@ export function apply(ctx){
         }
         const messages=withOpeningReceipts(options.messages)
         let stream
-        if(work?.candidate){
+        if(work?.focus){
+          const current=store.read(id)
+          if(current.revision!==work.focus.revision||!work.edit){
+            yield* chapterReplyStream('章卡已变化，请查看最新工作板后再决定。',options.signal)
+            return
+          }
+          stream=scope.llm.stream(focusedRequest(options,messages,current,work.focus.number))
+        }else if(work?.candidate){
           const request=planningIntegration(options,messages,work,integrationTools)
           // After a failed conversion, serialize the selected proposal into
           // four short fields. The separate review keeps the author's model settings.
@@ -149,12 +178,17 @@ export function apply(ctx){
   const read=id=>{
     const teams=ctx.get('literaryTeams')
     const snapshot=store.read(id)
-    const all=teams?teams.store.tasks(id).filter(t=>t.owner===id):[],members=teamSnapshot(all)
+    const state=store.progress(id,snapshot.revision)
+    const recovery=state?.kind==='retry'?{id:state.id,end:state.end,revision:snapshot.revision,
+      answer:state.work.authorAnswer??null,question:state.work.planning.resume?.question??null,member:!!state.repair,exhausted:!!state.repair?.exhausted,
+      recheck:!!teams?.canRecheck?.(id,state.repair)}:undefined
+    const review=reviewView(state)
+    const all=teams?teams.store.tasks(id).filter(t=>t.owner===id&&t.role!=='character'):[],members=teamSnapshot(all)
     const linkedMembers=all.filter(t=>snapshot.board.tasks.some(r=>r.teamTaskId===t.id)&&!members.some(m=>m.id===t.id))
     const activity=[...store.activity(id),...teamActivity(members)].sort((a,b)=>String(a.at).localeCompare(String(b.at))).slice(-100)
     const agent=ctx.get('agents')?.get(id)
     const agentPreset=agent && (ctx.get('agentPresets')?.composedPreset(agent.ctx)??agent.session.header.agentPreset)
-    return {...snapshot,agentPreset:agentPreset??null,modelPhase:generating.get(id)?.phase??null,conversationView:store.conversation(id)?.view??initialView(),members,linkedMembers:teamSnapshot(linkedMembers),activity,teamsAvailable:!!teams,omittedMembers:Math.max(0,all.length-members.length)}
+    return {...snapshot,...recovery?{recovery}:{},...review?{review}:{},agentPreset:agentPreset??null,modelPhase:generating.get(id)?.phase??null,conversationView:store.conversation(id)?.view??initialView(),members,linkedMembers:teamSnapshot(linkedMembers),activity,teamsAvailable:!!teams,omittedMembers:Math.max(0,all.length-members.length)}
   }
   async function readConversation(id,signal,showPlan=false){
     sessionKey(id)
@@ -171,7 +205,7 @@ export function apply(ctx){
         for(let i=start;i<=cursor;i++){
           const event=events[i]
           const receipt=foldEvent(view,event)
-          if(receipt){
+          if(receipt&&!receipt.id.startsWith('drift:')){
             const previous=store.read(id)
             const answered=previous.board.tasks.find(t=>t.id===receipt.id&&t.title===receipt.title&&t.status==='waiting')
             if(answered)store.update(id,previous.revision,{...previous.board,tasks:previous.board.tasks.map(t=>t===answered?{...t,status:'done'}:t)},'author')
@@ -184,6 +218,8 @@ export function apply(ctx){
       snapshot.agentPreset??=observation.events.findLast(e=>e.type==='agent-preset/selected')?.data?.agentPreset??observation.header?.agentPreset??null
       const books=ctx.get('literaryBooks')
       snapshot.bookPath=books?.list().find(b=>!b.error&&!b.archived&&b.path===observation.header.cwd)?.path??null
+      snapshot.characterStudies=!!(snapshot.bookPath&&!observation.header.parentSession&&
+        ['standard','lg'].includes(snapshot.agentPreset)&&ctx.get('literaryTeams')?.characters)
       if(showPlan&&snapshot.conversationView.planLink&&!snapshot.board.beats.some(b=>!isWorkBeat(b))){
         const view=snapshot.conversationView
         const beats=await readPlan(observation.header.cwd,view.planLink,view.workingChapter,ctx.get('literaryBooks'))
@@ -192,12 +228,12 @@ export function apply(ctx){
       return snapshot
     }finally{observation[Symbol.dispose]()}
   }
-  const update=(id,revision,board,actor)=>{
-    const tasks=ctx.get('literaryTeams')?.store.tasks(id)??[]
+  const update=(id,revision,board,actor,preservePosition=false)=>{
+    const tasks=ctx.get('literaryTeams')?.store.tasks(id).filter(t=>t.role!=='character')??[]
     for(const item of board.tasks??[])if(item.teamTaskId&&!tasks.some(t=>t.owner===id&&t.id===item.teamTaskId))throw Error('绑定的 Agent 任务不属于当前会话')
     const previous=store.read(id).board
     if(actor==='agent'){
-      board=locateCurrentBeat(board)
+      if(!preservePosition)board=locateCurrentBeat(board)
       const existing=previous.beats
       for(const beat of board.beats??[]){
         if(isWorkBeat({...beat,chapters:beat.chapters??[]})&&!existing.some(b=>b.id===beat.id&&b.title===beat.title))throw Error('情节必须描述故事里发生的事。任务拆分请用 lg_chat_progress 的 steps。')
@@ -213,18 +249,88 @@ export function apply(ctx){
     const own=exec=>{const agent=exec.agent;if(!agent||agent.session.header.parentSession)throw Error('仅当前主会话可以修改此工作面板');return agent.id}
     const register=(name,description,parameters,execute)=>scope.tools.register({name,description,parameters,output:{schema:{type:'object',additionalProperties:true},render:(_args,value)=>[{type:'text',text:JSON.stringify(value)}]},execute})
     scope.effect(()=>register('lg_chat_read','读取当前会话工作面板、情节计划和进度版本。不代表正式故事状态。需要当前面板且尚未从进展汇报取得版本，或版本冲突时读取。',{type:'object',properties:{},required:[],additionalProperties:false},(_args,exec)=>ctx.get('sessionQuery')?readConversation(own(exec)):read(own(exec))),'lg-chat: read tool')
-    function writeBoard({revision,board,verification,decision,card},exec){
+    function reviewOrAsk(id,work,before,comparison,callId){
+      const request=beginReview(work,comparison,before.revision)
+      if(!request)return suspendDraft(store,id,work,before,comparison,callId)
+      store.record(id,{key:'comparing:'+request.reviewId,role:'coordinator',source:'agent',at:new Date().toISOString(),
+        status:'reported',summary:'对照原案 · 核对 '+request.checks+' 项事件的实际含义',...assessPlanning(work,work.plan)})
+      return request
+    }
+    function writeBoard({revision,board,verification,decision,card,batch,outline,edits,reviewId,judgments},exec){
       const id=own(exec),work=chapterWork.get(exec.agent)
+      if(work?.reply?.pause||store.progress(id,revision)?.kind==='drift')throw Error('请等待作者确认原方案的调整')
+      if(work?.review||reviewId!==undefined||judgments!==undefined){
+        if(!work?.review||[board,verification,decision,card,batch,outline,edits].some(v=>v!==undefined))
+          throw Error('本次只核对原案与章卡，不写卡或提交其他内容。')
+        const before=store.read(id)
+        if(revision!==before.revision||work.candidate.revision!==revision)throw Error('工作板已变化，请重新读取。')
+        ctx.get('literaryTeams').checkPlan(exec.agent,work.candidate)
+        const comparison=completeReview(work,{revision,reviewId,judgments})
+        const same=judgments.filter(j=>j.verdict==='same').length
+        store.record(id,{key:'compared:'+reviewId,role:'coordinator',source:'agent',at:new Date().toISOString(),
+          status:'reported',summary:'核对 '+judgments.length+' 项事件 · '+same+' 项原意保留',
+          detail:judgments.map(j=>'第 '+j.chapter+' 章 · '+j.reason).join('\n'),...assessPlanning(work,work.plan)})
+        if(comparison.findings.length)return suspendDraft(store,id,work,before,comparison,exec.callId)
+        return {saved:false,revision,reviewed:judgments.length,next:work.pending?'核对最终版本':'继续拟卡'}
+      }
+      const editing=edits!==undefined
+      if(editing&&(!work?.edit||[board,verification,decision,card,batch,outline].some(v=>v!==undefined))||
+         work?.edit&&!editing)throw Error('当前修正仅能提交指定章号的 edits，不能提交其他章或整批草稿。')
+      if((work?.batchMode||work?.decisions?.length)&&work.pending&&!verification)throw Error('整批暂稿已冻结，请单独复核当前候选。')
+      if(outline!==undefined&&(!work||!needsOutline(work)||[board,verification,decision,card,batch].some(v=>v!==undefined)))
+        throw Error('仅可在分批拟卡前单独提交情节分段。')
+      if(batch!==undefined&&(!work?.batchMode||board!==undefined||card||decision||verification))throw Error('只能在当前分章任务中单独提交 batch。')
       if(card!==undefined&&(!work?.singleChapter||board!==undefined||decision||verification))throw Error('请在本轮单章规划中单独提交 card。')
       if(decision&&(!work?.candidate||board!==undefined||verification))throw Error('只能在当前规划交回后单独发起方向选择。')
       if(!work && !verification)return update(id,revision,board,'agent')
       if(work?.planning&&!work.candidate)throw Error('等待规划成员交回候选后再修改工作板。')
       if(work?.candidate&&work.candidate.revision!==revision)throw Error('规划候选与当前工作板版本不符。')
       if(work?.candidate)ctx.get('literaryTeams').checkPlan(exec.agent,work.candidate)
-      if(verification&&(!work?.pending||board!==undefined))throw Error('请单独核对当前轮候选，使用其 candidateId。')
+      if(verification&&(!work?.pending||[board,batch,outline,decision,card,edits].some(v=>v!==undefined)))throw Error('请单独核对当前轮候选，使用其 candidateId。')
       const before=store.read(id)
       if(before.revision!==revision)throw Error('计划已被更新，请重新读取后再修改。')
-      if(work.singleChapter&&!verification&&!card)throw Error('请提交本轮指定单章的 card，保留作者答复。')
+      if(work.focus){
+        if(revision!==work.focus.revision||!work.edit)throw Error('指定章卡或工作板版本已变化。')
+        const {draft}=stageEdits({...work},before.board,edits)
+        const waiting=reviewFocusedEdit(store,id,work,before,draft,exec.callId)
+        if(waiting)return waiting
+        const next=update(id,revision,draft,'agent',true)
+        work.edit=null
+        work.reply={before:before.board,step:work.step,callId:exec.callId,accepted:false,revision:next.revision}
+        return {saved:true,revision:next.revision,edited:[work.focus.number]}
+      }
+      if((work.batchMode||editing)&&!verification){
+        requireWriteStep(work)
+        if(outline!==undefined){
+          work.outline=validateOutline(outline,work.contract.cards,work.candidate.basis?.previous?.brief??work.planning.brief,work.planning.prepared)
+          work.outlineStep=work.step
+          work.plan=work.plan.map((s,i)=>({...s,status:i===work.plan.length-1?'running':'done'}))
+          const progress=assessPlanning(work,work.plan)
+          store.record(id,{key:'outline:'+work.planning.messageId,at:new Date().toISOString(),role:'coordinator',
+            source:'agent',status:'reported',summary:'已划分 '+work.outline.length+' 个情节，开始拟卡',outline:work.outline,...progress})
+          return {saved:false,revision,outline:work.outline,next:batchRange(work.contract.cards,0,pageWidth(work))}
+        }
+        let staged
+        try{
+          staged=editing?stageEdits(work,before.board,edits):stageBatch(work,before.board,batch)
+          work.correctingBatch=false
+        }catch(error){
+          work.correctingBatch=true
+          throw error
+        }
+        if(staged.next){
+          const comparison=draftComparison(work,staged.draft)
+          if(comparison?.findings.length)return reviewOrAsk(id,work,before,comparison,exec.callId)
+          work.plan=work.plan.map((s,i)=>({...s,status:i===work.plan.length-1?'running':'done'}))
+          const progress=assessPlanning(work,work.plan)
+          const label=staged.edited?'只修正第 '+staged.edited.join('、')+' 章':'暂拟第 '+staged.range.from+'—'+staged.range.to+' 章'
+          store.record(id,{key:'batch:'+work.planning.messageId+':'+staged.count,at:new Date().toISOString(),role:'coordinator',
+            source:'agent',status:'reported',summary:label+' · '+staged.count+'/'+work.contract.cards.total+' 张，未保存',...progress})
+          return {saved:false,revision,staged:staged.count,next:staged.next}
+        }
+        board=staged.draft
+      }
+      if(work.singleChapter&&!editing&&!verification&&!card)throw Error('请提交本轮指定单章的 card，保留作者答复。')
       if(card!==undefined)board=singleCardBoard(before.board,work.singleChapter,card)
       if(work.candidate?.reused&&!verification){
         if(decision||!Array.isArray(board?.beats))throw Error('请沿用当前作者选择，只提交情节和章节。')
@@ -235,9 +341,22 @@ export function apply(ctx){
       if(verification){
         if(verification.candidateId!==pending.id || revision!==pending.revision || work.step<=pending.step)throw Error('候选版本已变化。请按当前工作板重新提交、再核对。')
         const note=pending.changed.find(c=>c.number===verification.chapter)?.note
-        if(!verification.passage?.trim()||!note?.includes(verification.passage)||!verification.check?.trim())throw Error('请引用本次变动章节的实际语句，并说明核对结果。')
+        if(typeof verification.passage!=='string'||!verification.passage.trim()||!note?.includes(verification.passage)||typeof verification.check!=='string'||!verification.check.trim())throw Error('请引用本次变动章节的实际语句，并说明核对结果。')
+      }
+      if(work.contract&&(verification||decision)){
+        const review=(verification??decision).evidenceReview
+        work.evidenceReview=Array.isArray(review)&&review.length<=6?review:[]
       }
       const candidate=verification?pending.board:validateBoard(locateCurrentBeat(withPlotFields(before.board,board)))
+      if(verification&&work.contract&&verification.conflicts!==undefined){
+        const found=checkedConflicts(verification.conflicts,candidate.beats.flatMap(b=>b.chapters))
+        if(found.length){
+          const state=work.staged??work
+          state.conflicts=[...state.conflicts??[],...found]
+          pending.comparison=draftComparison(work,candidate,true)
+          if(pending.comparison?.findings.length)return suspendDraft(store,id,work,before,pending.comparison,exec.callId)
+        }
+      }
       const chapterRows=b=>b.beats.filter(beat=>beat.chapters.length)
       const changesChapters=JSON.stringify(chapterRows(before.board))!==JSON.stringify(chapterRows(candidate))
       const choices=work.candidate&&work.contract?newPlanningChoices(before.board,candidate):[]
@@ -253,20 +372,23 @@ export function apply(ctx){
       }
       if(!waitOnly&&choiceBeforeCards(work))throw Error('首报保留了作者选择，请先提交本轮待选方向。')
       requireWriteStep(work)
-      if(changesChapters&&work.delivery==='chapter_plan' && work.authorAnswer && !verification){
+      if(changesChapters&&work.delivery==='chapter_plan' && (work.authorAnswer||work.batchMode) && !verification){
         const oldNotes=new Map(before.board.beats.flatMap(b=>b.chapters.map(c=>[c.number,c.note])))
         const changed=candidate.beats.flatMap(b=>b.chapters).filter(c=>c.note&&oldNotes.get(c.number)!==c.note)
         if(changed.length){
           const candidateId=randomUUID()
-          work.pending={id:candidateId,step:work.step,revision,board:candidate,changed}
+          const comparison=draftComparison(work,candidate,true)
+          work.pending={id:candidateId,step:work.step,revision,board:candidate,changed,comparison}
+          if(work.contract&&comparison?.findings.length)return reviewOrAsk(id,work,before,comparison,exec.callId)
           if(work.contract){
             work.plan=work.plan.map((s,i)=>({...s,status:i===work.plan.length-1?'running':'done'}))
             const progress=assessPlanning(work,work.plan)
             store.record(id,{key:'draft:'+candidateId,at:new Date().toISOString(),role:'coordinator',source:'agent',
-              status:'reported',summary:'已拟 '+changed.length+' 张章卡，核对作者答复后再保存',...progress})
+              status:'reported',summary:'已拟 '+changed.length+' 张章卡，'+(comparison?.findings.length?comparison.findings.length+' 项原方案安排待核对':'复核后再保存'),...progress})
           }
-          return {saved:false,candidateId,revision,authorAnswer:work.authorAnswer,changedChapters:changed,
-            next:'先审读候选的全部改动。逐场核对动作、物件、对话、信息接收人是否遵守作者决定，考虑间接泄露；发现违例就改写并重新提交完整 board。全都满足时单独调用 lg_chat_update({revision,verification:{candidateId,chapter,passage,check}})，引用关键章的真实原句并说明依据。'}
+          return {saved:false,candidateId,revision,...comparison?{comparison}:{},authorAnswer:work.authorAnswer,changedChapters:changed,
+            next:work.batchMode?'核对全部情节与章卡。单独提交 verification，引用关键章 note 原句。承诺、行动与时间冲突须在 verification.conflicts 引用前后章原句，不重交章卡。':
+              '先审读候选的全部改动。逐场核对动作、物件、对话、信息接收人是否遵守作者决定，考虑间接泄露；发现违例就改写并重新提交完整 board。全都满足时单独调用 lg_chat_update({revision,verification:{candidateId,chapter,passage,check}})，引用关键章的真实原句并说明依据。'}
         }
       }
       const next=update(id,revision,candidate,'agent')
@@ -274,12 +396,17 @@ export function apply(ctx){
       const link=planningLink(work,plannedChoices,next.board)
       const completed=waitOnly?waitingSteps(work):work.plan.map(s=>({...s,status:'done'}))
       const {steps,outcome}=assessPlanning(work,completed,before.board,next.board)
+      if(outcome&&work.decisions?.length)outcome.decisions=work.decisions.map(({title,answer})=>({title,answer}))
       const alternatives=work.candidate?.artifact.alternatives
       const linkedAfter=work.planning?.prepared?.after
       work.outcome=outcome
       work.candidate=null;work.planning=null
       work.pending=null
-      if(verification)store.record(id,{key:'verified:'+next.revision,at:new Date().toISOString(),role:'coordinator',source:'agent',status:'reported',summary:'核对第 '+verification.chapter+' 章：'+verification.check.slice(0,240)})
+      if(verification){
+        const {chapter,passage,check}=verification
+        store.record(id,{key:'verified:'+next.revision,at:new Date().toISOString(),role:'coordinator',source:'agent',
+          status:'reported',summary:'核对第 '+chapter+' 章与作者选择',review:{chapter,passage,check}})
+      }
       store.record(id,{key:'written:'+next.revision,at:new Date().toISOString(),role:'coordinator',source:'board',discussion:!!work.discussion,plannedChoices,planningLink:link,linkedAfter,status:outcome?.status??'done',summary:(waitOnly?'候选待作者决定 · 工作板 v':'章节卡已写入工作板 v')+next.revision,steps,outcome})
       if(work.delivery==='chapter_plan'){
         work.reply={before:before.board,step:work.step,callId:exec.callId,accepted:false,revision:next.revision,outcome,alternatives}
@@ -323,14 +450,15 @@ export function apply(ctx){
       const published=steps?assessPlanning(work,steps):{}
       const completed=completedTitle||published.steps?.some((s,i)=>s.status==='done'&&previousReport?.steps?.[i]?.title===s.title&&previousReport.steps[i].status==='running')
       const result=beat&&completed?{beatId:beat.id,goal:beat.goal,summary:summary.trim(),detail:outcome?.detail??summary.trim(),label:'Main Report'}:null
+      const correction=coverageCorrection(summary,work?.planning?.prepared)
       const reportKey='report:'+randomUUID()
-      store.record(id,{key:reportKey,...(result?{result}:{}),...(openingReport?{opening:true,contract:assignment}:{}),...(completedTitle?{awaitPaint:true}:{}),...(outcome?.detail?{detail:outcome.detail}:{}),at:new Date().toISOString(),role:task?.role??'coordinator',taskId:task?.id??'',status:'reported',summary:summary.trim(),source:'agent',...published})
+      store.record(id,{key:reportKey,...correction?{correction}:{},...(result?{result}:{}),...(openingReport?{opening:true,contract:assignment,...exec.callId?.startsWith('lg-public-plan-')?{format:'main-public-lines'}:{}}:{}),...(completedTitle?{awaitPaint:true}:{}),...(outcome?.detail?{detail:outcome.detail}:{}),at:new Date().toISOString(),role:task?.role??'coordinator',taskId:task?.id??'',status:'reported',summary:summary.trim(),source:'agent',...published})
       if(!task && steps?.length){
         // Apply any accepted panel reply before returning the editable revision.
         return Promise.all([readConversation(id,exec.signal),(openingReport||completedTitle)?presentation.wait(id,reportKey,exec.signal):null]).then(([{revision,board,conversationView},shown])=>{
-          const authorAnswer=work?.planning?.reuse??conversationView.authorReply??null
+          const authorAnswer=work?.authorAnswer??conversationView.authorReply??null
           if(work)work.authorAnswer=authorAnswer
-          return {recorded:true,revision,board,...(openingReport?{openingPlan:true}:{}),...(assignment?{contract:assignment}:{}),...(completedTitle?{discussionResult:true}:{}),...(shown?{presentation:shown}:{}),authorAnswer,...(published.outcome?{outcome:published.outcome}:{}),...(work?.plan?{steps:work.plan,next:work.contract?'成员交回后依据实际成果推进。可直接保存章节草案，或先提交作者待选事项。':work.plan.at(-1).status==='running'?'下一次调用 lg_chat_update，写卡后依据实际交付显示进度。':'按 steps 推进一项，保留标题。进度只标记执行顺序，实际交付以 outcome 为准。'}:{})}
+          return {recorded:true,revision,board,...correction?{correction}:{},...(openingReport?{openingPlan:true}:{}),...(assignment?{contract:assignment}:{}),...(completedTitle?{discussionResult:true}:{}),...(shown?{presentation:shown}:{}),authorAnswer,...(published.outcome?{outcome:published.outcome}:{}),...(work?.plan?{steps:work.plan,next:work.contract?'成员交回后依据实际成果推进。可直接保存章节草案，或先提交作者待选事项。':work.plan.at(-1).status==='running'?'下一次调用 lg_chat_update，写卡后依据实际交付显示进度。':'按 steps 推进一项，保留标题。进度只标记执行顺序，实际交付以 outcome 为准。'}:{})}
         })
       }
       return {recorded:true}
@@ -338,12 +466,22 @@ export function apply(ctx){
   }
   ctx.inject(['agents','systemPrompt'],scope=>{
     const attached=new Map(),briefs=new WeakMap()
+    // The explanatory text is already in the conversation at this point.
+    // A failed handoff must also terminate the native turn as a failure.
+    scope.on('agent/turn-stopping',({agent,turn})=>{
+      const work=chapterWork.get(agent)
+      if(work&&work.turn===turn&&work.stopStatus==='failed')throw Error('规划执行失败，未写入章卡。')
+    })
     scope.on('agent/pre-step',async ({agent,turn,step},next)=>{
       const decision=await next()
       if(decision.kind!=='enter'||agent.session.header.parentSession)return decision
       const preset=ctx.get('agentPresets')?.composedPreset(agent.ctx)??agent.session.header.agentPreset
       const authorInput=decision.messages.some(m=>m.source?.kind==='user')
       const work=chapterWork.get(agent)
+      if(authorInput&&ctx.get('literaryTeams')?.trialRequest?.(decision.messages)){
+        briefs.delete(agent);chapterWork.delete(agent);soloTurns.delete(agent)
+        return decision
+      }
       if(authorInput || work?.turn!==turn){
         if(authorInput){
           if(soloRequest(decision.messages))soloTurns.add(agent)
@@ -351,24 +489,46 @@ export function apply(ctx){
         }
         const author=decision.messages.find(m=>m.source?.kind==='user')
         const answer=author?.content?.[0]?.type==='text'&&author.content[0].text.match(/^【作者答复 ([\w:-]{1,80})】\n([^\n]+)\n决定：([\s\S]{1,1200})$/)
+        if(answer&&answer[1].startsWith('drift:')){
+          const teams=ctx.get('literaryTeams')
+          let resumed,notice
+          if(author.content.length===1&&decision.messages.filter(m=>m.source?.kind==='user').length===1&&
+             teams?.beginPlanning?.(agent,decision.messages)){
+            try{resumed=continueDraft(store,teams,agent,answer,turn,step,author.id)}
+            catch(error){notice='章卡仍未保存。'+error.message}
+          }
+          chapterWork.set(agent,resumed??{turn,step,staleChoice:true,notice})
+          return decision
+        }
         const retry=author?.content?.[0]?.type==='text'&&author.content[0].text.startsWith('【继续拟卡 ')
         if(retry){
           const choice=unfinishedChoice(read(agent.id))
           if(choice&&author.content.length===1&&author.content[0].text===choice.command&&
              decision.messages.filter(m=>m.source?.kind==='user').length===1&&
              ctx.get('literaryTeams')?.beginPlanning?.(agent,decision.messages)){
-            const task=choice.command
-            const planning={brief:task,messageId:author.id,optionCount:1,optionRange:{min:1,max:1},resume:choice.resume,reuse:choice.answer}
-            const work={turn,step,opening:task,task,planning,outcomes:[],authorAnswer:choice.answer}
-            if(choice.opening){
-              work.opening=null
-              work.resumedPlan=choice.opening.key
-              work.delivery='chapter_plan'
-              work.plan=choice.opening.steps
-              work.contract=choice.opening.contract
+            if(choice.reopen){
+              const {resume}=choice
+              const task='【作者答复 '+choice.id.slice(8)+'】\n'+resume.question+'\n决定：'+resume.answer
+              const planning={brief:task,messageId:author.id,optionCount:1,optionRange:{min:1,max:1},resume,reopen:true}
+              chapterWork.set(agent,{turn,step,task,opening:task,planning,authorAnswer:resume.answer,outcomes:[]})
+              return decision
             }
+            const state=store.progress(agent.id,store.read(agent.id).revision)
+            const work=restoreWork(state,turn,step,author.id)
+            if(choice.recheck)work.planning.recheck=true
+            store.record(agent.id,{key:'resume:'+author.id,at:new Date().toISOString(),role:'coordinator',
+              source:'agent',status:'reported',summary:choice.recheck?'重验原规划成员已交的修正':state.repair?'原规划成员继续修正交稿':'继续整理已交回的规划',steps:work.plan,contract:work.contract})
             chapterWork.set(agent,work)
           }else chapterWork.set(agent,{turn,step,staleChoice:true})
+          return decision
+        }
+        const number=authorInput&&['standard','lg'].includes(preset)&&focusedChapter(decision.messages)
+        if(number){
+          const {revision,board}=store.read(agent.id)
+          const notice=store.progress(agent.id,revision)?.kind==='drift'?'还有未确认的章卡调整，请先在面板选择。':
+            !board.beats.some(b=>b.chapters.some(c=>c.number===number))?'当前工作板还没有第 '+number+' 章卡，其他章节未动。':null
+          chapterWork.set(agent,notice?{turn,step,staleChoice:true,notice}:
+            {turn,step,focus:{number,revision},edit:{numbers:[number],board}})
           return decision
         }
         const history=answer?store.activity(agent.id):[]
@@ -378,6 +538,10 @@ export function apply(ctx){
         const resume=linked&&resumePlanning(linked,store.read(agent.id).board,answer[1],answer[3])
         const intent=authorInput&&['standard','lg'].includes(preset)?planningRequest(decision.messages,task):null
         const planning=intent&&ctx.get('literaryTeams')?.beginPlanning?.(agent,decision.messages)?intent:null
+        if(planning&&store.progress(agent.id,store.read(agent.id).revision)?.kind==='drift'){
+          chapterWork.set(agent,{turn,step,staleChoice:true,notice:'尚有章卡调整待确认。请先在面板选择保留原安排或按此调整继续。'})
+          return decision
+        }
         if(planning&&linked){
           // A selected label describes a single existing branch. Numbers in
           // its title are never a request to regenerate multiple directions.
@@ -436,7 +600,7 @@ export function apply(ctx){
       const task=ctx.get('literaryTeams')?.store.taskForChild?.(session.id)
       if(session.header.parentSession&&!task)return
       const record=publicEvent(event,{role:task?.role??'coordinator',taskId:task?.id??''})
-      if(event.type==='turn/end'&&record?.status==='done'){
+      if(event.type==='turn/end'&&(record?.status==='done'||record?.status==='failed'&&closing?.stopStatus==='failed')){
         if(closing?.contract&&closing.plan&&!closing.outcome){
           const {steps,outcome}=assessPlanning(closing,closing.plan)
           const status=closing.stopStatus??(outcome.missing?'missing':'partial')
@@ -447,20 +611,50 @@ export function apply(ctx){
         record.status=closing?.outcome?.status||closing?.stopStatus||record.outcome?.status||
           (memberStatus&&memberStatus!=='completed'?memberStatus:'done')
       }
+      if(record?.ended&&closing?.contract&&closing.plan&&!closing.outcome&&(closing.failedMember||closing.candidate)&&
+         ['failed','partial','missing'].includes(record.status)){
+        const revision=closing.failedMember?.revision??closing.candidate.revision
+        if(store.read(session.id).revision===revision)
+          store.saveProgress(session.id,revision,{kind:'retry',id:'resume:'+randomUUID(),end:record.key,
+            repair:closing.failedMember,work:savedWork(closing)})
+      }
       if(record)store.record(task?.owner??session.id,record)
     })
     for(const agent of scope.agents.list())attach(agent)
     scope.effect(()=>()=>{for(const off of attached.values())off();attached.clear()})
   })
   const readContinuation=(path,after)=>continuationOutline(path,after,ctx.get('literaryBooks'))
-  ctx.effect(()=>ctx.provide('literaryChat',{read,update,readContinuation}),'lg-chat: working plans')
+  ctx.effect(()=>ctx.provide('literaryChat',{read,update,readContinuation,validateOutline}),'lg-chat: working plans')
   ctx.inject(['connection'],scope=>scope.effect(()=>scope.connection.fetch.register({path:'/api/lg/chat',methods:['POST'],requestBody:'buffered',async fetch(request){
     try{
       const input=await request.json()
       let value
       if(input.action==='read'){
         value=await readConversation(input.sessionId,request.signal,true)
+        const trials=ctx.get('literaryTeams')?.trials
+        if(trials&&value.bookPath)value.trial=trials.panel(input.sessionId,value.bookPath)
         if(input.visible===true)presentation.visible(input.sessionId)
+      }else if(input.action==='character-cancel'){
+        ctx.get('literaryTeams')?.characters?.cancel(sessionKey(input.sessionId),input.ticket)
+        value={received:true}
+      }else if(['character-menu','character-preview','character-run'].includes(input.action)){
+        const owner=sessionKey(input.sessionId),snapshot=await readConversation(owner,request.signal)
+        const characters=ctx.get('literaryTeams')?.characters
+        if(!snapshot.characterStudies||snapshot.revision!==input.revision||snapshot.review||snapshot.modelPhase)
+          throw Error('请在空闲的作品主会话中按最新工作板发起人物推演')
+        const binding={owner,path:snapshot.bookPath,revision:snapshot.revision}
+        if(input.action==='character-menu')value=characters.menu(binding.path,input.through_chapter)
+        else if(input.action==='character-preview')value=characters.prepare(binding,input.form)
+        else value=await characters.run(binding,input.ticket,request.signal)
+      }else if(['save-trial','retain-trial','trial-compare'].includes(input.action)){
+        const trials=ctx.get('literaryTeams')?.trials
+        if(!trials)throw Error('请启用文学协作')
+        const owner=sessionKey(input.sessionId),snapshot=await readConversation(owner,request.signal)
+        if(!snapshot.bookPath||snapshot.revision!==input.revision||snapshot.review||snapshot.modelPhase||
+          trials.panel(owner,snapshot.bookPath)?.id!==input.reviewId)throw Error('作品、章卡或试稿已变化')
+        if(input.action==='trial-compare')value=trials.compare(owner,input.reviewId,input.response)
+        else if(input.action==='retain-trial')value=trials.retain(owner,input.reviewId,input.revision)
+        else value=trials.save(owner,input.reviewId,input.revision)
       }else if(input.action==='plan-painted'){
         presentation.painted(sessionKey(input.sessionId),input.reportKey)
         value={received:true}

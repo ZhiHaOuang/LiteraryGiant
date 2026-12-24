@@ -8,7 +8,7 @@ import {relationNetwork,readCharacterRelations,relationFields} from './character
 import {relationAt,relationLayout,relationPaths} from './relation-layout.js'
 import {plotRequest,StoryPages} from './story-preload.js'
 
-function RelationPlot({person,name,layout,selected,pinned,hover,preview,select}){
+function RelationPlot({person,name,layout,selected,select,characters,onOpen,pending}){
  const plot=useRef(null),[size,setSize]=useState({})
  useLayoutEffect(()=>{
   const el=plot.current
@@ -25,53 +25,58 @@ function RelationPlot({person,name,layout,selected,pinned,hover,preview,select})
  const {center,nodes,lines}=paths
  const place=({x,y})=>({'--node-x':x+'%',top:y+'%'})
  const origin=edge=>edge.indirect?edge.origin.name:name
- const endpoint=id=>selected.id===id||selected.origin.id===id
+ const endpoint=id=>selected?.id===id||selected?.origin.id===id
  function hit(event){
   const target=event.target,control=target.closest('[data-choice]')
   if(target.closest('.lgd-relation-portrait'))return ''
-  if(target.closest('.lgd-node-label,.lgd-peer-portrait'))return control.dataset.choice
+  if(target.closest('.lgd-node-label,.lgd-peer-portrait')||plot.current.hasAttribute('data-moving')&&target.closest('.lgd-relation-hit'))return control.dataset.choice
   const rect=event.currentTarget.getBoundingClientRect()
   const key=relationAt(paths,event.clientX-rect.left,event.clientY-rect.top,rect.width,rect.height,
    (event.pointerType??event.nativeEvent.pointerType)==='touch')
   return key||target.closest('.lgd-relation-node')?.dataset.choice||''
  }
  function move(event){
-  if(event.pointerType!=='touch')preview(hit(event))
- }
- function pin(key){
-  if(!key)return
-  select(key)
-  preview('')
+  if(event.pointerType==='touch'||event.type==='pointerenter'&&event.currentTarget.hasAttribute('data-moving'))return
+  select(hit(event))
  }
  // Resolve the pointer once for the whole surface. Individual overlapping
  // SVG strokes cannot reliably arbitrate a junction or a fast transition.
  return <div ref={plot} className="lgd-relation-plot" role="group" aria-label={name+'的关系网络'}
-   onPointerMove={move} onPointerEnter={move} onPointerLeave={()=>preview('')} onPointerCancel={()=>preview('')}
-   onClick={e=>pin(e.detail===0?e.target.closest('[data-choice]')?.dataset.choice:hit(e))}
-   onFocus={e=>{if(e.target.matches(':focus-visible'))preview(e.target.dataset.choice)}}
-   onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))preview('')}}>
+   onPointerMove={move} onPointerEnter={move}
+   onClick={e=>select(e.detail===0?e.target.closest('[data-choice]')?.dataset.choice:hit(e))}
+   onFocus={e=>{if(e.target.matches(':focus-visible'))select(e.target.closest('[data-choice]')?.dataset.choice)}}>
   <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="group" aria-label="人物关系连线">
    {lines.map(({edge,kind,d})=>{
-    return <g key={edge.key} data-kind={kind} data-selected={selected.key===edge.key} data-preview={hover===edge.key||undefined}
+    return <g key={edge.key} data-kind={kind} data-from={edge.origin.id} data-to={edge.id} data-selected={selected.key===edge.key}
      data-connected={selected.key!==edge.key&&(endpoint(edge.id)&&edge.id!==person.id||endpoint(edge.origin.id)&&edge.origin.id!==person.id)||undefined}>
      <path className="lgd-relation-line" vectorEffect="non-scaling-stroke" d={d}/>
      <path className="lgd-relation-hit" d={d} vectorEffect="non-scaling-stroke" data-choice={edge.key}
       role="button" tabIndex={0} aria-label={origin(edge)+'与'+edge.name+' · '+edge.notes[0].kind}
-      aria-pressed={pinned===edge.key}
-      onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pin(edge.key)}}}/>
+      aria-pressed={selected.key===edge.key}
+      onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(edge.key)}}}/>
     </g>
    })}
   </svg>
-  <div className="lgd-relation-hub" style={place(center)}><span className="lgd-relation-portrait"><PersonAvatar id={person.id} description={person.payload.description}/></span><strong title={name}>{name}</strong></div>
-  {nodes.map(({peer,point,side,outer})=><button type="button" key={peer.id} className="lgd-relation-node" style={place(point)}
-   data-side={side} data-choice={peer.key} aria-label={outer?'查看'+peer.origin.name+'与'+peer.name+'的关系':'查看与'+peer.name+'的关系'}
-   aria-pressed={pinned===peer.key} data-active={endpoint(peer.id)||undefined} data-outer={outer||undefined}>
-   <span className="lgd-peer-portrait"><PersonAvatar id={peer.id} description={peer.description}/></span>
-   <span className="lgd-node-label">
-    <b title={peer.name}>{peer.name}</b>
-    <small title={peer.notes[0].kind}>{outer?'经 '+peer.origin.name:peer.notes[0].kind}</small>
-   </span>
-  </button>)}
+  <div className="lgd-relation-hub" style={place(center)}>
+   <span className="lgd-relation-portrait" data-portrait-id={person.id} tabIndex={-1} role="group" aria-label={name+'，当前人物'}><PersonAvatar id={person.id} description={person.payload.description}/></span>
+   <strong title={name}>{name}</strong>
+  </div>
+  {nodes.map(({peer,point,side,outer})=>{
+   const portrait=<PersonAvatar id={peer.id} description={peer.description}/>
+   return <div key={peer.id} className="lgd-relation-node" style={place(point)}
+    data-side={side} data-choice={peer.key} data-active={endpoint(peer.id)||undefined} data-outer={outer||undefined}>
+    {characters.has(peer.id)?<button type="button" className="lgd-peer-portrait" data-portrait-id={peer.id}
+     aria-label={peer.name+' · 打开人物资料'} aria-busy={pending===peer.id}
+     onClick={e=>{e.stopPropagation();select(peer.key);onOpen(peer,characters.get(peer.id),e.detail===0)}}>
+     {portrait}
+    </button>:<span className="lgd-peer-portrait" data-portrait-id={peer.id}>{portrait}</span>}
+    <button type="button" className="lgd-node-label" aria-pressed={selected.key===peer.key}
+     aria-label={outer?'查看'+peer.origin.name+'与'+peer.name+'的关系':'查看与'+peer.name+'的关系'}>
+     <b title={peer.name}>{peer.name}</b>
+     <small title={peer.notes[0].kind}>{outer?'经 '+peer.origin.name:peer.notes[0].kind}</small>
+    </button>
+   </div>
+  })}
  </div>
 }
 
@@ -94,11 +99,11 @@ function RelationNote({note,own,peer}){
  </div>
 }
 
-export function useCharacterRelations(path,person,registered,previous,revision){
+export function useCharacterRelations(path,person,registered,previous,revision,visit){
  const cache=useContext(StoryPages)
  const [data,setData]=useState(null),[archive,setArchive]=useState(null),[attempt,retry]=useState(0)
  const [error,setError]=useState(''),[archiveError,setArchiveError]=useState('')
- const [page,setPage]=useState(0),[chosen,select]=useState(''),[hover,preview]=useState('')
+ const [cursor,setCursor]=useState(null)
  useEffect(()=>{
   const controller=new AbortController(),{signal}=controller
   setError('');setArchiveError('')
@@ -119,12 +124,19 @@ export function useCharacterRelations(path,person,registered,previous,revision){
  },[path,cache,attempt,revision])
  const network=useMemo(()=>relationNetwork(person,data,registered,previous,
   archive&&archive.book_id===data?.book_id?archive.items:[]),[person,data,registered,previous,archive])
- const peers=network.peers,pages=Math.ceil(peers.length/6),current=Math.min(page,Math.max(0,pages-1))
+ // Back restores the visited graph page. A new visit starts on the reverse link.
+ const {peers,characters}=network,pages=Math.ceil(peers.length/6)
+ const via=network.direct.get(visit?.via)
+ const position=cursor?.visit===visit?cursor:visit?.restore
+ const page=position?.page??Math.max(0,Math.floor(peers.indexOf(via)/6))
+ const current=Math.min(page,Math.max(0,pages-1))
  const layout=useMemo(()=>relationLayout(network,current),[network,current])
- const find=key=>layout.lines.find(l=>l.edge.key===key)?.edge
- const pinned=find(chosen)??layout.first,selected=find(hover)??pinned
- return {peers,layout,selected,current,pages,hover,pinned:pinned?.key,preview,select,
-  setPage:n=>{preview('');setPage(n)},error:error||archiveError,loading:!data,retry:()=>retry(n=>n+1)}
+ const chosen=position?.key??via?.key
+ const selected=layout.lines.find(l=>l.edge.key===chosen)?.edge??layout.first
+ function select(key){if(key&&key!==selected?.key)setCursor({visit,page:current,key})}
+ function setPage(page){setCursor({visit,page,key:chosen})}
+ return {peers,characters,layout,selected,current,pages,setPage,select,
+  error:error||archiveError,loading:!data,retry:()=>retry(n=>n+1)}
 }
 
 export function RelationDetails({name,peer}){
@@ -137,8 +149,8 @@ export function RelationDetails({name,peer}){
  </section>
 }
 
-export function CharacterRelations({person,name,graph,graphOnly,dossierPending,dossierError}){
- const {peers,layout,selected,pinned,hover,current,pages,setPage,preview,select,error,loading,retry}=graph
+export function CharacterRelations({person,name,graph,graphOnly,dossierPending,dossierError,onOpen,pending}){
+ const {peers,characters,layout,selected,current,pages,setPage,select,error,loading,retry}=graph
  const origin=selected?.indirect?selected.origin.name:name
  return <aside className="lgd-relation-map" aria-label="人物关系图" data-graph-only={graphOnly||undefined}>
   <div className="lgd-relation-head">
@@ -151,8 +163,8 @@ export function CharacterRelations({person,name,graph,graphOnly,dossierPending,d
    </nav>}
   </div>
   {error&&<p role="alert">{error} <button type="button" onClick={retry}>重试</button></p>}
+  {(selected||!loading&&!dossierPending)&&<RelationPlot {...{person,name,layout,selected,select,characters,onOpen,pending}}/>}
   {selected?<>
-   <RelationPlot {...{person,name,layout,selected,pinned,hover,preview,select}}/>
    {!graphOnly&&<div className="lgd-relation-reading" role="region" aria-live="polite" aria-label={(selected.indirect?origin:'')+'与'+selected.name+'的关系'}>
     <RelationNote key={selected.key} note={selected.notes[0]} own={origin} peer={selected.name}/>
    </div>}

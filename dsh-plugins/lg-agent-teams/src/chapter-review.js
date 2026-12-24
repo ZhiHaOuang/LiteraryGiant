@@ -65,10 +65,8 @@ export async function reviewChapter(ctx,agent,request,signal,route,active,store)
   return {task_id:result.id,source:result.source,report:result.artifact,passages:result.passages}
 }
 
-// Only this call receives the result directly. Ordinary delegations keep native parent delivery.
-export async function runRoutedMember(ctx,agent,{prepare,assignment},signal,route,active,store){
-  const planning=assignment.role==='planning',kind=planning?'规划':'审读'
-  async function invoke(name,args){
+export function routedTools(ctx,agent,signal,route){
+  return async function invoke(name,args){
     signal.throwIfAborted()
     const id=randomUUID()
     route.callId=id
@@ -80,6 +78,12 @@ export async function runRoutedMember(ctx,agent,{prepare,assignment},signal,rout
       return result.value
     }finally{route.callId=null}
   }
+}
+
+// Only this call receives the result directly. Ordinary delegations keep native parent delivery.
+export async function runRoutedMember(ctx,agent,{prepare,assignment},signal,route,active,store){
+  const planning=assignment.role==='planning',kind=planning?'规划':assignment.role==='writing'?'创作':'审读'
+  const invoke=routedTools(ctx,agent,signal,route)
   const args=prepare?{...assignment,source_id:(await invoke('lg_team_prepare',prepare)).source_id}:assignment
   const task=await invoke('lg_team_delegate',args)
   const activation=active.get(task.id)
@@ -93,9 +97,9 @@ export async function runRoutedMember(ctx,agent,{prepare,assignment},signal,rout
     finally{signal.removeEventListener('abort',cancel)}
   }
   const result=await invoke('lg_team_result',{task_id:task.id})
-  if(result.status!=='completed'||!result.artifact)throw Error(result.error||(planning?'规划成员未交回有效候选':'分析成员未交回有效报告'))
+  if(result.status!=='completed'||!result.artifact)throw Error(result.error||(assignment.role==='analysis'?'分析成员未交回有效报告':kind+'成员未交回有效候选'))
   if(result.source_stale)throw Error(kind+'期间正文或资料版本已变化，需要按新版重新'+kind)
-  if(assignment.role==='analysis'){
+  if(assignment.role==='analysis'&&!assignment.outline_action&&route.kind!=='trial'){
     // Routed Main cannot open more tools. Return verbatim context around each
     // verified quote, not the whole book or prose supplied by the member.
     const source=store.readSource(agent.id,args.source_id)

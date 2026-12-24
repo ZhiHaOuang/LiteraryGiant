@@ -3,6 +3,7 @@ import {ArrowUpRight, ChevronDown, PenLine, X} from 'lucide-react'
 import {Badge} from '@/components/ui/badge-clean'
 import {IconButton, statusNames} from './ui.jsx'
 
+import {anchorLabel,driftLabel,touchesDraft} from './planning-drift.js'
 import {PlotTrailFlow, TrailStop} from './PlotTrailFlow.jsx'
 
 // Keep the title and its event preview together when reopening a beat.
@@ -24,8 +25,11 @@ function preview(note) {
   return (provisional?'待核实 · ':'')+sentence
 }
 
-function PlotNote({beat,chapter,discuss,onClose}) {
+function PlotNote({beat,chapter,discuss,onClose,findings,trialRevision}) {
   const dialog=useRef(null)
+  const [refs,setRefs]=useState('')
+  const references=refs.trim().replace(/[，,]/gu,'、')
+  const readable=!references||/^[1-9]\d*(?:\s*[-至]\s*[1-9]\d*)?(?:\s*、\s*[1-9]\d*(?:\s*[-至]\s*[1-9]\d*)?)*$/u.test(references)
   useLayoutEffect(()=>{
     const node=dialog.current
     node.showModal()
@@ -33,20 +37,36 @@ function PlotNote({beat,chapter,discuss,onClose}) {
   },[])
   const name=chapter?'第 '+chapter.number+' 章 · '+chapter.title:beat.title
   const note=(chapter??beat).note
+  const issues=chapter?findings.filter(x=>chapter.number>=x.from&&chapter.number<=x.to):findings
   return <dialog ref={dialog} className="lgc-editor lgc-plot-detail lgc-note" aria-label={chapter?'章卡详情':'情节详情'}
     onCancel={e=>{e.preventDefault();onClose()}}>
     <header><b>{name}</b><IconButton label="关闭详情" onClick={onClose}><X/></IconButton></header>
-    <div className="lgc-detail-scroll"><p>{note||'暂无说明'}</p></div>
-    <footer><button type="button" className="lgc-link" aria-label={chapter?'讨论第 '+chapter.number+' 章 '+chapter.title:'讨论情节'}
+    <div className="lgc-detail-scroll"><p>{note||'暂无说明'}</p>
+      {issues.map((item,i)=><article key={i}>
+        <Badge tone="warning">原方案待核对</Badge>
+        <p>{anchorLabel(item)} · {item.expected}</p>
+        <small>{driftLabel(item)}</small>
+      </article>)}
+    </div>
+    {chapter?.number>1&&trialRevision!=null&&<label className="lgc-trial-refs">试写参考章（选填，最多 8 章）
+      <input value={refs} maxLength={64} placeholder="不填只用章卡，例 1、3-5" onChange={e=>setRefs(e.target.value)} aria-invalid={!readable}/>
+    </label>}
+    <footer>{chapter&&trialRevision!=null&&<button type="button" className="lgc-link" disabled={!readable} onClick={()=>{
+      onClose()
+      discuss('按第'+chapter.number+'章章卡试写并独立审读'+(references?'，参考第'+references+'章':'')+'。【工作板 v'+trialRevision+'】')
+    }}>试写并审读<ArrowUpRight/></button>}
+    <button type="button" className="lgc-link" aria-label={chapter?'讨论第 '+chapter.number+' 章 '+chapter.title:'讨论情节'}
       onClick={()=>{
         onClose()
+        const check=issues.map(x=>anchorLabel(x)+'原定「'+x.expected+'」，'+driftLabel(x)+'。').join('')
+        if(check){discuss('请核对'+name+'与已选方案的差异。'+check+'先说明影响，暂不修改章卡。');return}
         discuss(chapter?'请围绕情节「'+beat.title+'」中的'+name+'讨论：'+note+'。先读取面板并保留其他安排。'
           :'请围绕情节「'+beat.title+'」继续讨论：'+note+'。先读取工作面板，保持其他情节安排。')
       }}>{chapter?'讨论本章':'讨论情节'}<ArrowUpRight/></button></footer>
   </dialog>
 }
 
-function Chapters({beat, onDetail}) {
+function Chapters({beat, onDetail,findings}) {
   const [showAll, setShowAll] = useState(false)
   const chapters = beat.chapters
   const currentIndex = chapters.findIndex(chapter => chapter.status === 'current')
@@ -65,6 +85,7 @@ function Chapters({beat, onDetail}) {
               <TrailStop id={chapter.id} state={chapter.status} level="chapter"/>
               <span className="lgc-chapter-num">第 {chapter.number} 章</span>
               <span className="lgc-chapter-title" title={chapter.title}>{chapter.title}</span>
+              {findings.some(x=>chapter.number>=x.from&&chapter.number<=x.to)&&<Badge tone="warning">核对</Badge>}
               {current && <span className="lgc-trail-here">当前</span>}
               {chapter.status === 'needs_author' && <span>待确认</span>}
           </button>
@@ -78,18 +99,23 @@ function Chapters({beat, onDetail}) {
   </>
 }
 
-function PlotStep({beat, defaultOpen, discuss}) {
+function PlotStep({beat, defaultOpen, discuss,comparison,trialRevision}) {
   const [open, setOpen] = useState(defaultOpen)
   const [detail,setDetail]=useState(null)
   const current = beat.status === 'current'
   const chapters = beat.chapters
   const completed = chapters.filter(chapter => chapter.status === 'completed').length
+  const first=chapters[0]?.number,last=chapters.at(-1)?.number
+  const span=chapters.length>1&&last-first+1===chapters.length?first+'–'+last+' 章':''
   const selected=chapters.find(ch=>ch.id===detail)
+  const findings=comparison?.findings.filter(x=>chapters.some(c=>c.number>=x.from&&c.number<=x.to))??[]
   return <li data-state={beat.status}>
     <button className="lgc-beat" type="button" aria-expanded={open} aria-current={current ? 'step' : undefined}
       aria-label={beat.title + '，' + statusNames[beat.status]} onClick={() => setOpen(!open)}>
       <TrailStop id={beat.id} state={beat.status}/>
       <span className="lgc-beat-title">{beat.title}</span>
+      {span&&<small className="lgc-beat-range">{span}</small>}
+      {findings.length>0&&<Badge tone="warning">{findings.length} 待核对</Badge>}
       {current && <Badge tone="info">当前</Badge>}
       {beat.status === 'needs_author' && <Badge tone="warning">待确认</Badge>}
       <ChevronDown className="lgc-disclosure" aria-hidden="true"/>
@@ -100,13 +126,26 @@ function PlotStep({beat, defaultOpen, discuss}) {
           :<span className="lgc-beat-note">{preview(beat.note||'')}</span>}
         <button className="lgc-link" type="button" aria-haspopup="dialog" onClick={()=>setDetail(true)}>情节详情</button>
       </div>
-      {chapters.length>0&&<Chapters beat={beat} onDetail={setDetail}/>}
-      {(selected||detail===true)&&<PlotNote beat={beat} chapter={selected} discuss={discuss} onClose={()=>setDetail(null)}/>}
+      {chapters.length>0&&<Chapters beat={beat} findings={findings} onDetail={setDetail}/>}
+      {(selected||detail===true)&&<PlotNote beat={beat} findings={findings} chapter={selected} discuss={discuss} trialRevision={trialRevision} onClose={()=>setDetail(null)}/>}
     </div>}
   </li>
 }
 
-export function PlotTrail({beats, current, loading, enabled, source, legacy, onEdit, discuss, pane, compact, running}) {
+function DraftOutline({outline,drafted=0,review}){
+  const cursor=outline[0].from+drafted
+  return <ol className="lgc-draft-outline" aria-label="暂拟情节分段">
+    {outline.map(s=><li key={s.from}>
+      <div><small>{anchorLabel(s)}</small>
+        {review?.findings.some(f=>touchesDraft(f,s.from,s.to))?<Badge tone="warning" dot>待确认</Badge>:
+          s.to<cursor?<Badge>已拟</Badge>:!review&&s.from<=cursor&&<Badge tone="success" live>拟卡中</Badge>}
+      </div>
+      <details><summary>{s.title}</summary><p>{s.summary}</p></details>
+    </li>)}
+  </ol>
+}
+
+export function PlotTrail({beats, outline, drafted, review, comparison, current, loading, enabled, source, legacy, onEdit, discuss, pane, compact, running,trialRevision}) {
   const scroll = useRef(null)
   const chapter = current?.chapters.find(item => item.status === 'current')
   useLayoutEffect(() => {
@@ -128,8 +167,8 @@ export function PlotTrail({beats, current, loading, enabled, source, legacy, onE
     <div className="lgc-plot-scroll" ref={scroll}>
       {loading ? <p className="lgc-empty">正在读取计划…</p> : beats.length ? <PlotTrailFlow outline={beats} running={running}><ol className="lgc-timeline" aria-label="情节顺序">
         {beats.map((beat,i) => <PlotStep key={beat.id + ':' + (beat.status === 'current')} beat={beat}
-          defaultOpen={current ? beat.id === current.id : i === 0} discuss={discuss}/>)}
-      </ol></PlotTrailFlow> : <div className="lgc-empty"><p>尚无情节规划</p><button className="lgc-link" disabled={!enabled} onClick={onEdit}>添加情节计划</button></div>}
+          defaultOpen={current ? beat.id === current.id : i === 0} comparison={comparison} discuss={discuss} trialRevision={trialRevision}/>)}
+      </ol></PlotTrailFlow> : outline?.length ? <DraftOutline outline={outline} drafted={drafted} review={review}/> : <div className="lgc-empty"><p>尚无情节规划</p><button className="lgc-link" disabled={!enabled} onClick={onEdit}>添加情节计划</button></div>}
       {source && <p className="lgc-migration">规划来源 · {source}</p>}
       {legacy && <p className="lgc-migration">旧版单层计划，可在编辑器中整理章节。</p>}
     </div>

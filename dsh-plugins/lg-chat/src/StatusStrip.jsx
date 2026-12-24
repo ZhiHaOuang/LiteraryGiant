@@ -34,12 +34,12 @@ export function CurrentPlot({snapshot,beat,running,progress,compact,onCompact,on
       </button>
       <div className="lgc-current-indicators">
         {status.position&&!status.position.anchorAvailable&&<Badge tone="warning">第 {status.position.after} 章缺正文</Badge>}
-        {snapshot.error?<Badge tone="warning">同步异常</Badge>:(status.step||['waiting','partial','failed'].includes(status.status))&&<StatusBadge status={status.status}/>}
+        {snapshot.error?<Badge tone="warning">同步异常</Badge>:snapshot.review?<Badge tone="warning" dot>改动待确认</Badge>:(status.step||['waiting','partial','failed'].includes(status.status))&&<StatusBadge status={status.status}/>}
         {beat&&<button type="button" className="lgc-strip-goal" disabled={disabled} onClick={()=>onGoal(beat.id)} aria-label="编辑当前目标">
           <Badge tone={status.goal?.confirmed?'success':'neutral'} dot>{status.goal?.confirmed?'目标已确认':'设定目标'}</Badge>
         </button>}
         {latest&&<button type="button" className="lgc-link lgc-strip-work" onClick={showLatest} aria-label="打开最近工作">
-          <History/>{latest.earlierGoal?'旧目标成果':workLabels[latest.label]||'最近工作'}
+          <History/>{snapshot.review?'上次记录':latest.earlierGoal?'旧目标成果':workLabels[latest.label]||'最近工作'}
         </button>}
       </div>
       <IconButton label="编辑当前情节规划" disabled={disabled} onClick={onPlan}><PenLine/></IconButton>

@@ -1,7 +1,7 @@
 import {selectStoryRecords,activeStoryRecord} from './store.js'
 import {openBook} from '../read.js'
 import {timelineView,characterAt} from './temporal.js'
-import {digest} from './validate.js'
+import {digest,references} from './validate.js'
 import {sortStoryRecords} from './presentation.js'
 
 // Author-facing query. Runtime identity/capability checks belong to the caller.
@@ -23,6 +23,73 @@ export function readStoryTime(directory,options={},snapshot=null) {
 export function activeTimeRecords(selection){
  if(selection.total>5000)throw Error('故事时间查询超过 5000 条；请缩小阅读范围')
  return selection.records.filter(activeStoryRecord)
+}
+
+// Continuation planning needs the dependency edges, not a global event graph.
+// Keep the original evidence cut-off and never resolve a missing edge against
+// the book's current head (which might live after the reading boundary).
+export function readNarrativeRecords(directory,through_chapter){
+ const book=openBook(directory)
+ try {
+  const selection=selectStoryRecords(book,{through_chapter})
+  const records=activeTimeRecords(selection).map(r=>({
+   ...r,dependencies:[...new Set(references(r).map(([id])=>id).filter(id=>id!==r.id))].sort()
+  }))
+  book.verify()
+  return records
+ }finally{book.close()}
+}
+
+// Names and event labels are author controls, never a prompt for an actor.
+export function perspectiveMenu(directory,through_chapter){
+ const book=openBook(directory)
+ try{
+  const selection=selectStoryRecords(book,{through_chapter,confirmed_only:true})
+  const rows=activeTimeRecords(selection).filter(r=>r.approval==='confirmed'&&r.evidence.length&&r.evidence.every(e=>e.version_id!=null))
+  const chapters=selection.chapters.length
+  book.verify()
+  return {chapters,through_chapter:through_chapter??chapters,
+    people:rows.filter(r=>r.type==='entity'&&r.payload.entity_kind==='character').map(r=>({id:r.id,name:r.payload.name})),
+    events:rows.filter(r=>r.type==='event').map(r=>({id:r.id,title:r.title}))}
+ }finally{book.close()}
+}
+
+// Restricted view for a NEW, history-free request. Never hand the story-time
+// query, display titles, entity ids, evidence, notes or a chapter to the model.
+// In particular, a revelation about a belief must not overwrite that belief.
+export function readPerspective(directory,options){
+ const reader=options?.audience==='reader'
+ const allowed=reader?['audience','through_chapter']:['audience','through_chapter','subject','event','phase']
+ if(!options||(!reader&&options.audience!=='character')||Object.keys(options).some(k=>!allowed.includes(k))||
+   !Number.isSafeInteger(options.through_chapter)||options.through_chapter<1)throw Error('受限视图需要明确的角色和阅读边界')
+ if(!reader&&(!options.subject||!options.event||!['before','after'].includes(options.phase)))throw Error('人物视图需要人物、事件及事件前后')
+ const book=openBook(directory)
+ try{
+  const selected=selectStoryRecords(book,{through_chapter:options.through_chapter,confirmed_only:true})
+  const records=activeTimeRecords(selected)
+  const seen=new Map(records.map(r=>[r.id,r]))
+  const valid=r=>r?.approval==='confirmed'&&r.evidence.length>0&&r.evidence.every(e=>e.version_id!=null)
+  const view=reader?null:characterAt(records,options)
+  const conflicts=new Set(view?.conflicts.flatMap(c=>c.records).filter(id=>seen.get(id)?.type==='knowledge'))
+  if(!reader&&(!valid(seen.get(options.subject))||!valid(seen.get(options.event))))throw Error('人物或事件缺少已确认正文依据')
+  const rows=(reader?records:view.certain).filter(r=>valid(r)&&!conflicts.has(r.id)&&
+   (reader?r.type==='revelation':r.type==='knowledge'&&r.payload.holder===options.subject))
+  const items=[],sources=[]
+  let withheld=0
+  for(const row of rows.sort((a,b)=>a.id.localeCompare(b.id))){
+   const p=row.payload
+   const value=reader?{proposition:p.proposition,presentation:p.presentation}:{proposition:p.proposition,stance:p.stance}
+   if(Buffer.byteLength(JSON.stringify([...items,value]))>4096){withheld++;continue}
+   items.push(value)
+   sources.push({id:row.id,revision:row.revision})
+  }
+  const payload={audience:options.audience,items}
+  const receipt={book:selected.book_id,options:{...options},sources,projection:digest(payload),withheld}
+  if(!reader)receipt.uncertain=view.uncertain.filter(r=>r.type==='knowledge').length
+  if(!reader)Object.assign(receipt,{identity:seen.get(options.subject).revision,anchor:seen.get(options.event).revision})
+  book.verify()
+  return {payload,receipt,fingerprint:digest(receipt),withheld,conflicts:conflicts.size}
+ }finally{book.close()}
 }
 
 export function storyTimeFromSelection(selection,options){

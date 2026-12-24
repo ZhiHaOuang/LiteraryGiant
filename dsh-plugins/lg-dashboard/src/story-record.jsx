@@ -7,7 +7,7 @@ import {MaterialTags,Pixel} from './material-collection.jsx'
 import {RegistrationField} from '../../lg-storydata/src/registration-value.jsx'
 import {requestBooks} from './api.js'
 import {formatStoryTime} from './temporal-view-model.js'
-import {characterRoleView,previousLabel,recordQualifier,term} from './story-fields.js'
+import {characterRoleView,previousLabel,recordQualifier,term,evidenceLabel} from './story-fields.js'
 
 import {storyFieldLabels as labels} from '../../lg-books/src/story-data/labels.js'
 export {term}
@@ -50,15 +50,16 @@ function CharacterReading({r,subject,refs}){
  const peer=r.type==='relation'&&refs.directory[p.subject===subject?p.object:p.subject]?.title
  const heading=peer?[peer,p.relation].filter(Boolean).join(' · '):r.display?.title??r.title
  const fields=(characterFields[r.type]??Object.keys(p)).filter(key=>present(p[key]))
- const source=r.display?.source
+ const timed=r.type==='state'||r.type==='knowledge'
  return <article className="lgd-data-entry lgd-character-reading">
   <h4>{heading}</h4>
   <dl className="lg-example-record lg-example-fields">
    <Fields r={r} keys={fields} refs={refs}/>
    {!fields.length&&<RegistrationField label="内容">{r.summary}</RegistrationField>}
+   {timed&&r.story_time&&<RegistrationField label="故事时间">{formatStoryTime(r.story_time,refs.directory)}</RegistrationField>}
    {r.scope.description&&<RegistrationField label="适用范围">{r.scope.description}</RegistrationField>}
   </dl>
-  <small className="lgd-dossier-meta">{[term(r.approval),r.basis==='inference'&&'分析推测',source&&'第 '+source.chapter+' 章',
+  <small className="lgd-dossier-meta">{[term(r.approval),r.basis==='inference'&&'分析推测',evidenceLabel(r.display),
    r.freshness!=='current'&&term(r.freshness)].filter(Boolean).join(' · ')}</small>
  </article>
 }

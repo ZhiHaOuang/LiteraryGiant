@@ -69,12 +69,16 @@ function World({path,view,onView}){
 
 export function StoryData({path}){return <StorySections key={path} path={path}/>}
 function StorySections({path}){
- const position=useRef(null),detail=useRef(null)
+ const position=useRef(null),detail=useRef(null),session=useRef(0)
  const [cache]=useState(()=>createStoryPages(path))
  const [pages,setPages]=useState(cache)
  const [supplements,setSupplements]=useState(null)
  const [section,setSection]=useState('people'),[selection,setSelection]=useState(null)
  const person=selection?.person,revision=pages.stamp?.data_revision
+ // A sliding pane can still be mounted when the same person is reopened.
+ function selectPerson(person,revision){
+  setSelection(person?{person,revision,session:++session.current}:null)
+ }
  const [views,setViews]=useState({people:'card',plot:'card',world:'card'})
  const {pageSize,ready,reflow}=useCollectionLayout(detail,views.world,true)
  const layout={view:views[section],onView:view=>setViews(current=>({...current,[section]:view}))}
@@ -111,7 +115,7 @@ function StorySections({path}){
   if(!selection||!revision||selection.revision===revision)return
   const controller=new AbortController(),{signal}=controller
   cache.read({action:'story-data',path,options:{id:selection.person.id,active_only:true}},signal)
-   .then(({records})=>{if(!signal.aborted)setSelection(records.length?{person:records[0],revision}:null)})
+   .then(({records})=>{if(!signal.aborted)setSelection(records.length?{...selection,person:records[0],revision}:null)})
    .catch(e=>{if(!signal.aborted)setError(e.message)})
   return ()=>controller.abort()
  },[cache,path,selection,revision])
@@ -119,7 +123,7 @@ function StorySections({path}){
   <CollectionWidth.Provider value={reflow}>
   <StoryModuleDeck detailRef={detail} section={section} person={person} onSection={next=>{setSection(next);setSelection(null)}} stats={sectionStats(data)} data={data}>
    {error&&<p role="alert">{error}</p>}
-   {section==='people'?<People path={path} position={position} person={person} onPerson={(person,revision)=>setSelection(person?{person,revision}:null)} {...layout} sort={peopleSort} onSort={setPeopleSort}/>:section==='plot'?<Plot path={path} counts={data?.counts} {...layout}/>:<>
+   {section==='people'?<People key={selection?.session} path={path} position={position} person={person} onPerson={selectPerson} {...layout} sort={peopleSort} onSort={setPeopleSort}/>:section==='plot'?<Plot path={path} counts={data?.counts} {...layout}/>:<>
     <World path={path} {...layout}/>
     {supplements&&createPortal(<div>
      <MaterialVocabulary section="world"/>

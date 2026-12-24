@@ -11,7 +11,7 @@ const help = `用法: node dsh-plugins/scripts/outline.mjs ACTION BOOK [参数]
   registered-character ID    读取 v2 人物登记 Main
   propose ACTOR              从 stdin 读取 lg.outline.change.v1
   inspect TOKEN              比较上次摘要与候选
-  review TOKEN REVIEWER      从 stdin 读取 {"decision":"approved|rejected","reason":"..."}
+  review TOKEN REVIEWER      从 stdin 读取 {"items":[{"ref":"r1","decision":"approved|rejected","reason":"..."}]}，单事项或旧整组也可传 {"decision":"approved|rejected","reason":"..."}
   commit TOKEN               提交已审查版本
   history ID MODULE [OFFSET] 条目来源和历史
   packs                      查看本书模块

@@ -2,7 +2,7 @@ import {DatabaseSync} from 'node:sqlite'
 import {randomUUID} from 'node:crypto'
 import {existsSync,mkdirSync} from 'node:fs'
 import {join} from 'node:path'
-import {baseRegistration,applyOperation,exact} from './registration.js'
+import {baseRegistration,effectiveRegistration,applyOperation,exact} from './registration.js'
 import {extendGuide,isGuideOperation,protocolDomains,protocolGroups} from './section-protocol.js'
 
 const characterOperations=`人物类别、字段与示例用中文。新增 id 用小写英文及连字符。
@@ -10,6 +10,7 @@ const characterOperations=`人物类别、字段与示例用中文。新增 id �
 新增字段或结构 {"type":"add_field","category":"类别id","field":字段}
 新增枚举值 {"type":"add_option","category":"类别id","field":"字段id","path":["成员id"],"option":"新标签"}，字段自身为枚举时 path=[]。
 字段为 {id,label,many,shape,example}，many 为布尔值，example 是一个单项的实际示例。
+类别 main 和 history 分别说明主档取舍和历史保留规则。事项使用稳定 key，部分属性变化时只更新该项。optional:true 的成员允许省略或填 null 表示未知，不能编造代价、条件或年龄。人物认知按持有人、对象和主题区分，亲见、推断和转述分开。讨论登记与时序只解释协议，不能直接提交作品变更。
 shape 可为 label(短字符串)、labels(短字符串数组)、integer(非负整数)、sentence、text，或 {"choices":["选项"]}，或 {"members":[{"id":"...","label":"...","shape":"label"}]}。
 同一字段保存一组并列短词、每个词没有自己的属性时，用 many:false 和 shape:"labels"，example 是含两个不同词的数组。仅各条记录需要独立证据、时期或其他属性时才用 many:true。避免为用户未要求的信息添加成员。`
 
@@ -66,7 +67,7 @@ export function createProtocolEditor(profile,generate){
   function latest(db){
     if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='revisions'").get())return structuredClone(baseRegistration)
     const row=db.prepare('SELECT catalog FROM revisions ORDER BY revision DESC LIMIT 1').get()
-    return row?JSON.parse(row.catalog):structuredClone(baseRegistration)
+    return row?effectiveRegistration(JSON.parse(row.catalog)):structuredClone(baseRegistration)
   }
   function read(){
     if(!file||!existsSync(file))return structuredClone(baseRegistration)
@@ -103,7 +104,7 @@ export function createProtocolEditor(profile,generate){
     const request=readRequest(input),{catalog,selection}=request
     if(mode==='chat'&&!selection)throw Error('请选择资料分类后再提问。')
     const revision=catalog.revision,section=selection?.section??'people'
-    const reference=section==='people'?{version:catalog.version,revision,categories:catalog.categories}:protocolGroups(catalog,section)
+    const reference=section==='people'?{version:catalog.version,revision,itemProtocol:catalog.itemProtocol,categories:catalog.categories}:protocolGroups(catalog,section)
     const op=await generate({...request,catalog:reference},mode)
     if(op?.type==='reject'){
       if(mode!=='chat')throw Error('这项请求超出了当前协议的范围。')

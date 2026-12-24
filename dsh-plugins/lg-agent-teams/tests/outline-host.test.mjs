@@ -60,3 +60,62 @@ test('analysis and independent review use the six-category registration protocol
   assert.equal(result.diff.status,'committed')
   assert.deepEqual(result.main.items[0].entries[0].structured,names)
 })
+
+test('two successive native team runs send only the changed item and review the exact combined snapshot',async()=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'lg-team-items-'))),path=join(root,'book')
+  createBook(path).db.close()
+  const module='core@2.state'
+  const run=stage=>runOutlineCase({path,state:join(root,'stage-'+stage),ids:[{id:'lin',module}],brief:'在场状态按事项更新。',
+    propose(input,priors){
+      assert.equal(input.registration_protocol.itemProtocol.actions.update,'更新')
+      assert.equal(priors[0].revision,stage)
+      const operations=stage?[{op:'update',key:'wind',structured:'海风停了。',sources:[1]}]:[
+        {op:'create',key:'light',facet:'condition',structured:'已关灯。',sources:[1]},
+        {op:'create',key:'wind',facet:'condition',structured:'能感到海风。',sources:[2]}]
+      const source=quote=>({chapter:1,paragraph:1,quote})
+      return {beat:'风停',changes:[{id:'lin',module,section:'people',title:'林澈',basis:'text',text:'灯已熄。',links:[],
+        evidence:stage?[source('海风停了')]:[source('林澈关上灯'),source('海风')],operations}]}
+    },review({outline_diff}){
+      const {before,after}=outline_diff.changes[0]
+      assert.equal(after.entries.length,2)
+      if(stage){
+        assert.equal(after.operations.length,1)
+        assert.equal(after.operations[0].key,'wind')
+        assert.equal(after.entries[0].structured,before.entries[0].structured)
+        assert.equal(after.evidence[after.entries[0].sources[0]-1].quote,'林澈关上灯')
+        assert.equal(after.evidence[after.entries[1].sources[0]-1].quote,'海风停了')
+      }
+      return {items:outline_diff.review_items.map(({ref})=>({ref,decision:'approved',reason:'仅验证事项变更和来源。'}))}
+    }})
+  await run(0)
+  const result=await run(1)
+  assert.equal(result.diff.status,'committed')
+  assert.deepEqual(result.main.items[0].entries.map(e=>e.changedAtRevision),[1,2])
+})
+
+test('native targeted registration accepts one item, rejects another and never feeds UI examples',async()=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'lg-team-split-'))),path=join(root,'book')
+  createBook(path).db.close()
+  const target={id:'lin',module:'core@2.state',title:'林澈'}
+  const result=await runOutlineCase({path,state:join(root,'split'),ids:[{id:target.id,module:target.module}],outline_target:target,brief:'只登记当前处境。',
+    propose(input){
+      assert.deepEqual(input.source.outline_target,target)
+      assert.deepEqual(input.source.records,[])
+      assert.equal(input.character_protocol,undefined)
+      assert.deepEqual(input.registration_protocol.categories.map(c=>c.id),['state'])
+      assert.doesNotMatch(JSON.stringify(input.registration_protocol),/example|安娜/)
+      return {beat:'关灯和猜测',changes:[{basis:'text',
+        evidence:[{chapter:1,paragraph:1,quote:'林澈关上灯'},{chapter:1,paragraph:1,quote:'海风停了'}],
+        operations:[{op:'create',key:'rain',facet:'condition',structured:'下雨。',sources:[1]},
+          {op:'create',key:'wind',facet:'condition',structured:'海风停了。',sources:[2]}]}]}
+    },review({outline_diff}){
+      return {items:outline_diff.review_items.map(({ref,key})=>key==='rain'?
+        {ref,decision:'rejected',reason:'没有降雨依据。'}:{ref,decision:'approved',reason:'海风确实停了。'})}
+    }})
+  assert.equal(result.diff.partial,true)
+  assert.equal(result.main.items[0].title,target.title)
+  assert.deepEqual(result.tasks[1].artifact.rejected,['r1'])
+  assert.deepEqual(result.tasks[1].artifact.reviews.map(r=>[r.key,r.decision]),[['rain','rejected'],['wind','approved']])
+  assert.deepEqual(result.main.items[0].entries.map(e=>e.key),['wind'])
+  assert.doesNotMatch(JSON.stringify(result.main),/下雨|关上灯/)
+})

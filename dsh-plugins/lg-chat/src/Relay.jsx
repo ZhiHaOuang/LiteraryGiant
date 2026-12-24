@@ -1,3 +1,4 @@
+import {anchorLabel,driftLabel} from './planning-drift.js'
 import React,{useId,useRef,useEffect} from 'react'
 import {Badge} from '@/components/ui/badge-clean'
 import {StatusBadge} from './ui.jsx'
@@ -8,11 +9,12 @@ import planningAvatar from '../../lg-dashboard/src/assets/display/planning-avata
 import writingAvatar from '../../lg-dashboard/src/assets/display/writing-avatar.png'
 const avatars={coordinator:mainAvatar,analysis:analysisAvatar,planning:planningAvatar,writing:writingAvatar}
 const roles=Object.keys(avatars)
-const phases={waiting:'等待模型首个输出',receiving:'模型正在生成',compare:'Main 正在比较候选方向',organize:'Main 正在整理情节安排',review:'Main 正在对照作者答复核对章卡'}
+const phases={waiting:'等待模型首个输出',receiving:'模型正在生成',compare:'Main 正在比较候选方向',organize:'Main 正在整理情节安排',correcting:'Main 正在修正本批章卡格式，尚未保存',review:'Main 正在对照作者答复核对章卡'}
 function citationLine(check){
  const refs=check.locations??(check.chapter?[check]:[])
  const labels=refs.map(e=>'第 '+e.chapter+' 章第 '+e.paragraph+' 段').join('、')
- if(check.missingChapter)return '第 '+check.missingChapter+' 章待补引文'+(labels?' · 旁证 '+labels:'')
+ if(check.missingChapter)return '第 '+(check.missingChapters??[check.missingChapter]).join('、')+' 章待补引文'+(labels?' · 已引 '+labels:'')
+ if(check.issue)return check.issue+(labels?' · 已引 '+labels:'')
  return labels||'待核实'
 }
 function WorkItem({entry,stale,steps}){
@@ -29,11 +31,17 @@ function WorkItem({entry,stale,steps}){
      {['failed','missing','partial','waiting'].includes(entry.status)&&<StatusBadge status={entry.status}/>}</>}
     {at&&<time dateTime={at}>{new Date(at).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})}</time>}
    </div>
-    {task?<>{task.objective!==task.summary&&task.objective!==steps.map(s=>s.title).join(' · ')&&!steps.some(s=>s.title===task.objective)&&<span>{task.objective}</span>}
+    {!task&&entry.correction&&<p>{entry.correction}</p>}
+    {material?.selection&&<details>
+      <summary>已选方向 · {material.selection.title}</summary>
+      {material.selection.beats.map((text,i)=><p key={i}>{text}</p>)}
+      {material.selection.earlier.map((c,i)=><p key={i}>原核实项 · {c.question} · {citationLine(c)}</p>)}
+    </details>}
+   {task?<>{task.objective!==task.summary&&task.objective!==steps.map(s=>s.title).join(' · ')&&!steps.some(s=>s.title===task.objective)&&<span>{task.objective}</span>}
     {reports.map(r=>r.summary!==task.summary&&<p key={r.key}>{r.detail||r.summary}</p>)}
     {entry.active&&task.correction&&<p>正在修正 · {task.correction}</p>}
     {task.status==='failed'&&task.error&&<p>{task.error}</p>}
-    {task.delivery&&<p>候选 {task.delivery.received} / {task.delivery.expected}{task.delivery.checks>0&&' · 引文覆盖 '+task.delivery.checked+' / '+task.delivery.checks}</p>}
+    {task.delivery&&<p>候选 {task.delivery.received} / {task.delivery.expected}{task.delivery.checks>0&&' · 引文定位 '+task.delivery.checked+' / '+task.delivery.checks}</p>}
     {material?.chapters.length>0&&<details><summary>交回 Main · {material.chapters.length} 章 {material.chapters.reduce((n,c)=>n+c.paragraphs,0)} 段 · {material.records} 条资料</summary>
       <p>{material.chapters.map(c=>'第 '+c.number+' 章 '+c.paragraphs+' 段').join('、')}</p>
       {material.checks.map((c,i)=><p key={i}>{c.question} · {citationLine(c)}</p>)}
@@ -41,6 +49,16 @@ function WorkItem({entry,stale,steps}){
     {task.status==='completed'&&task.summary&&<p className="lgc-return">{task.summary}</p>}
    </>:entry.lines?.length?entry.lines.map((line,i)=><p key={i}>{line}</p>)
     :entry.detail?<details><summary>{entry.summary}</summary><p>{entry.detail}</p></details>:<span>{entry.summary}</span>}
+   {entry.comparison&&<details>
+     <summary>原方案对照 · {entry.comparison.total} 项{entry.comparison.findings.length>0?' · '+entry.comparison.findings.length+' 待核对':''}</summary>
+     <p>措辞对应 {entry.comparison.exact} 项 · 相近表达 {entry.comparison.similar} 项</p>
+     {entry.comparison.findings.map((item,i)=><p key={i}>{anchorLabel(item)} · {item.expected} · {driftLabel(item)}</p>)}
+   </details>}
+   {entry.review&&<details>
+     <summary>Main 复核 · 第 {entry.review.chapter} 章与作者选择</summary>
+     <p>候选章卡原句 · {entry.review.passage}</p>
+     <p>Main 说明 · {entry.review.check}</p>
+   </details>}
   </div>
  </li>
 }
@@ -50,6 +68,7 @@ export function Relay({planPainted,members,request,brief=[],modelPhase,progress,
  const {thisTurn,report,steps}=progress
  const log=workFeed(members,activity,thisTurn)
  const participating=turnMembers(members,thisTurn)
+ const planner=members.findIndex(m=>m.id===report?.outcome?.planningTaskId&&m.role==='planning'&&m.status==='completed')
  const stepsList=useRef(null)
  const openingKey=(report?.opening||report?.awaitPaint)?report.key:null
  useEffect(()=>{
@@ -70,15 +89,17 @@ export function Relay({planPainted,members,request,brief=[],modelPhase,progress,
  const fromRoles=latest?.inputs.length?[...new Set(latest.inputs.map(id=>members.find(t=>t.id===id)?.role).filter(Boolean))]:['coordinator']
  const x=role=>40+roles.indexOf(role)*80
  return <section className="lgc-workflow lgc-card" aria-label="Agent 协作">
-  <header><h2>Agent 协作</h2><span className="lgc-caption">本会话 · {members.length} 次委派{omitted>0?'（另有 '+omitted+' 次较早记录）':''}</span></header>
+  <header><h2>Agent 协作</h2><span className="lgc-caption">{planner>=0?'规划 #'+(planner+1)+' → Main · ':''}本会话 · {members.length} 次委派{omitted>0?'（另有 '+omitted+' 次较早记录）':''}</span></header>
   <div className="lgc-roster">{roles.map(role=>{
    const tasks=participating.filter(m=>m.role===role),current=tasks.findLast(t=>t.status==='running'||t.status==='starting')||tasks.at(-1)
-    const status=role==='coordinator'?progress.status:current?state(current):'idle'
+    const status=role==='coordinator'?progress.status:current?state(current):
+     role==='planning'&&planner>=0?state(members[planner]):'idle'
    return <div className="lgc-role" data-role={role} data-state={status} key={role}>
     <span className="lgc-avatar"><img src={avatars[role]} alt="" draggable={false}/>{role!=='coordinator'&&counts[role]>0&&<Badge count={counts[role]}/>}</span><span>{roleNames[role]}</span><StatusBadge status={status}/>
    </div>
   })}</div>
   {latest&&<div className="lgc-route-map" aria-label="当前协作线路"><svg viewBox="0 0 320 26" preserveAspectRatio="none" aria-hidden="true"><defs><marker id={arrowId} viewBox="0 0 6 6" refX="5" refY="3" markerWidth="7" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M 0 0 L 6 3 L 0 6" fill="currentColor"/></marker></defs>{fromRoles.map((role,i)=><path key={role} d={role===latest.role?`M ${x(role)-10} 2 C ${x(role)-25} 30, ${x(role)+25} 30, ${x(role)+10} 2`:`M ${x(role)} 2 V ${12+i*6} H ${x(latest.role)} V 2`} fill="none" stroke="currentColor" strokeWidth="1.6" vectorEffect="non-scaling-stroke" strokeLinejoin="round" markerEnd={'url(#'+arrowId+')'}/>)}</svg></div>}
+  {report?.outcome?.drafted>0&&<div className="lgc-staging" role="status"><span>{progress.waiting?'拟卡暂停':'拟卡进度'}</span><span>{report.outcome.drafted}{report.outcome.expectedCards?'/'+report.outcome.expectedCards:''} 暂拟</span></div>}
   <div className="lgc-relay-scroll" aria-live="polite" aria-relevant="additions text">
    {progress.status==='running'&&modelPhase&&!latest&&<p className="lgc-model-phase">{phases[modelPhase]??phases.receiving}</p>}
    {showIntake&&brief.length>0&&<div className="lgc-intake"><small>作者要求 · 等待 Main 拆分</small><ul>{brief.map(item=><li key={item}>{item.replace('｜',' · ')}</li>)}</ul></div>}

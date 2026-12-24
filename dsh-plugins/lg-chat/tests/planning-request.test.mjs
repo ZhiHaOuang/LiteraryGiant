@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {chapterPlanInput} from '../src/opening-plan.js'
-import {planningRequest,newPlanningChoices,linkedPlanningChoice,planningChoiceSource} from '../src/planning-request.js'
+import {focusedChapter,planningRequest,newPlanningChoices,linkedPlanningChoice,planningChoiceSource} from '../src/planning-request.js'
 
 test('only new planning questions trigger another handoff, including an unnumbered decision',()=>{
  const existing={id:'old',kind:'author_review',title:'审核第 1 章吗？',status:'waiting'}
@@ -62,4 +62,12 @@ test('mentions, quotations, existing-plan reviews, nonliterary plans and waivers
  }
  assert.equal(planningRequest([{id:'a',source:{kind:'runtime-context'},content:[{type:'text',text:'规划下一章'}]}]),null)
  assert.equal(planningRequest([{id:'b',source:{kind:'user'},content:[{type:'image'}]}]),null)
+})
+
+test('only an explicit single-card revision narrows authoring to one existing card',()=>{
+ const at=text=>focusedChapter([{source:{kind:'user'},id:'a',content:[{type:'text',text}]}])
+ for(const q of ['请只改第 102 章，别碰其他几章。','只把第一百零二章改成深夜登船。','只改第102章，其他内容不要改。','请修改一下第102章，其他不要改。','调整第102章的章卡，别提港口。','仅调整102章，改在夜里抵达。', '只调整第102章，保持第103章不动。','参考第101章结尾，只改第102章，呼应第103章。','请把第102章的章卡改成夜色。','不要改第101章，只调整第102章。'])
+   assert.equal(at(q),102,q)
+ for(const q of ['分析一下第102章的章卡','调整第102章之后的章卡','请调整第102—108章','只改第102章和第103章','只改第102章与103章','不要把第102章的章卡改了','第102章章卡不用改','不要修改第102章的章卡','只改第102章正文','“只改第102章”，这样说对吗？','我只改第102章为什么还要重做其他的？'])
+   assert.equal(at(q),undefined,q)
 })

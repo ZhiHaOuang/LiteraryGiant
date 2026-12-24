@@ -91,6 +91,9 @@ export function StoryBrowser({path,options={},through='',people=false,onPerson,p
  const shownSize=data?.limit??pageSize,shownPage=data?Math.floor(data.offset/shownSize):0
  const pagingBusy=busy||(collection&&layout.pageSize!==shownSize)
  useEffect(()=>{
+  if(personField&&data)browser.current?.closest('.lgd-source-scroll')?.scrollTo({top:0})
+ },[personField,data?.offset])
+ useEffect(()=>{
   if(!ready)return
   const controller=new AbortController();setBusy(true);setError('')
   if(cursor.current?.key!==key)setNotice('')
