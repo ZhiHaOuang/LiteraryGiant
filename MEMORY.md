@@ -6,9 +6,9 @@
 
 主线是 **DSH / Cordis 宿主和 LG 插件**。接手时先区分三项结果的验证范围。
 
-- [PLAN-02 跨章规划](docs/memory/planning.md#plan-02-跨章规划验收)历史实测曾交付 30 张一致的章卡。12 月 24 日当前版新会话两次委派成功，首批 6 张暂拟卡未通过事件复核，20 次请求用尽后工作板仍为空。未通过端到端验收。
+- [PLAN-02 跨章规划](docs/memory/planning.md#plan-02-跨章规划验收) 12 月 25 日同案桌面跑完 22 章和单改。改期去重仅命中旧断点和专项桌面，真实轮未改期。一次失败用量未知，成功拟卡每张高 16%，[事实和梗概](docs/memory/planning.md#plan-03-续篇上下文与视角)仍有遗漏。关闭后重建选案恢复入口，暂缓合并。
 - [DATA-02 人物档案](docs/memory/story-data.md#data-02-认知更新验收)在指定两章的副本上完成更新和回读。全书自动登记仍待验证。
-- [EVAL-01 分析评测](docs/memory/analysis.md#eval-01-人物认知与剧情矛盾)中 J5 的人物认知命中增加，剧情误报也增加，暂未整体采用。
+- [EVAL-06 分析评测](docs/memory/analysis.md#eval-06-人物表述与独立叙述对照)中 J6 较同期 J5 少了 9 次剧情误报，也少检出 14 次真冲突。J6 不替换。[EVAL-07 协作对照](docs/memory/analysis.md#eval-07-分析与章节规划协作)固定 J5，隔离正式两轮每组 24 份。A 直接规划、B 同会话先审再规划、C 独立交接的可用数为 5、15、10。C 总费用较低，未见稳定纠错收益，未改默认路线。
 
 初版于 2026-12-24 汇总本项目可见对话、仓库资料和部分本机报告，包含当天的[EVAL-05 六批实验复盘](docs/memory/analysis.md#eval-05-六批实验汇总)。这六批模型实验截至 12 月 17 日，复盘没有重跑模型。发布快照与后续工作区有差异，见 [ENG-01](docs/memory/engineering.md#eng-01-发布快照)。各条日期是结果或复核日期。
 
@@ -17,7 +17,7 @@
 | 方向与编号 | 到哪里查 | 一起核对 |
 | --- | --- | --- |
 | [PLAN 主循环与规划](docs/memory/planning.md) | Main 分工、成员恢复、章卡、作者选择、跨章冲突 | EVAL 的判断质量、UI 的实际显示 |
-| [EVAL 分析与评测](docs/memory/analysis.md) | 协作对照、封闭审读、任务契约、J3/J4/J5 | PLAN 的交付和 DATA 的认知证据 |
+| [EVAL 分析与评测](docs/memory/analysis.md) | 协作对照、封闭审读、任务契约、J3 至 J6 | PLAN 的交付和 DATA 的认知证据 |
 | [DATA 故事资料](docs/memory/story-data.md) | 提取候选、人物 Main、独立事项、版本与复核 | UI 的人物详情和 EVAL 的误报 |
 | [UI 工作台与阅读](docs/memory/workspace.md) | Chat、Dashboard、Reading Review、本地模型归类 | PLAN 的板面版本和 DATA 的来源 |
 | [LIB 数据与资料库](docs/memory/library.md) | 入库、清洗、章节分析、情节分段、抽象资料检索 | DATA 的书级资料与 ENG 的兼容性 |
