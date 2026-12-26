@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto'
 import {setTimeout as sleep} from 'node:timers/promises'
 export const inject=['sessions','sessionPersistence','workspaceRegistry','llm','literaryTeams','literaryChat']
 export async function apply(ctx){
- const coords={provider:'lg-local-fixture',id:'planning-test',name:'Planning fixture',reasoning:{defaultEffort:'off',efforts:[{id:'off',name:'Off'}]}}
+ const coords={toolUpdate:'in-history',provider:'lg-local-fixture',id:'planning-test',name:'Planning fixture',reasoning:{defaultEffort:'off',efforts:[{id:'off',name:'Off'}]}}
 
  const seen=new Set()
  const record=value=>appendFileSync(process.env.LG_TEST_LOG,JSON.stringify(value)+'\n')
@@ -22,7 +22,7 @@ export async function apply(ctx){
    {type:'text-delta',index:0,text},
    {type:'block-end',index:0,block:{type:'text',text}},
    {type:'finish',reason:{kind:'stop'}}]}
- let attempts=0
+ let attempts=0,comparisons=0,failFinal=process.env.LG_TEST_RECOVERY==='final'
  ctx.on('tools/result',(exec,res)=>{
    record({tool:exec.name,agent:exec.agent?.id,ok:!res.isError,error:res.isError?res.content?.[0]?.text?.slice(0,110):undefined,painted:res.value?.presentation?.status})
  })
@@ -50,16 +50,29 @@ export async function apply(ctx){
      return
    }
    if(opts.purpose==='lg-chat-opening-plan'){
-     const chosen=text.includes('等雨停')
-     yield* call('lg_chat_progress',{delivery:'chapter_plan',summary:chosen?'按已选方向分两段展开。':'选定方向后再拟章卡。',
-       titles:chosen?['安排两段情节','写入第3—10章卡']:['比较两个方案','交作者选择','写入第3—10章卡'],
-       contract:chosen?{selection:process.env.LG_TEST_SCENARIO,stepKinds:['outline','cards'],optionCount:1,checks:[]}:{stepKinds:['options','choice','cards'],optionCount:2,checks:[]}})
+     if(text.includes('等雨停')){
+       if(opts.tools?.length)throw Error('unexpected mutable contract')
+       yield* answer('概括|按已选方向分两段展开。\n分段|安排两段情节\n拟卡|写入第3—10章卡\n交稿')
+       return
+     }
+     yield* call('lg_chat_progress',{delivery:'chapter_plan',summary:'选定方向后再拟章卡。',
+       titles:['比较两个方案','交作者选择','写入第3—10章卡'],
+       contract:{stepKinds:['options','choice','cards'],optionCount:2,checks:[]}})
      return
    }
    if(opts.purpose==='lg-chat-event-review'){
      const {revision,reviewId,checks,cards}=JSON.parse(opts.messages.at(-1).content[0].text)
      if(opts.tools.length!==1||checks.length!==1||cards.length!==1||cards[0].number!==4||
-        checks[0].expected!=='船夫熄灭灯火'||opts.tools[0].parameters.properties.batch)throw Error('unscoped comparison')
+        checks[0].expected!=='船夫熄灭灯火'||!opts.tools[0].parameters.properties.judgments||opts.tools[0].parameters.properties.batch)throw Error('unscoped comparison')
+     if(process.env.LG_TEST_RECOVERY==='1'){
+       record({reviewId,attempt:++comparisons,revision})
+       if(comparisons===1){yield* call('lg_chat_read',{});return}
+       if(comparisons===2){
+         if(!opts.system?.includes('上次没有收到有效核对'))throw Error('missing corrective instruction')
+         yield* call('lg_chat_update',{revision,verification:{check:'wrong phase'}})
+         return
+       }
+     }
      yield* call('lg_chat_update',{revision,reviewId,judgments:[{index:1,chapter:4,passage:'引渡人吹灭了提灯',verdict:'same',reason:'船夫吹熄了灯。'}]})
      return
    }
@@ -82,7 +95,14 @@ export async function apply(ctx){
    if(draft){
      if(draft.plots.length!==2||draft.chapters.length!==8||draft.comparison.findings.length||!response)throw Error('incomplete comparison')
      await waitFor('reviewed')
-     yield* call('lg_chat_update',{revision,verification:{candidateId:draft.candidateId,chapter:3,passage:'等守卫换班',check:'保留了换班时点。'}})
+     record({candidateId:draft.candidateId,selected:response.answer,contents:JSON.stringify(draft.chapters)})
+     if(failFinal){
+       failFinal=false
+       yield {type:'finish',reason:{kind:'error',failure:{code:'MALFORMED_RESPONSE',message:'Interrupted during final review'}}}
+       return
+     }
+     yield* call('lg_chat_update',{revision,verification:{candidateId:draft.candidateId,
+       coverage:draft.chapters.map(c=>({chapter:c.number,passage:c.note,check:'核对'+c.title+'阶段的衔接。'}))}})
      return
    }
    if(report.repairChapters){
@@ -101,7 +121,11 @@ export async function apply(ctx){
      const number=i+from,title=titles[number-3],note=number===3?'等守卫换班，灯灭后再走。':number===4?'引渡人吹灭了提灯。':number===9?'阿离走出城门，踏上石桥。':number===(keep?6:8)?'传消息后进城。':'处理线索「'+title+'」。'
      return {number,title,note}
    })}
-   yield* call('lg_chat_update',{revision,batch:{...batch,check:'已复查本批。'}})
+   record({page:from,count:batch.chapters.length})
+   // The final page can arrive with a sibling description. Its shape
+   // must not force another generation or count as verification.
+   yield* call('lg_chat_update',first?{revision,batch:{...batch,check:'已复查本批。'}}:
+     {revision,batch,check:'交完本批，等待单独核对。'})
  }
  class Offline extends LlmAdapter{
   async resolveModel(){return coords}

@@ -1,27 +1,35 @@
+import {characterFindings} from './character-presence.js'
+import {manuscriptFindings,manuscriptLine,reportedOnly} from './manuscript-continuity.js'
+import {eventBody} from './planning-drift.js'
+
 // Compare actual card text. A possible conflict is a question with two
 // sources, never a claim about canon. The repair target is the later card.
 const excerpt={type:'string',minLength:1,maxLength:240}
 export const conflictsSchema={type:'array',maxItems:6,
-  description:'明确的跨章疑点。引用前后两张章卡的原句。已解释的变化不列入。无疑点填 []。',
+  description:'明确的跨章疑点。引两张章卡，或原文段落与新章卡。已解释的变化不列入。',
   items:{type:'object',additionalProperties:false,required:['earlier','prior','chapter','passage','reason'],
-    properties:{earlier:{type:'integer'},prior:excerpt,chapter:{type:'integer'},passage:excerpt,reason:excerpt}}}
+    properties:{earlier:{type:'integer'},paragraph:{type:'integer',minimum:1,description:'仅当 earlier 是正文来源章时必填其原段号'},prior:excerpt,chapter:{type:'integer'},passage:excerpt,reason:excerpt}}}
 
-export const conflictInstruction='逐项检查旧承诺与新行动、人物认知、物件去向和事件先后。发现没有交代的矛盾时，在 conflicts 填 earlier、prior（较早章号、原句）、chapter、passage（后章号、原句）、reason（具体疑点）。只引用章卡 note，不引用标题或梗概。已解释的变更及同义改写不算偏移。'
+export const conflictInstruction='逐项检查旧承诺与新行动、人物认知、物件去向和事件先后。发现没有交代的矛盾时，在 conflicts 填 earlier、prior（较早章号、原句）、chapter、passage（后章号、原句）、reason（具体疑点）。按人逐项核对能力、时点、在场与前置条件。按正文区分各类别的适用者、例外、范围与代价，禁止把个别条件推广至全员。即使符合选案也要独立对照原文。此前依据来自 basis.chapters 时另填 paragraph，prior 引对应正文段落原句；来自较早章卡时不填 paragraph。passage 只引新章卡事件原句。传言、角色所信或档案说法不同不等于实际矛盾。已解释的变更及同义改写不算偏移。'
 
 // The application validates both quotations even when a provider bypasses
 // JSON schema validation. Never let the model grant itself a broader edit.
-export function checkedConflicts(input,rows,range){
+export function checkedConflicts(input,rows,range,chapters){
   if(input===undefined)return []
   if(!Array.isArray(input)||input.length>6)throw Error('跨章疑点限 6 项。')
   const byNumber=new Map(rows.map(c=>[c.number,c.note]))
-  return input.map(c=>{
-    if(!c||Object.keys(c).some(k=>!Object.hasOwn(conflictsSchema.items.properties,k))||
+  return input.flatMap(c=>{
+    const source=c?.paragraph!==undefined
+    const prior=source?manuscriptLine(chapters,c.earlier,c.paragraph):byNumber.get(c?.earlier)
+    const quote=byNumber.get(c?.chapter)
+    if(!c||source&&(!Number.isSafeInteger(c.paragraph)||c.paragraph<1)||Object.keys(c).some(k=>!Object.hasOwn(conflictsSchema.items.properties,k))||
        !Number.isSafeInteger(c.earlier)||!Number.isSafeInteger(c.chapter)||c.earlier>=c.chapter||
        (range&&(c.chapter<range.from||c.chapter>range.to))||
        ![c.prior,c.passage,c.reason].every(s=>typeof s==='string'&&s.trim().length>=2&&s.length<=240)||
-       !byNumber.get(c.earlier)?.includes(c.prior)||!byNumber.get(c.chapter)?.includes(c.passage))
-      throw Error('跨章疑点须按先后引用两张已拟章卡的连续原句，后一章须在当前范围。')
-    return {...c}
+       !prior?.includes(c.prior)||!quote?.includes(c.passage)||!eventBody(quote).includes(c.passage))
+      throw Error('跨章疑点须按先后引用两张已拟章卡或原文段号及章卡的连续原句，后一章须在当前范围。')
+    if(reportedOnly(prior,c.prior)||reportedOnly(quote,c.passage))return []
+    return [{...c}]
   })
 }
 
@@ -125,14 +133,15 @@ function prerequisite(earlier,later,between){
   }
 }
 
-export function continuityFindings(cards,reported=[]){
+export function continuityFindings(cards,reported=[],chapters=[],history=[]){
   const sorted=cards.map(c=>({...c,parts:sentences(c.note)})).sort((a,b)=>a.number-b.number)
   const findings=new Map()
-  function add(earlier,chapter,{prior,passage,reason}){
-    const id=earlier+'-'+chapter
-    if(!findings.has(id))findings.set(id,{kind:'continuity',from:chapter,to:chapter,chapter,earlier,expected:prior,proposal:passage,reason})
+  function add(earlier,chapter,{paragraph,prior,passage,reason}){
+    const id=[earlier,paragraph,chapter].join('-')
+    if(!findings.has(id))findings.set(id,{kind:paragraph?'source':'continuity',from:chapter,to:chapter,chapter,earlier,
+      ...paragraph?{paragraph}:{},expected:prior,proposal:passage,reason})
   }
-  for(const c of reported)add(c.earlier,c.chapter,c)
+  for(const c of [...reported,...manuscriptFindings(cards,chapters)])add(c.earlier,c.chapter,c)
   for(let i=0;i<sorted.length;i++){
     const a=sorted[i]
     if(!ban.test(a.note)&&!answered.test(a.note)&&!condition.test(a.note))continue
@@ -143,5 +152,8 @@ export function continuityFindings(cards,reported=[]){
       if(issue){add(a.number,b.number,issue);break}
     }
   }
-  return [...findings.values()]
+  const cast=characterFindings(sorted,history)
+  const other=[...findings.values()].filter(f=>!cast.some(h=>h.earlier===f.earlier&&h.paragraph===f.paragraph&&
+    h.affected.includes(f.chapter)&&f.proposal.includes(h.character)))
+  return [...cast,...other]
 }

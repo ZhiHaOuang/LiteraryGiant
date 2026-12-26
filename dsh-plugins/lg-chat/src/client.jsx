@@ -1,4 +1,4 @@
-import {unfinishedChoice} from './planning-handoff.js'
+import {unfinishedChoice} from './planning-resume.js'
 import {authorMessage,isCurrentDecision} from './decision.js'
 import React from 'react'
 import {ChatWorkspace} from './workspace.jsx'

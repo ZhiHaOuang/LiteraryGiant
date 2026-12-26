@@ -59,6 +59,15 @@
 .lgc-plot-neighbors small {font:inherit;color:var(--lgc-secondary)}
 .lgc-plot-neighbors span {font-size:12px;color:var(--lgc-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lgc-timeline,.lgc-chapters {list-style:none;margin:0;padding:0}
+.lgc-saved-draft {font-size:12px;line-height:1.55;overflow-wrap:anywhere;padding:6px 0}
+.lgc-saved-draft [role=status] {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.lgc-saved-draft [role=status]>span:last-child,.lgc-saved-draft>p {color:var(--lgc-secondary)}
+.lgc-saved-draft h3 {font:inherit;font-weight:550;margin:9px 0 2px;color:var(--lgc-accent)}
+.lgc-saved-draft details {border-bottom:1px solid var(--lgc-line)}
+.lgc-saved-draft summary {padding:5px 3px;cursor:pointer;border-radius:4px}
+.lgc-saved-draft summary:hover {background:var(--lgc-soft)}
+.lgc-saved-draft summary:focus-visible {outline:2px solid var(--lgc-accent)}
+.lgc-saved-draft p {margin:4px 0 6px;white-space:pre-wrap}
 .lgc-draft-outline {padding:0;margin:0;list-style:none}
 .lgc-draft-outline li {padding:7px 3px;border-bottom:1px solid var(--lgc-line)}
 .lgc-draft-outline li>div {display:flex;align-items:center;gap:8px;color:var(--lgc-secondary);min-height:18px}

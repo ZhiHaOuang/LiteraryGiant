@@ -1,7 +1,8 @@
 import {createHash,randomUUID} from 'node:crypto'
-import {anchorLabel,comparePlan,driftLabel,touchesDraft} from './planning-drift.js'
+import {anchorLabel,comparePlan,requiresOrder,driftLabel,touchesDraft} from './planning-drift.js'
+import {refreshPlot} from './plot-synopsis.js'
 import {repairNumbers} from './planning-batches.js'
-import {applyReviews} from './event-review.js'
+import {applyReviews,beginReview} from './event-review.js'
 import {continuityFindings} from './story-continuity.js'
 import {savedWork,restoreWork} from './planning-handoff.js'
 import {assessPlanning} from './planning-outcome.js'
@@ -11,29 +12,100 @@ const keep='保留原安排',accept='按此调整继续'
 const key=a=>JSON.stringify([a.from,a.to,a.expected])
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
+const wording=text=>text.normalize('NFKC').replace(/\s+/gu,'').replace(/[，。；,.]+$/gu,'')
+const legacyDeclaration=f=>hash([f.kind,key(f),f.chapter,wording(f.proposal)])
+// A quoted line can stay unchanged while its proposed destination changes.
+const declarationId=f=>hash([legacyDeclaration(f),wording(f.reason)])
+
+// Only unambiguous, bounded chapter moves are reusable. A caption such as
+// "author agreed" carries no authority, and any other change stays visible.
+function destination(reason,scope){
+  const text=wording(reason).replace(/(?:未|不)取消/gu,'')
+  if(!scope||/如果|假如|倘若|若|除非|前提|才可|可能|或许|暂定|取消|改由|改派|改成|改为|换成|替换|接替|不再|放弃|另加|新增|改口|推翻|撤回|拒绝|[未不没]同意|没有同意|[未不没](?:顺延|推迟|改期|移|挪|延后|延期|提前)|或(?:者)?第?\d|[?？]/u.test(text))return
+  const moves=[...text.matchAll(/(?:顺延|延后|推迟|延期|移|提前|改期|改|挪)(?:到|至|在)第?(\d{1,4})章?(?:[—–~至到-]第?(\d{1,4})章?)?(?![\d—–~至到-])/gu)]
+  if(moves.length!==1)return
+  const from=Number(moves[0][1]),to=Number(moves[0][2]??from)
+  if(from>=scope.from&&from<=to&&to<=scope.to)return {from,to}
+}
+
+// Rebuild the grant from the author's recorded decision AND its still-live
+// declaration. Old checkpoints can be upgraded only with the original reason.
+function confirmedMoves(work,declarations,accepted){
+  const moves=new Map()
+  for(const d of work.decisions??[]){
+    for(const [i,f] of (d.changes??[]).entries()){
+      if(f.kind!=='declared')continue
+      moves.delete(key(f))
+      const id=declarationId(f),version=d.versions?.[i]
+      if(d.answer!==accept||version!==id&&version!==legacyDeclaration(f)||
+        !declarations.some(c=>declarationId(c)===id))continue
+      accepted.add(id)
+      const target=destination(f.reason,work.contract?.cards)
+      if(target&&(f.from!==target.from||f.to!==target.to))moves.set(key(f),{...target,original:f,declarations:[]})
+    }
+  }
+  return moves
+}
+
+// A version represents the decision, not how many other chapters have
+// arrived. Keep dates, negations and the actual replacement. An outline can
+// become a card without changing the question. For unresolved comparisons
+// without a grounded proposal all relevant notes remain necessary.
+function decisionVersion(f,scoped,source){
+  if(f.kind==='declared')return declarationId(f)
+  if(f.kind==='conditional'){
+    return hash([f.kind,key(f),f.chapter,wording(f.proposal)])
+  }
+  if(f.kind==='source'||f.kind==='continuity'){
+    return hash([f.kind,f.kind==='source'?source:null,f.earlier,f.paragraph,f.chapter,f.character,
+      wording(f.expected),wording(f.proposal)])
+  }
+  return hash([f,f.outline?null:scoped.map(c=>[c.number,c.title,c.note])])
+}
+
 // Evaluate a promise when its chapters exist, not merely because a later page
 // has not been requested yet. Declared changes are reviewable immediately.
 export function draftComparison(work,board,final=false){
   const cards=board.beats.flatMap(b=>b.chapters)
-  const cross=continuityFindings(cards,work.staged?.conflicts??work.conflicts)
+  const cross=continuityFindings(cards,work.staged?.conflicts??work.conflicts,work.candidate?.basis?.chapters,work.candidate?.basis?.characterHistory)
   if(!work.anchors?.length&&!cross.length)return
   const target=work.contract?.cards
   const relevant=(work.anchors??[]).filter(a=>!target?.from||a.from>=target.from&&a.to<=target.to)
   const result=comparePlan(relevant,board,work.outline,!final)??{total:0,exact:0,similar:0,findings:[]}
-  for(const change of work.staged?.changes??[]){
-    const original=work.anchors[change.anchor-1]
-    result.findings=result.findings.filter(f=>key(f)!==key(original)||f.kind==='declared'||f.outline)
-    result.findings.push({...original,kind:'declared',chapter:change.chapter,proposal:change.passage,reason:change.reason})
+  const accepted=new Set(work.decisions?.filter(d=>d.answer===accept).flatMap(d=>d.versions))
+  const declarations=(work.staged?.changes??[]).map(c=>({...work.anchors[c.anchor-1],kind:'declared',
+    chapter:c.chapter,proposal:c.passage,reason:c.reason}))
+  const moves=confirmedMoves(work,declarations,accepted)
+  for(const f of declarations){
+    const move=moves.get(key(f))
+    // A declaration replaces the soft match at the old date, never an
+    // independent conflict, condition or an unverified order of events.
+    result.findings=result.findings.filter(item=>key(item)!==key(f)||item.kind==='declared'||
+      item.kind==='conditional'||item.outline||item.explicit||item.order&&!move)
+    if(move&&f.chapter>=move.from&&f.chapter<=move.to&&f.chapter!==move.original.chapter){
+      const target=destination(f.reason,work.contract.cards)
+      if(target?.from===move.from&&target.to===move.to){
+        move.declarations.push({chapter:f.chapter,passage:f.proposal,reason:f.reason})
+        continue
+      }
+    }
+    result.findings.push(f)
+  }
+  // Granting a date never grants the event. Require evidence from the
+  // destination even when the writer correctly omits a repeat declaration.
+  for(const {from,to,original,declarations:reports} of moves.values()){
+    const complete=cards.filter(c=>c.number>=from&&c.number<=to).length===to-from+1
+    if(!complete&&!final)continue
+    const {expected}=original
+    result.findings.push({kind:complete?'check':'missing',from,to,expected,
+      schedule:{from:original.from,to:original.to,declarations:reports},...requiresOrder(expected)?{order:'before'}:{}})
   }
   result.findings.push(...cross)
   if(cross.length)result.crossChecks=cross.length
-  const accepted=new Set(work.decisions?.filter(d=>d.answer===accept).flatMap(d=>d.versions))
   const findings=[]
   for(const f of result.findings){
     const scoped=cards.filter(c=>c.number===f.earlier||c.number===f.chapter||c.number>=f.from&&c.number<=f.to)
-    // A rephrased explanation of the same pair is not a new author choice.
-    const identity=f.kind==='continuity'?[f.kind,f.earlier,f.chapter]:f
-    const version=hash([identity,f.outline?null:scoped.map(c=>[c.number,c.title,c.note])])
+    const version=decisionVersion(f,scoped,work.candidate?.source?.fingerprint)
     if(accepted.has(version))continue
     const chapter=scoped.find(c=>c.number===f.chapter)??scoped[0]
     const proposal=f.proposal??(f.kind==='check'&&scoped.length>1?scoped.map(c=>'第 '+c.number+' 章 · '+c.title).join('，'):chapter?.note)
@@ -54,6 +126,7 @@ export function reviewView(state){
 }
 
 function description(f){
+  if(f.kind==='source')return (f.character?'涉及第 '+f.affected.join('、')+' 章。':'')+'正文第 '+f.earlier+' 章第 '+f.paragraph+' 段「'+f.expected+'」\n暂拟第 '+f.chapter+' 章「'+f.proposal+'」\n'+f.reason
   if(f.kind==='continuity')return '第 '+f.earlier+' 章「'+f.expected+'」\n第 '+f.chapter+' 章「'+f.proposal+'」\n'+f.reason
   return anchorLabel(f)+'原定「'+f.expected+'」\n'+driftLabel(f)+(f.proposal?'。草案写作「'+f.proposal+'」':'')
 }
@@ -70,7 +143,9 @@ export function suspendDraft(store,id,work,before,comparison,callId){
   const remaining=comparison.findings.filter(f=>scopeKey(f)!==first)
   const decisionId='drift:'+randomUUID()
   const scope=anchorLabel(findings[0])
-  const title=findings.length===1&&findings[0].earlier?
+  const title=findings.length===1&&findings[0].character?scope+' · '+findings[0].character+'的出场依据待核对':
+    findings.length===1&&findings[0].kind==='source'?scope+'与前文条件需要核对':
+    findings.length===1&&findings[0].earlier?
     '第 '+findings[0].earlier+'、'+findings[0].chapter+' 章的衔接需要确认':scope+(findings.length>1?'等 '+findings.length+' 项':'')+'的安排需要确认'
   const note=findings.map(description).join('\n\n')
   const task={id:decisionId,title,note:note.length>1000?findings.map(f=>anchorLabel(f)+' · '+driftLabel(f)).join('\n').slice(0,990):note,
@@ -98,17 +173,17 @@ export function suspendDraft(store,id,work,before,comparison,callId){
 
 // An explicit single-card change can also remove an intervening permission.
 // Compare the two boards before writing. Existing concerns are not reopened.
-export function reviewFocusedEdit(store,id,work,before,draft,callId){
+export function reviewFocusedEdit(store,id,work,before,draft,callId,chapters=[],receipt,history=[]){
   const cards=board=>board.beats.flatMap(b=>b.chapters)
   const number=work.focus.number,rows=cards(draft)
-  const identity=f=>hash([f.earlier,f.chapter,f.reason])
-  const prior=new Set(continuityFindings(cards(before.board)).map(identity))
-  const findings=continuityFindings(rows).filter(f=>!prior.has(identity(f))).map(f=>({...f,version:identity(f)}))
+  const identity=f=>hash([f.earlier,f.paragraph,f.chapter,f.reason,f.proposal,f.affected?.includes(number)])
+  const prior=new Set(continuityFindings(cards(before.board),[],chapters,history).map(identity))
+  const findings=continuityFindings(rows,[],chapters,history).filter(f=>!prior.has(identity(f))).map(f=>({...f,version:identity(f)}))
   if(!findings.length)return
   const {title,note}=rows.find(c=>c.number===number)
   const task={id:'drift:'+randomUUID(),title:'第 '+number+' 章的新改动会影响前后衔接，是否保留？',
     kind:'author_review',status:'waiting',choices:[keep,accept],note:findings.map(description).join('\n\n').slice(0,990)}
-  const state={kind:'drift',id:task.id,focus:{number,title,note},findings,
+  const state={kind:'drift',id:task.id,focus:{number,title,note},findings,receipt,
     rows:rows.filter(c=>c.number===number||findings.some(f=>touchesDraft(f,c.number)))}
   const next=store.update(id,before.revision,{...before.board,tasks:[...before.board.tasks,task]},'agent',state)
   work.edit=null
@@ -124,8 +199,8 @@ export function reviewFocusedEdit(store,id,work,before,draft,callId){
 function resolveFocusedEdit(store,id,before,state,answer,turn,step){
   const {number,title,note}=state.focus
   const board={...before.board,tasks:before.board.tasks.map(t=>t.id===state.id?{...t,status:'done'}:t)}
-  if(answer===accept)board.beats=board.beats.map(b=>({...b,chapters:b.chapters.map(c=>c.number===number?{...c,title,note}:c)}))
-  const next=store.update(id,before.revision,board,'author')
+  if(answer===accept)board.beats=board.beats.map(b=>refreshPlot(b,b.chapters.map(c=>c.number===number?{...c,title,note}:c)))
+  const next=store.update(id,before.revision,board,'author',state.receipt)
   const summary='第 '+number+' 章 · '+(answer===accept?'已按选择更新章卡':'保留原安排，未更改任何章卡')
   store.record(id,{key:'drift-answer:'+next.revision,role:'coordinator',source:'board',at:new Date().toISOString(),
     status:'done',revision:next.revision,summary})
@@ -138,7 +213,10 @@ export function continueDraft(store,teams,agent,answer,turn,step,messageId){
   const task=before.board.tasks.find(t=>t.id===answer[1])
   if(state?.kind!=='drift'||state.id!==task?.id||task.title!==answer[2]||task.status!=='waiting'||
      !task.choices.includes(answer[3]))return
-  if(state.focus)return resolveFocusedEdit(store,agent.id,before,state,answer[3],turn,step)
+  if(state.focus){
+    if(state.receipt&&answer[3]===accept)teams.planningChapters(agent,state.receipt,before.revision)
+    return resolveFocusedEdit(store,agent.id,before,state,answer[3],turn,step)
+  }
   const work=restoreWork(state,turn,step,messageId)
   work.candidate.revision=before.revision
   teams.checkPlan(agent,work.candidate)
@@ -175,8 +253,19 @@ export function continueDraft(store,teams,agent,answer,turn,step,messageId){
   }
   const next=store.update(agent.id,before.revision,board,'author')
   work.candidate.revision=next.revision
-  if(answer[3]===accept&&state.remaining){
-    suspendDraft(store,agent.id,work,next,state.remaining,null)
+  let remaining=state.remaining
+  // The destination can already be on this page. Rebuild this checkpoint
+  // before showing a queued question computed prior to the author's vote.
+  if(answer[3]===accept&&work.staged&&choice.changes.some(f=>
+    f.kind==='declared'&&destination(f.reason,work.contract.cards))){
+    remaining=work.pending?.comparison??draftComparison(work,{beats:[{chapters:work.staged.rows}]})
+    if(remaining?.findings.length&&beginReview(work,remaining,next.revision)){
+      work.review.step=-1
+      remaining=null
+    }
+  }
+  if(answer[3]===accept&&remaining?.findings.length){
+    suspendDraft(store,agent.id,work,next,remaining,null)
     work.waitingNotice=work.reply.pause
     return work
   }

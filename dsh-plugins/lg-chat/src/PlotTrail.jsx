@@ -37,14 +37,14 @@ function PlotNote({beat,chapter,discuss,onClose,findings,trialRevision}) {
   },[])
   const name=chapter?'第 '+chapter.number+' 章 · '+chapter.title:beat.title
   const note=(chapter??beat).note
-  const issues=chapter?findings.filter(x=>chapter.number>=x.from&&chapter.number<=x.to):findings
+  const issues=chapter?findings.filter(x=>touchesDraft(x,chapter.number)):findings
   return <dialog ref={dialog} className="lgc-editor lgc-plot-detail lgc-note" aria-label={chapter?'章卡详情':'情节详情'}
     onCancel={e=>{e.preventDefault();onClose()}}>
     <header><b>{name}</b><IconButton label="关闭详情" onClick={onClose}><X/></IconButton></header>
     <div className="lgc-detail-scroll"><p>{note||'暂无说明'}</p>
       {issues.map((item,i)=><article key={i}>
-        <Badge tone="warning">原方案待核对</Badge>
-        <p>{anchorLabel(item)} · {item.expected}</p>
+        <Badge tone="warning">{item.character?'出场依据待核对':item.kind==='source'?'前文条件待核对':'原方案待核对'}</Badge>
+        <p>{item.kind==='source'?'正文第 '+item.earlier+' 章第 '+item.paragraph+' 段':anchorLabel(item)} · {item.expected}</p>
         <small>{driftLabel(item)}</small>
       </article>)}
     </div>
@@ -58,7 +58,7 @@ function PlotNote({beat,chapter,discuss,onClose,findings,trialRevision}) {
     <button type="button" className="lgc-link" aria-label={chapter?'讨论第 '+chapter.number+' 章 '+chapter.title:'讨论情节'}
       onClick={()=>{
         onClose()
-        const check=issues.map(x=>anchorLabel(x)+'原定「'+x.expected+'」，'+driftLabel(x)+'。').join('')
+        const check=issues.map(x=>(x.kind==='source'?'正文第 '+x.earlier+' 章第 '+x.paragraph+' 段':anchorLabel(x)+'原定')+'「'+x.expected+'」，'+driftLabel(x)+'。').join('')
         if(check){discuss('请核对'+name+'与已选方案的差异。'+check+'先说明影响，暂不修改章卡。');return}
         discuss(chapter?'请围绕情节「'+beat.title+'」中的'+name+'讨论：'+note+'。先读取面板并保留其他安排。'
           :'请围绕情节「'+beat.title+'」继续讨论：'+note+'。先读取工作面板，保持其他情节安排。')
@@ -145,7 +145,26 @@ function DraftOutline({outline,drafted=0,review}){
   </ol>
 }
 
-export function PlotTrail({beats, outline, drafted, review, comparison, current, loading, enabled, source, legacy, onEdit, discuss, pane, compact, running,trialRevision}) {
+function DraftCards({draft,running,blocked}) {
+  const {cards,total,next,outline=[]}=draft
+  return <section className="lgc-saved-draft" aria-label="暂拟章卡">
+    <div role="status">
+      <Badge tone={running?'success':'warning'} live={running} dot={!running}>{running?'暂拟':'已暂停'}</Badge>
+      <b>{cards.length} / {total} 张暂稿</b>
+      <span>未写入工作板</span>
+    </div>
+    <p>{blocked?'本轮请求额度已用尽或已关闭':draft.action}{next&&!draft.action.startsWith('从第 ')?' · 下一批从第 '+next+' 章开始':''}</p>
+    {cards.map(card=>{
+      const plot=outline.find(p=>p.from===card.number)
+      return <div key={card.number}>
+        {plot&&<h3>{anchorLabel(plot)}　{plot.title}</h3>}
+        <details><summary>第 {card.number} 章 · {card.title}</summary><p>{card.note}</p></details>
+      </div>
+    })}
+  </section>
+}
+
+export function PlotTrail({beats, outline, drafted, draft, budgetBlocked, review, comparison, current, loading, enabled, source, legacy, onEdit, discuss, pane, compact, running,trialRevision}) {
   const scroll = useRef(null)
   const chapter = current?.chapters.find(item => item.status === 'current')
   useLayoutEffect(() => {
@@ -165,10 +184,11 @@ export function PlotTrail({beats, outline, drafted, review, comparison, current,
       <IconButton label="编辑情节计划" disabled={!enabled} onClick={onEdit}><PenLine/></IconButton>
     </header>
     <div className="lgc-plot-scroll" ref={scroll}>
+      {!loading&&draft&&<DraftCards draft={draft} running={running} blocked={budgetBlocked}/>}
       {loading ? <p className="lgc-empty">正在读取计划…</p> : beats.length ? <PlotTrailFlow outline={beats} running={running}><ol className="lgc-timeline" aria-label="情节顺序">
         {beats.map((beat,i) => <PlotStep key={beat.id + ':' + (beat.status === 'current')} beat={beat}
           defaultOpen={current ? beat.id === current.id : i === 0} comparison={comparison} discuss={discuss} trialRevision={trialRevision}/>)}
-      </ol></PlotTrailFlow> : outline?.length ? <DraftOutline outline={outline} drafted={drafted} review={review}/> : <div className="lgc-empty"><p>尚无情节规划</p><button className="lgc-link" disabled={!enabled} onClick={onEdit}>添加情节计划</button></div>}
+      </ol></PlotTrailFlow> : draft ? null : outline?.length ? <DraftOutline outline={outline} drafted={drafted} review={review}/> : <div className="lgc-empty"><p>尚无情节规划</p><button className="lgc-link" disabled={!enabled} onClick={onEdit}>添加情节计划</button></div>}
       {source && <p className="lgc-migration">规划来源 · {source}</p>}
       {legacy && <p className="lgc-migration">旧版单层计划，可在编辑器中整理章节。</p>}
     </div>

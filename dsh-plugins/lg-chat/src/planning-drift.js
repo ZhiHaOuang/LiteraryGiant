@@ -5,6 +5,26 @@ import {chapterNumber} from './planning-contract.js'
 import {alignedEvent,eventConflict} from './event-alignment.js'
 const label=String.raw`第?\s*([\d零〇一二两三四五六七八九十百千]{1,8})\s*`
 const marker=new RegExp('(?:^|[；;。，、,\\n])\\s*(?:[-*•]\\s*)?(?:(?:章节卡|章卡|分章|细纲|章节安排|分章安排)\\s*[：:]\\s*)?'+label+'(?:章?\\s*[—–~～至到-]\\s*'+label+')?章\\s*[：:·、.\\-]?\\s*','gu')
+// Test each promise independently. A matching first action must not hide
+// a change of actor in the second one. Preserve quoted or parenthetic text.
+function chapterPromises(text){
+  const result=[],closers=[]
+  const pairs={'“':'”','‘':'’','「':'」','『':'』','（':'）','(':')','"':'"'}
+  let part=''
+  for(const ch of text){
+    if(closers.length&&ch===closers.at(-1))closers.pop()
+    else if(pairs[ch])closers.push(pairs[ch])
+    else if(!closers.length&&/[；;。\n]/u.test(ch)){
+      if(part.trim())result.push(part.trim())
+      part=''
+      continue
+    }
+    part+=ch
+  }
+  if(part.trim())result.push(part.trim())
+  return result
+}
+
 export function planAnchors(candidate){
   const original=candidate?.basis?.previous
   const selected=original?.selected&&original.alternatives.find(a=>a.id===original.selected)
@@ -22,9 +42,13 @@ export function planAnchors(candidate){
       const from=chapterNumber(m[1]),to=m[2]?chapterNumber(m[2]):from
       const body=beat.slice(m.index+m[0].length,parts[i+1]?.index).trim()
         .replace(/^(?:的)?(?:情节与转折|剧情与转折|核心事件|主要情节|情节梗概|情节|剧情|转折|安排)\s*[：:]\s*/u,'')
-      const expected=(to>from?body.replace(/[；;。\n]+$/u,''):body.split(/[；;。\n]/u)[0]).trim()
-      if(!from||to<from||!expected||/^(?:之[前后]|以后|以前|起(?:至|算|，)|若|如[果有]|假如|假设|原文|缺(?:失|正文)|未读|无正文|待核|已写|接第\s*\d+\s*章)/u.test(expected))continue
-      anchors.set(JSON.stringify([from,to,expected]),{from,to,expected})
+      if(!from||to<from)continue
+      const promises=to>from?[body.replace(/[；;。\n]+$/u,'').trim()]:chapterPromises(body)
+      for(const expected of promises){
+        if(!expected)continue
+        if(/^(?:之[前后]|以后|以前|起(?:至|算|，)|若|如[果有]|假如|假设|原文|缺(?:失|正文)|未读|无正文|待核|已写|接第\s*\d+\s*章|(?:备选|可选|依据|来源|注|备注|写作提醒)[：:])/u.test(expected))break
+        anchors.set(JSON.stringify([from,to,expected]),{from,to,expected})
+      }
     }
   }
   return [...anchors.values()].sort((a,b)=>a.from-b.from||a.to-b.to)
@@ -100,24 +124,37 @@ function distributed(cards,term){
 }
 
 const conditional=/(?:只在|仅在|只有|若|如果|须经|需经|视作者|待作者|经作者|改为|替代|不再安排|暂不兑现|取消)/u
-function changedCondition(expected,rows){
-  if(conditional.test(expected))return
+function changedConditions(expected,rows){
+  if(conditional.test(expected))return []
+  const changes=new Map()
   for(const row of rows){
     for(const clause of row.note.split(/[；;。\n]|(?<!确认|核实|同意|决定)[，,]/u)){
       if(!conditional.test(clause)||!/(?:作者.{0,10}(?:确认|决定|核实|同意)|(?:待|需)核实|改为|替代|不再安排|暂不兑现)/u.test(clause))continue
       const text=norm(clause),term=norm(expected)
       if(term.length<2||text.length>500)continue
-      for(let n=Math.min(8,term.length);n>=2;n--)for(let i=0;i<=term.length-n;i++){
+      // A character choosing a tactic inside a scene is not a change to
+      // the author's plan. Require the displaced event, not just a shared
+      // subject or a word from the replacement after “改为”.
+      const swap=clause.match(/(?:把|将)([^，；。]{2,40}?)改为/u)
+      const explicit=/作者|待核实|原定|原本|原案|原计划|原先安排/u.test(clause)
+      const object=swap&&norm(swap[1])
+      const shortEvent=object&&expected.split(/[，,；;：:。\n]/u).some(part=>norm(part).endsWith(object))
+      if(object&&!explicit&&!shortEvent&&object.length<4)continue
+      search:for(let n=Math.min(8,term.length);n>=2;n--)for(let i=0;i<=term.length-n;i++){
         const phrase=term.slice(i,i+n).replace(/^[的与和将把]|[的与和在于]$/gu,'')
         if(phrase.length<2||!text.includes(phrase)||/^(?:落地|之时|情节|人物|本章|处理|原定|出现|确认|原文|问题|结算|安排|结果|如果|否则|要求|原案|其他|条件|阶段|保留|原有)$/u.test(phrase))continue
         // The same actor can change tactics while honouring the original beat.
         // A bare actor followed by “改为” is not evidence the payoff changed.
-        if(phrase.length<=3&&term.length>5&&/改为|替代/u.test(clause)&&
-          !/确认|核实|决定|同意|原定|原本|将.+改为|把.+改为/u.test(clause))continue
-        return {chapter:row.number,phrase,proposal:clause.trim(),...row.outline?{outline:true}:{}}
+        if(!explicit&&/改为|替代/u.test(clause)){
+          if(object&&!object.includes(phrase))continue
+          if(phrase.length<=3&&term.length>phrase.length&&!shortEvent)continue
+        }
+        if(!changes.has(text))changes.set(text,{chapter:row.number,phrase,proposal:clause.trim(),...row.outline?{outline:true}:{}})
+        break search
       }
     }
   }
+  return [...changes.values()]
 }
 
 // A named arrival and a closing dilemma have a stronger temporal meaning than
@@ -160,6 +197,8 @@ function shiftedOutline(anchor,anchors,plots,scoped){
   }
 }
 
+export const requiresOrder=expected=>/[；;。]\s*[\p{L}]{0,12}在[此这]之前[，,、\p{L}]/u.test(expected)
+
 export function comparePlan(anchors,board,outline,staging=false){
   if(!anchors?.length)return
   const cards=board.beats.flatMap(b=>b.chapters.map(c=>({number:c.number,text:eventText(c.note),note:c.note})))
@@ -173,8 +212,11 @@ export function comparePlan(anchors,board,outline,staging=false){
     const scoped=cards.filter(c=>c.number>=from&&c.number<=to)
     const term=norm(expected)
     const notes=plots.filter(b=>b.from<=to&&b.to>=from&&b.summary).map(b=>({number:Math.max(b.from,from),note:b.summary,outline:true}))
-    const change=changedCondition(expected,[...scoped,...notes])
-    if(change){findings.push({...anchor,...change,kind:'conditional'});continue}
+    const changes=changedConditions(expected,[...scoped,...notes])
+    if(changes.length){
+      findings.push(...changes.map(change=>({...anchor,...change,kind:'conditional'})))
+      continue
+    }
     const shifted=shiftedOutline(anchor,anchors,plots,scoped)
     if(shifted)findings.push({...anchor,...shifted})
     if(scoped.length!==to-from+1){
@@ -200,11 +242,18 @@ export function comparePlan(anchors,board,outline,staging=false){
     if(term&&scoped.some(c=>c.text.includes(term))){findings.push({...anchor,kind:'check',explicit:true,reason:'原定事件前出现否定或改期措辞'});continue}
     const aligned=from===to?alignedEvent(expected,eventBody(scoped[0].note)):undefined
     if(aligned===null){findings.push({...anchor,kind:'check'});continue}
-    if(aligned??(scoped.some(c=>related(c.text,term))||to>from&&distributed(scoped,term))){similar++;continue}
+    // Matching both events in different cards proves nothing about "before".
+    // Route explicit relative order through the existing read-only comparison.
+    const order=to>from&&requiresOrder(expected)
+    if(aligned??(scoped.some(c=>related(c.text,term))||to>from&&distributed(scoped,term))){
+      if(order)findings.push({...anchor,kind:'check',order:'before'})
+      else similar++
+      continue
+    }
     if(aligned===false){findings.push({...anchor,kind:'check',explicit:true,reason:'人物分工或分歧未与原案对齐'});continue}
     const other=elsewhere(cards,term)
     if(other&&(other.chapter<from||other.chapter>to))findings.push({...anchor,kind:'moved',...other})
-    else findings.push({...anchor,kind:'check'})
+    else findings.push({...anchor,kind:'check',...order?{order:'before'}:{}})
   }
   return {total:anchors.length,exact,similar,findings}
 }
@@ -212,10 +261,11 @@ export function comparePlan(anchors,board,outline,staging=false){
 // The draft viewer and the timeline must highlight the same source and
 // destination chapters, not the next page waiting to be written.
 export function touchesDraft(f,from,to=from){
-  return f.from<=to&&f.to>=from||f.earlier>=from&&f.earlier<=to||f.chapter>=from&&f.chapter<=to||f.actualFrom<=to&&f.actualTo>=from
+  return !!f.affected?.some(n=>n>=from&&n<=to)||f.from<=to&&f.to>=from||f.earlier>=from&&f.earlier<=to||f.chapter>=from&&f.chapter<=to||f.actualFrom<=to&&f.actualTo>=from
 }
 
 export function driftLabel(item){
+  if(item.schedule)return '改期已确认，核对情节内容 · '+(item.reason||'新日期内的章卡尚不足以证明约定已兑现')
   if(item.kind==='continuity')return item.reason
   if(item.kind==='declared')return '第 '+item.chapter+' 章拟调整 · '+item.reason
   if(item.kind==='conditional')return '「'+item.phrase+'」出现新条件或替代安排'

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
 import {continuationTarget,requestedChapters} from '../src/chapter-selection.js'
+import {checkBindings} from '../src/planning-evidence.js'
 import {prepareContinuation} from '../src/planning-context.js'
 import {planningSource,planningBasis,verifySource} from '../src/context.js'
 import {validateArtifact,planningMetrics} from '../src/contracts.js'
@@ -169,4 +170,78 @@ test('an authentic quote is not proof of a different passage or subject',t=>{
   assert.equal(check('第98章末白鸟飞到哪里？',40).issue,undefined)
   assert.equal(check('第95章白鸟飞到哪里？',40).missingChapter,95)
   assert.equal(check('第98章旧船停在哪里？',10).issue,undefined)
+})
+
+test('target chapters, missing manuscript and current question references stay distinct',t=>{
+  const s=fixture(t).source()
+  const checks=['核对第98章结尾的局面，确认第101章故事如何接续','核对第94、95章的未尽承诺','第98章的人物状态']
+  s.plan.contract={optionCount:1,checks,cards:{from:101,to:130,total:30}}
+  const cited=(check,chapter)=>({check,chapter,paragraph:1,quote:'旧船在雾里'})
+  const artifact={alternatives:[],evidence:[cited(1,98),cited(2,94),cited(2,95),cited(3,98)]}
+  assert.equal(planningMetrics(s,artifact).checked,3)
+  const first=q=>planningBasis({...s,plan:{contract:{...s.plan.contract,checks:[q]}}},artifact).checks[0]
+  assert.equal(first('核对第98章和第100章，确认第101章的承接').missingChapter,100)
+  assert.equal(first('核对第98章结尾与第131章的关联').missingChapter,131)
+  assert.match(first('第101章里谁在船上').issue,/续写目标/)
+  s.plan.previous={checks:[checks[0],checks[2],checks[1]],locations:[cited(1,98),cited(2,98),cited(3,95),cited(3,94)]}
+  const bound=checkBindings(s)
+  assert.deepEqual(bound[0].sourceChapters,[98])
+  assert.deepEqual(bound[0].draftChapters,[101])
+  assert.deepEqual(bound.map(c=>c.priorLocations.map(e=>e.chapter)),[[98],[95,94],[98]])
+  s.plan.contract.checks[1]='第94章是否有人下船'
+  assert.deepEqual(checkBindings(s)[1].priorLocations,[])
+  delete s.plan.contract.cards
+  assert.equal(first(checks[0]).missingChapter,101)
+})
+
+test('ranges in an evidence question bind every source and split later deliverables without reading them',t=>{
+  const s=fixture(t).source()
+  const checks=['核实第94—95章的约定，第98章之后是否有效','第九十四章至第九十五章、第98章的约定',
+    '第98—102章的衔接','第9—1000000章的约定']
+  s.plan.contract={checks,cards:{from:101,to:111,total:11}}
+  const bound=checkBindings(s)
+  assert.deepEqual(bound[0].sourceChapters,[94,95])
+  assert.deepEqual(bound[1].sourceChapters,[94,95,98])
+  assert.deepEqual(bound[2].sourceChapters,[98,99,100])
+  assert.deepEqual(bound[2].draftChapters,[101,102])
+  assert.match(bound[3].issue,/上限/u)
+  const basis=planningBasis(s,{evidence:[{check:1,chapter:95,paragraph:1,quote:'旧船在雾里'}]})
+  assert.equal(basis.checks[0].missingChapter,94)
+  const sample={...s,plan:{contract:{checks:['第94—95章中有什么线索？','第94—95章中有什么变化？']}}}
+  assert.equal(checkBindings(sample)[0].anyWithinRange,true)
+  assert.equal(checkBindings(sample)[1].anyWithinRange,undefined)
+  const misplaced=planningBasis(sample,{evidence:[{check:1,chapter:98,paragraph:1,quote:'旧船在雾里'}]})
+  assert.match(misplaced.checks[0].issue,/区间内/u)
+  assert.deepEqual(basis.checks[2].missingChapters,[98,99,100])
+  assert.match(basis.checks[3].issue,/上限/u)
+})
+
+test('a deadline reported in one source can extend beyond another chapter without using it as a citation',()=>{
+  const s={through_chapter:30,plan:{contract:{cards:{from:31,to:33},checks:[
+    '第7章是否提到跨过第12章的时限、工期或承诺？',
+    '第七章的结尾有没有提及跨越第十二章的承诺？',
+    '检查第 7 章是否写明跨第 12 章的最后期限。',
+    '第7章提到跨过第12章的期限，核对第12章当时是否兑现。',
+    '对照第7、12章的约定。',
+    '第7章的安排跨过第12章了吗？',
+    '第7章是否提到跨过第12—14章的约定？',
+    '第7章是否提到跨过第31章的时限？',
+    '第7章是否提到跨过第12章的承诺，并核对第31章的承接。',
+    '第7章提到跨过第12章的承诺。第12章结尾是否履约？',
+    '第7章是否提到跨过第12、13章的安排？',
+    '请核对第12章的工期与约定。',
+  ]}}}
+  const bound=checkBindings(s)
+  assert.deepEqual(bound.map(b=>b.sourceChapters),[[7],[7],[7],[7,12],[7,12],[7,12],[7,12,13,14],[7],[7],[7,12],[7,12,13],[12]])
+  assert.deepEqual(bound[7].draftChapters,[])
+  assert.deepEqual(bound[8].draftChapters,[31])
+})
+
+test('directly asking a later source still requires evidence even when a deadline is cited',()=>{
+  const s={through_chapter:30,chapters:[{number:7,paragraphs:['昨日商队许诺了一个月后抵达。']}],
+    plan:{contract:{checks:['第7章提到跨过第12章的期限吗？','第7章与第12章的期限有冲突吗？']}}}
+  const first={chapter:7,paragraph:1,quote:s.chapters[0].paragraphs[0]}
+  const results=planningBasis(s,{evidence:[{...first,check:1},{...first,check:2}]}).checks
+  assert.equal(results[0].missingChapter,undefined)
+  assert.equal(results[1].missingChapter,12)
 })

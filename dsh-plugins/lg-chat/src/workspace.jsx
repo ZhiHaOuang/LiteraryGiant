@@ -4,7 +4,7 @@ import {orderedBeats} from './board.js'
 import {RunList} from './RunList.tsx'
 import {TrialReview} from './TrialReview.jsx'
 import {CharacterStudy} from './CharacterStudy.jsx'
-import {unfinishedChoice} from './planning-handoff.js'
+import {unfinishedChoice} from './planning-resume.js'
 import {driftLabel,anchorLabel} from './planning-drift.js'
 import {panelProgress,projectReminders,authorRuns,isWorkBeat,roleNames} from './activity.js'
 import {Relay} from './Relay.jsx'
@@ -53,8 +53,9 @@ function DraftReview({review,task,busy,onReply}){
  return <section className="lgc-drift" role="region" aria-label="拟卡变更待确认">
    <div className="lgc-drift-body" aria-live="polite">
      {review.findings.map(f=><div key={f.version}>
-       <strong>{review.focus?'修改第 '+review.focus+' 章':anchorLabel(f)} · {driftLabel(f)}</strong>
-       <div>{f.earlier?chapterLabel(f.earlier):'原定'+anchorLabel(f)}　{f.expected}</div>
+       <strong>{review.focus?'修改第 '+review.focus+' 章':anchorLabel(f)} · {f.character?f.character+'的出场依据':driftLabel(f)}</strong>
+       {f.character&&<div>{f.reason}</div>}
+       <div>{f.kind==='source'?'正文第 '+f.earlier+' 章第 '+f.paragraph+' 段':f.earlier?chapterLabel(f.earlier):'原定'+anchorLabel(f)}　{f.expected}</div>
        {f.proposal&&<div>{f.outline?'情节梗概':f.chapter?chapterLabel(f.chapter,true):'当前草案'}　{f.proposal}</div>}
        {!!f.editNumbers?.length&&<small>保留原安排时只修正第 {f.editNumbers.join('、')} 章</small>}
        {!!f.cards?.length&&<details className="lgc-drift-cards">
@@ -121,7 +122,7 @@ export function ChatWorkspace(props){
    runs.unshift({id:'trial:'+trial.id,title:'审阅第 '+trial.chapter+' 章试稿',note:'',status:'waiting',needsReply:true,
      openTrial:()=>{setTab('chat');requestAnimationFrame(()=>trialDialog.current?.showModal())}})
  }
- if(retry)runs.unshift({id:retry.id,title:retry.recheck?'规划修正待复核':retry.reopen?'Main 计划未提交':retry.member?'规划交稿需修正':'章卡尚未完成',answer:retry.answer,note:'',
+ if(retry)runs.unshift({id:retry.id,title:retry.recheck?'规划修正待复核':retry.reopen?'Main 计划未提交':retry.member?'规划交稿需修正':snapshot.draft?.action??'章卡尚未完成',answer:retry.answer,note:'',
    status:'failed',recheck:retry.recheck,reopen:retry.reopen,repair:retry.member,continueCard:retry.command})
  const reviewRun=reviewTask&&runs.find(r=>r.id===reviewTask.id)
  if(reviewRun)reviewRun.pinned=true
@@ -164,7 +165,7 @@ export function ChatWorkspace(props){
  <div className="lgc-main"><aside className="lgc-side" data-sized={layout.sized||undefined} aria-label="创作计划与任务">
  <Relay planPainted={props.planPainted} request={view?.request} brief={view?.brief} modelPhase={snapshot.modelPhase} progress={progress} members={snapshot.members} activity={snapshot.activity} running={running} stale={!!snapshot.error} omitted={snapshot.omittedMembers}/>
  {layout.divider('workflow')}
- <PlotTrail key={sessionId} beats={beats} outline={preview} drafted={progress.report?.outcome?.drafted} review={reviewTask?snapshot.review:null} comparison={comparison} current={current} loading={snapshot.loading} enabled={enabled}
+ <PlotTrail key={sessionId} beats={beats} outline={preview} draft={snapshot.draft} budgetBlocked={snapshot.recovery?.budgetBlocked} drafted={progress.report?.outcome?.drafted} review={reviewTask?snapshot.review:null} comparison={comparison} current={current} loading={snapshot.loading} enabled={enabled}
    source={!story.length && view?.outlineFile} legacy={board.version===1 && story.length>0}
    onEdit={()=>editor('plot')} discuss={discuss} pane={tab} compact={compact} running={running}
    trialRevision={snapshot.teamsAvailable&&snapshot.bookPath&&!running&&!snapshot.error&&!snapshot.review&&board.beats.length&&['standard','lg'].includes(snapshot.agentPreset)?snapshot.revision:null}/>

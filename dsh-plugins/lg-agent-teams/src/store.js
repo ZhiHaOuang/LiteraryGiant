@@ -87,6 +87,10 @@ export class TeamStore {
   memberAtLimit(id){
     return this.requestLimit!==null&&this.db.prepare('SELECT count(*) AS n FROM requests WHERE task=? AND budget=?').get(id,this.budgetId).n>=memberRequestLimit
   }
+  budgetBlocked(){
+    return this.requestLimit!==null&&(!!this.db.prepare('SELECT 1 FROM closures WHERE id=?').get(this.budgetId)||
+      this.db.prepare('SELECT count(*) AS n FROM requests WHERE budget=?').get(this.budgetId).n>=this.requestLimit)
+  }
   reserve(options){
     return this.transaction(()=>{
       if(this.requestLimit!==null){

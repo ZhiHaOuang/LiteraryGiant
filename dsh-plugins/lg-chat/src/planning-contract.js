@@ -88,24 +88,48 @@ export function selectedScope(intent){
   // question must not extend a shorter, numbered option past its ending.
   const requested=cardRequirement('',intent.resume.assignment?.brief,undefined,after)
   if(requested?.from)return requested
+  return numberedScope(selection.beats,after)??cards
+}
+
+function numberedScope(beats,after){
   const from=after+1
   let next=from
-  for(const beat of selection.beats){
+  for(const beat of beats){
     const tags=[...beat.matchAll(/(?:^|[；;。\n])\s*(?:[-*•]\s*)?第?\s*([\d零〇一二两三四五六七八九十百千]{1,8})\s*(?:章?\s*[-—–~～至到]\s*第?\s*([\d零〇一二两三四五六七八九十百千]{1,8})\s*)?章/gu)]
-    if(!tags.length||tags[0].index!==0)return cards
+    if(!tags.length||tags[0].index!==0)return
     let through=0
     for(const m of tags){
       const tail=beat.slice(m.index+m[0].length).trimStart()
-      if(/^(?:[之以]?[后前]|若|假如|缺失|未读)/u.test(tail))return cards
+      if(/^(?:[之以]?[后前]|若|假如|缺失|未读)/u.test(tail))return
       const start=chapterNumber(m[1]),end=chapterNumber(m[2]??m[1])
       // A ranged heading may contain a list of scenes within that range.
       if(through&&start>=through.from&&end<=through.to&&start<=end)continue
-      if(start!==next||end<start||end-from>=120)return cards
+      if(start!==next||end<start||end-from>=120)return
       through={from:start,to:end}
       next=end+1
     }
   }
   return {from,to:next-1,total:next-from}
+}
+
+// A free reply is not a clicked alternative. Only an explicit, complete
+// numbered plan supplied by the author can bind a new candidate to this
+// continuation. Keep premise, trade-offs and beats verbatim.
+export function authoredSelection(answer,after){
+  if(!Number.isSafeInteger(after)||after<1||typeof answer!=='string'||answer.length>1200)return
+  const [heading,preface,...rows]=answer.split(/\r?\n/u).map(s=>s.trim()).filter(Boolean)
+  const title=heading?.match(/^(?:选用|采用)方案《([^《》]{1,80})》$/u)?.[1]?.trim()
+  const premise=preface?.match(/^前提[：:]\s*(.+)$/u)?.[1]?.trim()
+  if(!title||!premise)return
+  const beats=[],tradeoffs=[]
+  for(const line of rows){
+    const tradeoff=line.match(/^取舍[：:]\s*(.+)$/u)?.[1]?.trim()
+    if(tradeoff)tradeoffs.push(tradeoff)
+    else if(!tradeoffs.length&&/^第\d{1,4}(?:章?[-—–~～至到]第?\d{1,4})?章[\s：:]+[^\s：:]/u.test(line))beats.push(line)
+    else return
+  }
+  if(!beats.length||beats.length>8||tradeoffs.length>6||!numberedScope(beats,after))return
+  return {id:'author-plan',title,premise,beats,tradeoffs}
 }
 
 // Preserve Main's exact text alongside machine-checkable deliverable types.
@@ -131,8 +155,63 @@ export function planningContract(intent,titles,proposal){
       !deliverables.some(d=>d.kind==='choice'||d.kind==='options')&&
       result.checks.every(q=>prior.includes(q))
     result.selection=expand?'expand':'refine'
-    // Preserve unanswered questions even when Main only names the card step.
-    if(expand||intent.reopen||!result.checks.length)result.checks=prior.slice()
+    // A click keeps the original assignment. Keep short, explicit additional
+    // checks after the original slots. A long, fixed outline has no new slots.
+    if(cards?.total>6||expand||intent.reopen||!result.checks.length)result.checks=prior.slice()
+    else if(prior.length){
+      const combined=[...new Set([...prior,...result.checks])]
+      if(combined.length>6)throw Error('原核实题与新增问题合计超过 6 项。请保留原题，另行处理新增问题。')
+      result.checks=combined
+    }
   }
   return result
+}
+
+// A public task label may abbreviate the question, but cannot enlarge its
+// evidence scope or change a selected card range. Do not edit the questions,
+// author input, quotes, or an in-range scene merely mentioned in a title.
+const span=/(?<![\d零〇一二两三四五六七八九十百千])第?([\d零〇一二两三四五六七八九十百千]{1,8})\s*章?\s*[—–~～至到-]\s*第?([\d零〇一二两三四五六七八九十百千]{1,8})(?![\d零〇一二两三四五六七八九十百千])\s*章?/gu
+function bindLabel(text,kind,contract,prepared){
+  const {cards,checks,optionCount}=contract
+  const {recent=[],after,missing=[]}=prepared??{}
+  const fmt=({from,to})=>'第'+from+(from===to?'':'—'+to)+'章'
+  const anchors=checks.flatMap(q=>[...q.matchAll(span)].map(m=>({from:chapterNumber(m[1]),to:chapterNumber(m[2])})))
+  const range=({from,to})=>from>0&&to>=from&&to-from<120&&Array.from({length:to-from+1},(_,i)=>from+i).every(n=>recent.includes(n))
+  const fixed=text.replace(span,(raw,a,b,at)=>{
+    const from=chapterNumber(a),to=chapterNumber(b)
+    const left=text.slice(0,at).split(/[，。；]/u).at(-1)
+    const right=text.slice(at+raw.length)
+    const evidence=kind==='evidence'||/核对|核实|原文|正文|先查|已读/u.test(left)
+    if(!/[第章]/u.test(raw)&&!/^(?:的?章卡|的?情节|分批拟卡|的人物|的线索)/u.test(right)&&!evidence)return raw
+    if(/^(?:年|月|日|岁|时|分|秒|元|人|%)/u.test(right)||/[“「『][^”」』]*$/u.test(left))return raw
+    if(evidence&&recent.length&&to<=after){
+      if(range({from,to}))return raw
+      const matches=new Map(anchors.filter(r=>range(r)&&(r.from===from||r.to===to)).map(r=>[fmt(r),r]))
+      if(matches.size===1)return matches.keys().next().value
+      if(anchors.some(r=>r.from===from&&r.to===to))return raw
+      return '第'+recent.join('、')+'章'
+    }
+    if(cards?.from&&kind!=='evidence'&&(!after||from>after)&&
+      (from<cards.from||to>cards.to||to<from)&&
+      (kind==='cards'||/(?:拟卡|章卡|写入|分段|交付|分批|拟定|规划)/u.test(left+right)))return fmt(cards)
+    return raw
+  })
+  const counted=kind==='options'?fixed.replace(/(比较|列出|给出|提出|拟定|推演|设计|构思|交付|提供)(?:[123一二两三])(?=(?:个|条|种|套|份)?(?:不同的?)?(?:候选|方案|方向|走向|路线))/gu,
+    (s,verb)=>count(s.at(-1))===optionCount?s:verb+optionCount):fixed
+  if(!after||!missing.includes(after))return counted
+  return counted.replace(/第?(\d+)章?起点缺(?:章|正文)/gu,(s,n)=>Number(n)===after+1?'第'+after+'章缺正文':s)
+}
+
+export function bindOpening(args,planning){
+  if(!args.contract||!planning)return args
+  const contract=planningContract(planning,args.titles,args.contract)
+  const titles=contract.deliverables.map(({title,kind})=>bindLabel(title,kind,contract,planning.prepared))
+  const summary=bindLabel(args.summary,'summary',contract,planning.prepared)
+  if(new Set(titles).size!==titles.length||titles.some(s=>s.length>120)||summary.length>240)
+    throw Error('Main 的任务说明与核实范围不符，请重新拆分步骤。')
+  const bound={...args.contract,optionCount:contract.optionCount,checks:contract.checks,
+    stepKinds:contract.deliverables.map(d=>d.kind)}
+  if(contract.cards?.from&&args.contract.cardRange)bound.cardRange={from:contract.cards.from,to:contract.cards.to}
+  if(contract.selection&&args.contract.selection)bound.selection=contract.selection
+  return {...args,summary,titles,contract:bound}
 }

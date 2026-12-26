@@ -145,6 +145,10 @@ export function continuationImpact(previous,current){
   const chapters=new Set(changed.flatMap(r=>r.origins.map(([n])=>n)))
   const dependencies=new Set(changed.filter(r=>r.dependencies!==after.get(r.id)?.dependencies)
     .flatMap(r=>r.dependencyChapters??[]))
+  for(const h of previous.characterHistory??[]){
+    const now=current.characterHistory?.find(r=>r.name===h.name)
+    for(const e of h.evidence)if(!now?.evidence.some(n=>hash(n)===hash(e)))chapters.add(e.chapter)
+  }
   for(const c of previous.chapters)if(!current.chapters.some(d=>d.number===c.number&&d.sha256===c.sha256&&d.version_id===c.version_id))chapters.add(c.number)
   return {chapters:[...chapters].sort((a,b)=>a-b),records:changed.map(r=>r.id),
     dependencies:[...dependencies].filter(n=>!chapters.has(n)).sort((a,b)=>a-b)}

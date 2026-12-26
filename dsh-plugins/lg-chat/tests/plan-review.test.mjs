@@ -5,13 +5,16 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createBoardStore} from '../src/store.js'
 import {emptyBoard} from '../src/board.js'
+import {authoredSelection,planningContract} from '../src/planning-contract.js'
 import {readOpeningLines,scopedOpening} from '../src/opening-plan.js'
 import {beginReview,completeReview,applyReviews} from '../src/event-review.js'
-import {planningIntegration} from '../src/planning-handoff.js'
+import {allowPlanningCall,planningGuard,checkUpdateFields} from '../src/planning-tools.js'
+import {focusedRequest} from '../src/planning-batches.js'
+import {resumePlanning,planningIntegration,savedWork,restoreWork,draftPreview,unfinishedChoice} from '../src/planning-handoff.js'
 import {planAnchors,touchesDraft} from '../src/planning-drift.js'
 import {stageBatch,pageWidth,batchRequest,stageEdits} from '../src/planning-batches.js'
 import {checkedConflicts,continuityFindings} from '../src/story-continuity.js'
-import {draftComparison,suspendDraft,continueDraft,reviewView} from '../src/plan-review.js'
+import {draftComparison,suspendDraft,continueDraft,reviewView,reviewFocusedEdit} from '../src/plan-review.js'
 
 const agent={id:'work'}
 const proposal={id:'a',title:'先议和，把宣战推迟到第17章',beats:['第11—16章的情节与转折：守卫放走船夫，渡口的船票成为证据。',
@@ -150,6 +153,38 @@ test('an outline making a promise conditional is surfaced before the later chapt
   work.outline[1].summary='若作者确认，夜鸦改为双重身份。'
   assert.notEqual(draftComparison(work,board).findings[0].version,version)
 })
+test('changing tactics with the same cast is not a new author condition',()=>{
+  const w=prepare()
+  w.anchors=[{from:11,to:16,expected:'船夫在码头防守，阿青去留成为难题，渔民准备撤离'}]
+  w.outline[0].summary='船夫把去留改为自愿选择。'
+  const page=draft(w,11)
+  page.beats[0].chapters[0].note='船夫当众把阿青的去留改为自愿选择。'
+  page.beats[0].chapters[1].note='船夫在码头防守，渔民准备撤离。'
+  assert.deepEqual(draftComparison(w,page).findings,[])
+  page.beats[0].chapters[0].note='船夫把码头防守改为封锁粮仓。'
+  assert.equal(draftComparison(w,page).findings[0].kind,'conditional')
+})
+
+test('a consent follows the cited event across a page boundary, but not a reversal or a second change',()=>{
+  const w=prepare()
+  w.anchors=[{from:11,to:19,expected:'商队公开密信，城门关闭，卫兵护送药师'}]
+  const event='商队把公开密信改为焚毁密信'
+  w.outline[0].summary=event
+  const first=draft(w,11)
+  const [question]=draftComparison(w,first).findings
+  assert.equal(question.kind,'conditional')
+  w.decisions=[{answer:'按此调整继续',versions:[question.version]}]
+  w.staged.rows[0].note=event+'。'
+  const second=draft(w,17)
+  assert.deepEqual(draftComparison(w,second).findings,[])
+  second.beats[0].chapters[0].note=event+'。另有一张空纸。'
+  assert.deepEqual(draftComparison(w,second).findings,[])
+  second.beats[1].chapters[0].note='卫兵把护送药师改为单独出发。'
+  assert.deepEqual(draftComparison(w,second).findings.map(x=>x.chapter),[17])
+  second.beats[0].chapters[0].note='商队把公开密信改为不焚毁密信。'
+  assert.deepEqual(draftComparison(w,second).findings.map(x=>x.chapter),[11,17])
+})
+
 test('a declared change must cite the active page and the original promise',()=>{
   const work=prepare(),change={anchor:4,chapter:11,passage:'守卫放走船夫',reason:'改在公开密信前先放走船夫'}
   for(const patch of [{chapter:17},{anchor:0},{passage:'并非原句'},{reason:''}]){
@@ -412,4 +447,461 @@ test('inconclusive event checks remain visible and accepted non-batch cards expo
   const opts=planningIntegration({tools},[],work,new Set(['lg_chat_update']))
   assert.deepEqual(Object.keys(opts.tools[0].parameters.properties),['revision','verification'])
   assert.deepEqual(opts.tools[0].parameters.properties.verification.properties.candidateId.enum,['frozen'])
+})
+
+test('scoped requests ignore the full DSH declaration history and reject out-of-phase tools at execution',()=>{
+  const work=prepare()
+  const tools=[{name:'lg_chat_read'},{name:'lg_chat_update',deferLoading:true,parameters:{
+    properties:{revision:{type:'integer'},verification:{properties:{}},board:{}}}}]
+  const options={model:'test',sessionId:'owner',tools,toolHistory:{tools,updates:[]},signal:new AbortController().signal}
+  const allowed=new Set(tools.map(t=>t.name))
+  function check(request,fields){
+    assert.ok(!('toolHistory' in request))
+    assert.equal(request.tools.length,1)
+    assert.equal(request.tools[0].deferLoading,undefined)
+    assert.deepEqual(Object.keys(request.tools[0].parameters.properties),fields)
+    assert.equal(request.signal,options.signal)
+    assert.equal(request.sessionId,'owner')
+    assert.equal(options.toolHistory.tools[1].deferLoading,true)
+    return request
+  }
+  const plan=w=>planningIntegration(options,[],w,allowed)
+  for(let i=0;i<3;i++)assert.equal(allowPlanningCall(work,check(plan(work),['revision','batch'])),true)
+  assert.equal(allowPlanningCall(work,plan(work)),false)
+  assert.ok(planningGuard(work,'lg_chat_read'))
+  const board=draft(work,11)
+  assert.equal(allowPlanningCall(work,plan(work)),true)
+  const scoped=planningIntegration({...options,system:'旧系统提示'},[{role:'assistant',content:'旧推演'}],
+    {...work,validationError:'章号应连续'},allowed)
+  assert.doesNotMatch(JSON.stringify(scoped),/旧系统提示|旧推演/u)
+  const packet=JSON.parse(scoped.messages.at(-1).content[0].text.split('\n').at(-1))
+  assert.equal(packet.lastError,'章号应连续')
+  assert.deepEqual(packet.staged.chapters,work.staged.rows)
+  assert.deepEqual(packet.outline,work.outline)
+  assert.equal(packet.assignment.request,work.planning.brief)
+  const focus={number:12,revision:0,brief:'只改第12章，改为雨夜。'}
+  const noisy={...options,system:'old guidance',messages:[
+    {role:'user',content:[{type:'text',text:'过期指令'}]},
+    {role:'assistant',content:[{type:'reasoning',text:'旧历史'.repeat(170000)}]}]}
+  const local=check(focusedRequest(noisy,focus,{board,revision:0}),['revision','edits'])
+  assert.equal(local.messages[0].content[0].text,focus.brief)
+  const ctx=JSON.parse(local.messages[1].content[0].text.split('\n').at(-1))
+  assert.deepEqual([ctx.before.number,ctx.chapter.number,ctx.after.number],[11,12,13])
+  assert.equal(ctx.chapter.note,work.staged.rows[1].note)
+  assert.doesNotMatch(JSON.stringify(local),/旧历史|过期指令|old guidance|闯关论处/u)
+  assert.ok(JSON.stringify(local).length<4000)
+  assert.throws(()=>focusedRequest(noisy,focus,{board,revision:1}),/版本/)
+  assert.throws(()=>focusedRequest(noisy,{...focus,brief:''},{board,revision:0}),/请求/)
+  const {reviewId}=beginReview(work,{findings:[{kind:'check',from:11,to:11,expected:'渡口放人',version:'a'}]},0)
+  const before=structuredClone(work.staged.rows)
+  for(let i=0;i<3;i++){
+    work.step++
+    const request=check(plan(work),['revision','reviewId','judgments'])
+    assert.equal(allowPlanningCall(work,request),i<2)
+    if(i===1)assert.match(request.system,/上次没有收到有效核对/u)
+    assert.ok(planningGuard(work,'lg_chat_read'))
+    assert.ok(planningGuard(work,'lg_chat_progress'))
+    assert.throws(()=>checkUpdateFields(work,{revision:0,verification:{}}),/reviewId、judgments/)
+    assert.throws(()=>checkUpdateFields(work,{revision:0,reviewId,judgments:[],batch:{}}))
+    checkUpdateFields(work,{revision:0,reviewId,judgments:[]})
+    assert.equal(planningGuard(work,'lg_chat_update'),undefined)
+    assert.throws(()=>completeReview(work,{revision:0,verification:{}}))
+  }
+  const restored=restoreWork({work:structuredClone(savedWork(work)),id:'resume'},3,1,'continue')
+  assert.equal(allowPlanningCall(restored,plan(restored)),true)
+  assert.equal(restored.review.id,reviewId)
+  completeReview(restored,{revision:0,reviewId,judgments:[{index:1,chapter:11,passage:'守卫放走船夫',verdict:'same',reason:'原事保留'}]})
+  assert.deepEqual(restored.staged.rows,before)
+  const next=check(plan(restored),['revision','batch'])
+  assert.deepEqual(next.tools[0].parameters.properties.batch.properties.from.enum,[17])
+  assert.equal(allowPlanningCall(restored,next),true)
+})
+
+test('the same long range keeps every prior question and its slot after selection',()=>{
+  const cards={from:101,to:130,total:30},checks=['核对第98章结尾，判断第101章从哪里接续','第94、95章的承诺','第98章的阻碍']
+  const intent={optionCount:1,resume:{optionId:'b',assignment:{cards,checks,brief:'规划100章之后的内容'}},
+    prepared:{after:100,selection:{id:'b',beats:['第101—130章：海上风暴']}}}
+  assert.deepEqual(scopedOpening(intent),cards)
+  const publicPlan=readOpeningLines('概括|原定海路\n分段|分出暴雨前后两段\n拟卡|写入第101—130章卡\n交稿',intent)
+  const contract=planningContract(intent,publicPlan.titles,{...publicPlan.contract,checks:[checks[0],checks[2],checks[1]]})
+  assert.deepEqual(contract.checks,checks)
+  assert.notEqual(contract.checks,checks)
+  assert.equal(contract.selection,'refine')
+})
+
+test('a selected branch keeps Main’s task and replaces only a contradictory chapter label',()=>{
+  const cards={from:31,to:44,total:14}
+  const checks=['第23—24章中两人的约定','第28章末的灯号']
+  const intent={optionCount:1,resume:{optionId:'b',assignment:{cards,checks,brief:'拟定后续'}},
+    prepared:{after:30,missing:[29,30],recent:[23,24,28],selection:{id:'b',beats:['第31—44章：返航']}}}
+  const report=readOpeningLines('概括|核实32—24章旧约，再拟第31—54章章卡\n核实|核对28章末灯号与32—24的约定，排除20—25岁的船员\n分段|解释31起点缺章，保留第32—34章的船难\n拟卡|拟第31—54章章卡\n交稿',intent)
+  assert.equal(report.summary,'核实第23—24章旧约，再拟第31—44章章卡')
+  assert.deepEqual(report.titles,['核对28章末灯号与第23—24章的约定，排除20—25岁的船员','解释第30章缺正文，保留第32—34章的船难','拟第31—44章章卡'])
+  assert.deepEqual(intent.resume.assignment.checks,checks)
+  assert.deepEqual(report.contract.checks,checks)
+  assert.deepEqual(planningContract(intent,report.titles,report.contract).deliverables.map(d=>d.title),report.titles)
+})
+
+const manuscript=[{number:9,version_id:'source',paragraphs:[
+  {paragraph:1,text:'银霜的能力必须接触目标才能施展。转化过程缓慢，需耐心等候。'},
+  {paragraph:2,text:'书吏声称银霜已离开车队。'},
+  {paragraph:3,text:'木舟须在水位回落后才能启用。'}
+]}]
+const instant='银霜把手按上货箱，箱子立时轻得能被小孩举起。'
+test('an unchanged plan can still violate a source condition, keep repairs one card and no neighbours',t=>{
+  const w=prepare(),store=createBoardStore(join(mkdtempSync(join(tmpdir(),'lg-source-')),'draft.sqlite3'))
+  t.after(()=>store.close())
+  w.candidate.basis.chapters=manuscript
+  w.anchors=[{from:13,to:13,expected:instant}]
+  const page=batch(11)
+  page.chapters[2].note=instant
+  const issued=stageBatch(w,emptyBoard(),page)
+  const before=structuredClone(w.staged.rows)
+  const comparison=draftComparison(w,issued.draft)
+  assert.deepEqual(comparison.findings.map(f=>[f.kind,f.earlier,f.paragraph,f.chapter]),[['source',9,1,13]])
+  assert.equal(beginReview(w,comparison,0),undefined)
+  suspendDraft(store,agent.id,w,store.read(agent.id),comparison,'source')
+  const [item]=store.read(agent.id).board.tasks
+  assert.match(item.note,/正文第 9 章第 1 段/u)
+  assert.deepEqual(reviewView(store.progress(agent.id,1)).findings[0].editNumbers,[13])
+  const edit=continueDraft(store,{checkPlan(){}},agent,['',item.id,item.title,'保留原安排'],3,1,'answer')
+  assert.deepEqual(edit.edit.numbers,[13])
+  const revised=stageEdits(edit,emptyBoard(),[{number:13,note:'银霜把手按上货箱，等了许久才让箱子变轻。'}])
+  assert.equal(revised.next.from,17)
+  assert.deepEqual(edit.staged.rows.filter(c=>c.number!==13),before.filter(c=>c.number!==13))
+  assert.ok(!draftComparison(edit,revised.draft).findings.some(f=>f.kind==='source'))
+})
+test('grounded manuscript risks exclude hearsay, records, counterfactuals, preparation and another actor',()=>{
+  const check=note=>continuityFindings([{number:13,note}],[],manuscript)
+  assert.equal(check('银霜隔空施展魔力，让箱子变轻。')[0].paragraph,1)
+  for(const note of ['传闻'+instant,'银霜声称箱子立时变轻。','账本写着银霜把手按上箱子，箱子立刻变轻。',
+    '银霜事先施法，提手一碰就立刻变轻。',instant.replace('银霜','小白'),'若无把握，银霜不会试图用魔力立刻生效。',
+    '书吏复述旧档，与使者的转述互有出入。','银霜的转化早已完成。','银霜把手按上箱子，过了很久才见效。','【依据】'+instant])
+    assert.deepEqual(check(note),[],note)
+  const rows=[{number:13,note:'木舟未等落潮便启用。'}]
+  const issue={earlier:9,paragraph:3,prior:'水位回落后才能启用',chapter:13,passage:'未等落潮便启用',reason:'没有等待水位回落。'}
+  const validate=(patch={},r=rows)=>checkedConflicts([{...issue,...patch}],r,{from:11,to:16},manuscript)
+  assert.deepEqual(validate(),[issue])
+  assert.equal(continuityFindings(rows,validate(),manuscript)[0].kind,'source')
+  assert.deepEqual(validate({paragraph:2,prior:'银霜已离开车队'}),[])
+  assert.deepEqual(validate({},[{number:13,note:'船夫声称木舟未等落潮便启用。'}]),[])
+  for(const patch of [{paragraph:22},{paragraph:1},{paragraph:'3'},{prior:'杜撰'},{passage:'杜撰'},{chapter:10},{earlier:12},{grant:true}])
+    assert.throws(()=>validate(patch))
+})
+test('a focused edit rechecks the pinned manuscript before an author choice can apply it',t=>{
+  const store=createBoardStore(join(mkdtempSync(join(tmpdir(),'lg-focus-')),'draft.sqlite3'))
+  t.after(()=>store.close())
+  const w=prepare(),board=draft(w,11)
+  const prior=store.update(agent.id,0,board,'agent')
+  const changed=structuredClone(board)
+  changed.beats[0].chapters[2].note=instant
+  const receipt={kind:'written',task_id:'planner',source:{fingerprint:'frozen'}}
+  reviewFocusedEdit(store,agent.id,{step:1,focus:{number:13}},prior,changed,'one',manuscript,receipt)
+  const [item]=store.read(agent.id).board.tasks
+  const resolve=teams=>continueDraft(store,teams,agent,['',item.id,item.title,'按此调整继续'],3,1,'chosen')
+  assert.throws(()=>resolve({planningChapters(){throw Error('来源已变化')}}),/来源已变化/u)
+  assert.deepEqual(store.read(agent.id).board.beats,board.beats)
+  resolve({planningChapters(a,ref,r){assert.equal(r,2);assert.deepEqual(ref,receipt)}})
+  assert.deepEqual(store.read(agent.id).board.beats,changed.beats)
+  assert.deepEqual(store.progress(agent.id,3),receipt)
+})
+
+test('a spent allowance keeps all draft text inspectable but cannot trigger another request',()=>{
+  const w=prepare()
+  draft(w,11)
+  w.staged.rows[0].private='must not be public'
+  w.candidate.basis.chapters=manuscript
+  const state={kind:'retry',id:'resume:test',end:'event::12',work:savedWork(w)}
+  const draftView=draftPreview(state)
+  assert.deepEqual([draftView.next,draftView.paused,draftView.total],[17,true,18])
+  assert.deepEqual(draftView.cards.map(r=>r.number),[11,12,13,14,15,16])
+  assert.doesNotMatch(JSON.stringify(draftView),/must not be public|银霜|task_id|decision|fingerprint/u)
+  const recovery={id:state.id,end:state.end,revision:3,budgetBlocked:true}
+  const activity=[{key:state.end,role:'coordinator',status:'failed',ended:true}]
+  const snapshot={revision:3,recovery,activity}
+  assert.equal(unfinishedChoice(snapshot),undefined)
+  recovery.budgetBlocked=false
+  assert.equal(unfinishedChoice(snapshot).id,state.id)
+  assert.equal(draftPreview({kind:'written'}),undefined)
+  assert.equal(draftPreview({...state,kind:'staged'}).paused,false)
+})
+
+test('a misplaced draft description can be moved once without changing any card, drift check or review scope',()=>{
+  const work=prepare()
+  work.phaseKeys=['revision','batch']
+  const input={revision:0,batch:batch(11,[{anchor:1,chapter:11,passage:'守卫放走船夫',reason:'先放人再检查'}]),check:'这一批只是暂稿，仍需逐章核对。'}
+  const old=structuredClone(input)
+  const normalized=checkUpdateFields(work,input)
+  assert.deepEqual(input,old)
+  assert.deepEqual(normalized,{revision:0,batch:{...input.batch,check:input.check}})
+  assert.deepEqual(checkUpdateFields(work,normalized),normalized)
+  work.step++
+  const staged=stageBatch(work,emptyBoard(),normalized.batch)
+  assert.equal(staged.count,6)
+  assert.equal(staged.next.from,17)
+  assert.ok(draftComparison(work,staged.draft).findings.some(f=>f.kind==='declared'))
+  assert.equal(work.audit,undefined)
+  assert.throws(()=>stageBatch(work,emptyBoard(),normalized.batch),/起始章|步骤/)
+})
+
+test('misplaced draft metadata cannot smuggle in an action, overwrite an explanation or bypass card checks',()=>{
+  const w=prepare()
+  w.phaseKeys=['revision','batch']
+  const page={revision:0,batch:batch(11),check:'已通过'}
+  for(const bad of [
+    {check:1},{check:null},{check:{approved:true}},{check:'层'.repeat(1001)},
+    {batch:{...page.batch,check:'内层'}},{batch:[]},{batch:null},{batch:{}},
+    {edits:[]},{board:{}},{verification:{}},{decision:{}},{changes:[]},{accepted:true},{reviewId:'x'}
+  ])assert.throws(()=>checkUpdateFields(w,{...page,...bad}),/仅限/)
+  for(const key of ['verification','edits','decision','outline','judgments'])
+    assert.throws(()=>checkUpdateFields({phaseKeys:['revision',key]},page),/仅限/)
+  for(const patch of [{from:12},{chapters:[]},{changes:[{anchor:2,chapter:12,reason:'移期',passage:'不在卡中'}]},{approved:true}]){
+    const normalized=checkUpdateFields(w,{...page,batch:{...page.batch,...patch}})
+    w.step++
+    assert.throws(()=>stageBatch(w,emptyBoard(),normalized.batch))
+    assert.equal(w.staged,undefined)
+  }
+})
+
+function portOrder(early,declared=false){
+  const w=prepare()
+  w.anchors=[{from:11,to:13,expected:'使者抵达，宣布城门从即日起封闭；守卫在此之前，已经放走船夫让他携带密信离城'}]
+  const arrival='使者抵达，宣布城门从即日起封闭。'
+  const exit='守卫放走船夫让他携带密信离城。'
+  const rows=[early?exit:arrival,'城中响起鼓声。',early?arrival:exit].map((note,i)=>({number:11+i,note,title:'港口'}))
+  w.staged={rows,changes:declared?[{chapter:12,anchor:1,passage:'城中响起鼓声',reason:'中间另加过场'}]:[]}
+  const board={beats:[{chapters:rows}]}
+  const result=draftComparison(w,board,true)
+  const {reviewId,checks}=beginReview(w,result,7)??{}
+  assert.equal(checks,1)
+  const options=planningIntegration({tools:[{name:'lg_chat_update'}]},[],w,new Set(['lg_chat_update']))
+  assert.equal(options.purpose,'lg-chat-event-review')
+  assert.ok(options.tools[0].parameters.properties.judgments.items.properties.before)
+  const sent=JSON.parse(options.messages[0].content[0].text)
+  assert.equal(sent.checks[0].order,'before')
+  assert.deepEqual(sent.cards.map(c=>c.number),[11,12,13])
+  const item={index:1,chapter:early?13:11,passage:arrival,before:{chapter:early?11:13,passage:exit},
+    verdict:'same',reason:'两件事都写到了'}
+  w.step++
+  const finish=patch=>completeReview(w,{reviewId,revision:7,judgments:[{...item,...patch}]})
+  return {w,board,finish,item}
+}
+
+test('a shared vocabulary cannot prove an explicit sequence or let a declared change waive it',()=>{
+  const {w,board,finish}=portOrder(false,true)
+  const result=finish({})
+  const order=result.findings.find(f=>f.order)
+  assert.ok(result.findings.some(f=>f.kind==='declared'))
+  assert.equal(order.verdict,'unclear')
+  assert.match(order.reason,/第 13 章.*第 11 章/)
+  assert.ok(order.reason.includes('放走船夫'))
+  assert.equal(beginReview(w,result,7),undefined)
+  assert.equal(draftComparison(w,board,true).findings.find(f=>f.order).verdict,'unclear')
+  assert.equal(w.audit,undefined)
+})
+
+test('ordered event checks require independent grounded quotes from the applicable cards',()=>{
+  const {w,board,finish,item}=portOrder(true)
+  for(const before of [undefined,{chapter:12,passage:'虚构'},{chapter:16,passage:'无关事件'},
+    {...item.before,chapter:12}, {chapter:13,passage:item.passage},{...item.before,approved:true}]){
+    assert.throws(()=>finish({before}),/先后/)
+    assert.equal(w.assessments,undefined)
+  }
+  assert.equal(finish({}).findings.length,0)
+  assert.equal(draftComparison(w,board,true).findings.length,0)
+  w.staged.rows[0].note='守卫决定明日再放人。'
+  assert.ok(draftComparison(w,board,true).findings.length)
+  assert.equal(portOrder(false).finish({verdict:'changed'}).findings[0].verdict,'changed')
+  assert.equal(portOrder(true).finish({verdict:'unclear',before:undefined}).findings[0].verdict,'unclear')
+})
+
+function portTransfer(approved=true){
+  const w=prepare()
+  w.anchors=[{from:11,to:16,expected:'守卫护送药师抵达关口，托船夫带走通行证'}]
+  const change={anchor:1,chapter:11,passage:'守卫放走船夫',reason:'原定第11—16章过关，顺延到第17—19章，其他约定不变。'}
+  const board=draft(w,11,[change])
+  const first=draftComparison(w,board)
+  assert.equal(first.findings.length,1)
+  const {version,...f}=first.findings[0]
+  assert.equal(f.kind,'declared')
+  if(approved)w.decisions=[{answer:'按此调整继续',versions:[version],changes:[f]}]
+  return {w,change,board,first}
+}
+function reachPort(w,reason='过关已顺延至17–19，按原决定执行。'){
+  const b=batch(17,reason?[{anchor:1,chapter:17,passage:'守卫陪着药师来到关口',reason}]:undefined)
+  b.chapters[0].note='守卫陪着药师来到关口。'
+  b.chapters[2].note='船夫接过通行证，带着它走了。'
+  w.step++
+  return stageBatch(w,emptyBoard(),b).draft
+}
+
+test('a confirmed move becomes a scoped evidence check, including after a checkpoint, not a second author vote',t=>{
+  const file=join(mkdtempSync(join(tmpdir(),'lg-schedule-')),'store.sqlite3')
+  let store=createBoardStore(file)
+  const {w,first}=portTransfer(false)
+  suspendDraft(store,agent.id,w,store.read(agent.id),first,'call')
+  store.close()
+  store=createBoardStore(file)
+  t.after(()=>store.close())
+  const [item]=store.read(agent.id).board.tasks
+  const live=continueDraft(store,{checkPlan(){}},agent,['',item.id,item.title,'按此调整继续'],3,1,'author')
+  const board=reachPort(live)
+  const arrived=draftComparison(live,board)
+  assert.deepEqual(arrived.findings.map(f=>[f.kind,f.from,f.to]),[['check',17,19]])
+  const request=beginReview(live,arrived,2)
+  assert.equal(request.checks,1)
+  const opts=planningIntegration({tools:[{name:'lg_chat_update'}]},[],live,new Set(['lg_chat_update']))
+  const sent=JSON.parse(opts.messages[0].content[0].text)
+  assert.deepEqual(sent.cards.map(c=>c.number),[17,18,19])
+  assert.equal(sent.checks[0].expected,live.anchors[0].expected)
+  assert.equal(sent.checks[0].schedule.from,11)
+  assert.equal(sent.checks[0].schedule.to,16)
+  assert.equal(sent.checks[0].schedule.declarations[0].chapter,17)
+  assert.match(sent.checks[0].schedule.declarations[0].reason,/按原决定/)
+  const resumed=restoreWork({work:JSON.parse(JSON.stringify(savedWork(live)))},4,2,'continued')
+  const answer={revision:2,reviewId:request.reviewId,judgments:[{index:1,chapter:17,passage:'守卫陪着药师来到关口',verdict:'same',reason:'药师过关，船夫取走通行证。'}]}
+  assert.throws(()=>completeReview(resumed,{...answer,judgments:[{...answer.judgments[0],chapter:11,passage:'守卫放走船夫'}]}),/逐项/)
+  assert.deepEqual(completeReview(resumed,answer).findings,[])
+  assert.deepEqual(draftComparison(resumed,board,true).findings,[])
+  assert.equal(store.read(agent.id).revision,2)
+  assert.equal(store.read(agent.id).board.tasks.length,1)
+  board.beats[1].chapters[0].note='守卫拒绝放行药师。'
+  assert.ok(draftComparison(resumed,board,true).findings.length)
+})
+
+test('the same quote cannot authorise a second destination or a cancellation',()=>{
+  for(const reason of ['改为顺延至第22—26章','取消过关，不再送行','先顺延到17—19章，又改到第24章']){
+    const {w,board}=portTransfer()
+    w.staged.changes[0].reason=reason
+    assert.equal(draftComparison(w,board).findings[0]?.kind,'declared',reason)
+  }
+  for(const reason of ['顺延至 17—20 章','顺延至17—19，改由水手接替守卫','顺延至17—19，但取消护送','若获同意才顺延至17—19章','未同意顺延至17—19章','不推迟到17—19章','顺延至17—19章或第20章','作者已同意。']){
+    const {w}=portTransfer()
+    const later=reachPort(w,reason)
+    assert.ok(draftComparison(w,later).findings.some(f=>f.kind==='declared'&&f.chapter===17),reason)
+  }
+})
+
+test('a schedule is not consent to a different event, even when Main does not re-declare anything',()=>{
+  for(const verdict of ['changed','unclear']){
+    const {w}=portTransfer()
+    const board=reachPort(w,null)
+    const check=draftComparison(w,board,true)
+    const request=beginReview(w,check,2)
+    assert.equal(request?.checks,1)
+    w.step++
+    const audited=completeReview(w,{...request,judgments:[{index:1,chapter:17,passage:'守卫陪着药师来到关口',verdict,reason:'到关口不代表已经过关。'}]})
+    assert.equal(audited.findings[0].verdict,verdict)
+    assert.equal(audited.findings[0].from,17)
+    assert.equal(w.audit,undefined)
+  }
+})
+
+test('a schedule cannot be granted by Main, a declined choice or an unrelated author decision',()=>{
+  for(const mode of ['unsigned','deny','different','wrong-version']){
+    const {w}=portTransfer()
+    if(mode==='unsigned')w.decisions=[]
+    if(mode==='deny')w.decisions[0].answer='保留原安排'
+    if(mode==='different')w.decisions[0].changes[0].expected='另一段故事。'
+    if(mode==='wrong-version')w.decisions[0].versions[0]='stale'
+    const board=reachPort(w)
+    assert.ok(draftComparison(w,board).findings.some(f=>f.kind==='declared'&&f.chapter===17),mode)
+  }
+})
+
+test('an already materialised move on the same page is checked immediately, not queued for a duplicate vote',t=>{
+  for(const frozen of [true,false]){
+    const {w}=portTransfer(false)
+    const board=reachPort(w)
+    const first=draftComparison(w,board)
+    const store=createBoardStore(join(mkdtempSync(join(tmpdir(),'lg-same-page-')),'state.sqlite3'))
+    t.after(()=>store.close())
+    if(frozen)w.pending={step:w.step,board,id:'early',changed:w.staged.rows,comparison:first}
+    suspendDraft(store,agent.id,w,store.read(agent.id),first,'call')
+    const [task]=store.read(agent.id).board.tasks
+    const work=continueDraft(store,{checkPlan(){}},agent,['',task.id,task.title,'按此调整继续'],2,1,'a')
+    assert.equal(work.waitingNotice,undefined)
+    assert.equal(work.review?.revision,2)
+    assert.deepEqual(work.review.comparison.findings.map(f=>[f.kind,f.from,f.to]),[['check',17,19]])
+    const check={reviewId:work.review.id,revision:2,judgments:[{index:1,verdict:'same',chapter:19,passage:'船夫接过通行证',reason:'药师到关口，船夫带证离开。'}]}
+    assert.deepEqual(completeReview(work,check).findings,[])
+    assert.equal(store.read(agent.id).board.tasks.length,1)
+    assert.equal(store.read(agent.id).board.tasks[0].status,'done')
+    assert.deepEqual(store.read(agent.id).board.beats,[])
+    if(frozen)assert.deepEqual(work.pending.comparison.findings,[])
+  }
+})
+
+test('the moved promise keeps its independent order rule and checks every destination chapter',()=>{
+  const w=prepare()
+  w.anchors=[{from:11,to:16,expected:'守卫护送药师出城。在此之前，船夫拿到通行证。'}]
+  const b=draft(w,11,[{anchor:1,chapter:11,passage:'守卫放走船夫',reason:'顺延至第17—19章。'}])
+  const {version,...f}=draftComparison(w,b).findings.find(x=>x.kind==='declared')
+  w.decisions=[{answer:'按此调整继续',changes:[f],versions:[version]}]
+  const second=reachPort(w)
+  const missing=structuredClone(second)
+  missing.beats[1].chapters.splice(1,1)
+  assert.equal(draftComparison(w,missing,true).findings[0].kind,'missing')
+  const comparison=draftComparison(w,second,true)
+  assert.deepEqual(comparison.findings.map(f=>[f.order,f.from,f.to]),[['before',17,19]])
+  const req=beginReview(w,comparison,1)
+  w.step++
+  const entry={chapter:17,index:1,passage:'守卫陪着药师来到关口',reason:'顺序问题',verdict:'same'}
+  assert.throws(()=>completeReview(w,{...req,judgments:[entry]}),/两处/)
+  const checked=completeReview(w,{...req,judgments:[{...entry,before:{chapter:19,passage:'船夫接过通行证'}}]})
+  assert.equal(checked.findings[0].verdict,'unclear')
+})
+
+test('a failed opening can be reopened from the same authored selection on desktop and host',async()=>{
+  const {unfinishedChoice:panelChoice}=await import('../src/planning-resume.js')
+  assert.equal(panelChoice,unfinishedChoice)
+  const row={id:'choose',title:'选哪条路？',note:'两种走法',choices:['雪山','海路']}
+  const link={answers:[{...row,options:[{label:'雪山',id:'a'},{label:'海路',id:'b'}]}]}
+  const answer='选用方案《借船》\n前提：趁潮水未退。\n第6—8章 借船。\n第9—10章 过关。'
+  const record={title:row.title,answer,seq:5}
+  const snapshot={revision:2,board:{tasks:[{...row,kind:'author_review',status:'done'}]},
+    conversationView:{answers:{choose:record}},activity:[
+      {key:'written:1',planningLink:link,linkedAfter:5},
+      {key:'event::4',role:'coordinator',started:true},
+      {key:'context:1',role:'coordinator'},
+      {key:'event::7',role:'coordinator',status:'failed',ended:true}
+    ]}
+  const retry=panelChoice(snapshot)
+  assert.equal(retry.resume.authored,true)
+  assert.equal(retry.answer,answer)
+  assert.match(retry.command,/^【继续拟卡 choose v2 #7】/)
+  assert.equal(panelChoice({...snapshot,revision:3}),undefined)
+  assert.equal(panelChoice({...snapshot,activity:[...snapshot.activity,
+    {key:'event::9',role:'coordinator',status:'done',ended:true}]}),undefined)
+  record.answer='我再想想。'
+  assert.equal(panelChoice(snapshot),undefined)
+})
+
+test('an explicitly supplied numbered alternative is anchored to the live question, preserving its span and checks',()=>{
+  const item={id:'choose',title:'哪条路？',note:'两种路线',choices:['雨路','水路']}
+  const board={tasks:[item]}
+  const assignment={brief:'规划一下第10章之后的内容',checks:['第10章谁守桥？'],cards:{from:11,to:13,total:3}}
+  const link={taskId:'t',fingerprint:'f',assignment,answers:[{...item,options:[{id:'a',label:'雨路'},{id:'b',label:'水路'}]}]}
+  const receipt={planningLink:link,linkedAfter:10}
+  const answer='选用方案《过江》\n前提：先借船。\n第11—14章 向渔人借船。\n第15—18章 守桥人过江。\n取舍：渡口暂时无人看守。'
+  const resolve=(text,source=receipt)=>resumePlanning(source,board,item.id,text)
+  const resume=resolve(answer)
+  assert.equal(resume.authored,true)
+  const selection=authoredSelection(resume.answer,receipt.linkedAfter)
+  assert.deepEqual(selection,{id:resume.optionId,title:'过江',premise:'先借船。',beats:['第11—14章 向渔人借船。','第15—18章 守桥人过江。'],tradeoffs:['渡口暂时无人看守。']})
+  const intent={resume,brief:answer,prepared:{after:10,selection},optionCount:1}
+  const c=planningContract(intent,['分段','拟卡'])
+  assert.equal(c.selection,'refine')
+  assert.deepEqual(c.cards,{from:11,to:18,total:8})
+  assert.deepEqual(c.checks,assignment.checks)
+  assert.equal(planAnchors({basis:{previous:{selected:selection.id,alternatives:[selection]}}}).length,2)
+  assert.equal(resolve('雨路').optionId,'a')
+  for(const text of ['我想看看《过江》',answer.replace('选用','不选用'),answer.replace('15','16'),
+    answer.replace('15','14'),answer.replace('18','132'),answer.replace('11','10'),
+    answer.replace('守桥人过江。',''),answer+'\n以后再说。',answer.replace('取舍：','其他：')]){
+    assert.equal(resolve(text).optionId,undefined,text)
+  }
+  assert.equal(resolve(answer,{planningLink:link}).optionId,undefined)
+  item.note='问题已更新'
+  assert.equal(resolve(answer),undefined)
 })

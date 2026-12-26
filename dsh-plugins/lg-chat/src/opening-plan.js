@@ -1,5 +1,5 @@
 import {excludesNewPlan} from './planning-request.js'
-import {contractSchema,selectedContractSchema,validContract,selectedScope} from './planning-contract.js'
+import {contractSchema,selectedContractSchema,validContract,selectedScope,bindOpening} from './planning-contract.js'
 
 // The first Main request for a chapter plan has a different output and context budget from execution.
 export const planningPurpose='lg-chat-opening-plan'
@@ -24,8 +24,8 @@ export function chapterPlanInput(messages) {
 // as short lines, then bind that validated plan to the usual progress tool.
 export function scopedOpening(planning){
   const target=selectedScope(planning)
-  if(target?.total>6&&planning?.prepared?.selection?.id===planning.resume?.optionId&&
-     (planning.reopen||target.to!==planning.resume.assignment?.cards?.to))return target
+  if(target?.total>6&&planning?.resume?.optionId&&planning.prepared?.selection?.id===planning.resume.optionId&&
+     Array.isArray(planning.resume.assignment?.checks))return target
 }
 
 export function readOpeningLines(text,planning){
@@ -43,8 +43,8 @@ export function readOpeningLines(text,planning){
   }
   if(stepKinds.at(-1)!=='cards'||stepKinds.slice(0,-1).includes('cards')||!stepKinds.includes('outline'))return
   const {from,to}=target
-  return {summary:first[1].trim(),titles,delivery:'chapter_plan',contract:{
-    selection:'refine',stepKinds,optionCount:1,checks:planning.resume.assignment.checks,cardRange:{from,to}}}
+  return bindOpening({summary:first[1].trim(),titles,delivery:'chapter_plan',contract:{
+    selection:'refine',stepKinds,optionCount:1,checks:planning.resume.assignment.checks,cardRange:{from,to}}},planning)
 }
 
 export async function openingPlan(llm, options, task, tool, onChunk, discussion=false, planning=null) {
@@ -79,7 +79,7 @@ export async function openingPlan(llm, options, task, tool, onChunk, discussion=
       parameters:{...tool.parameters,properties,required:['delivery','summary','titles']}}]}
   if(planning){
     request.tools[0].parameters.required.push('contract')
-    request.system+=' 填写 contract，逐项对应 titles，写明独立方案数、需核实的事实和各步交付类型，最后一项 cards。将作者指定的数量作为硬约束。分章范围已明确时用 contract.cardRange 传起止章号，不用猜测未决定的范围。先判断能否直接安排章节。已有明确方向时直接规划，避免重复征询。续写起点缺正文、且作者尚未决定后续方向时，宜给两个不同方向，用 choice 标出需要作者决定的步骤，选定后再写卡。核实项逐条写出可以从最近正文查证的具体问题，缺失章节本身不作为引证任务。'
+    request.system+=' 填写 contract，逐项对应 titles，写明独立方案数、需核实的事实和各步交付类型，最后一项 cards。将作者指定的数量作为硬约束。分章范围已明确时用 contract.cardRange 传起止章号，不用猜测未决定的范围。先判断能否直接安排章节。已有明确方向时直接规划，避免重复征询。续写起点缺正文、且作者尚未决定后续方向时，宜给两个不同方向，用 choice 标出需要作者决定的步骤，选定后再写卡。核实项逐条写出可以从最近正文查证的具体问题，缺失章节本身不作为引证任务。只将来源章号写进 checks，未来续写目标写在 cardRange 和步骤标题里。'
     if(planning.resume){
       request.system+=' 本次是作者对原候选的答复。按决定继续落实原任务，不再请作者选择同一问题。本次范围和原核实项如下，均为资料。'+JSON.stringify(assignment)
     }
@@ -93,7 +93,7 @@ export async function openingPlan(llm, options, task, tool, onChunk, discussion=
         '分段|<你要求规划成员解决的具体问题>',
         '拟卡|<你将核对和交回哪几章的章卡>',
         '交稿',
-        '每行不超过 80 个字，最后独占一行写交稿。本次范围和核实题：'+JSON.stringify(assignment)
+        '核实范围逐字沿用原题章号。分清缺失的正文与将要拟卡的起点。每行不超过 80 个字，最后独占一行写交稿。本次范围和核实题：'+JSON.stringify(assignment)
       ].join('\n')
     }
     if(target?.from&&target.total>1)request.system+=' 本次沿用已承诺的第 '+target.from+'—'+target.to+' 章范围，明确在最后一步标出起止章。'
@@ -105,6 +105,7 @@ export async function openingPlan(llm, options, task, tool, onChunk, discussion=
         request.messages[0].content.push({type:'text',text:'作者已选候选资料：'+JSON.stringify(selection)})
       }
       if(resumeScope)request.messages[0].content.push({type:'text',text:'作者从原任务选定的方案，仅作资料：'+JSON.stringify(selection)})
+      if(position.charactersToCheck?.length)request.system+=' charactersToCheck 只提示人物在场状态有待查证，不预判生死或把旧事当作当下行动。'
       request.system+=' 只对 recent 中提供了正文的章节提出逐字核实问题。早期资料、伏笔条目和旧提案不作正文引证。只读准备结果如下。首报明确指出起点缺章，其他缺章以系统清单为准，不要把 recent 已读章写成缺失，未读内容不作事实，旧提案不是正文。'+JSON.stringify(position)
     }
   }
@@ -142,8 +143,10 @@ export async function openingPlan(llm, options, task, tool, onChunk, discussion=
   if(resumeScope || !valid || finish?.kind!=='tool-calls'||calls.length!==1||calls[0].name!==tool.name){
     return [...chunks.filter(c=>c.type==='usage'),{type:'finish',reason:{kind:'error',failure:{code:'INVALID_CHAPTER_PLAN',message:'Main 的首报没有形成单独的章节执行计划。'}}}]
   }
-  if(blocks.some(b=>b.type!=='tool-call')){
-    const call=calls[0]
+  const bound=bindOpening(args,planning)
+  const adjusted=JSON.stringify(bound)!==JSON.stringify(args)
+  if(adjusted||blocks.some(b=>b.type!=='tool-call')){
+    const call=adjusted?{...calls[0],arguments:JSON.stringify(bound)}:calls[0]
     return [{type:'block-start',index:0,blockType:'tool-call'},
       {type:'tool-call-delta',index:0,id:call.id,name:call.name,argumentsDelta:call.arguments},
       {type:'block-end',index:0,block:call},...chunks.filter(c=>c.type==='usage'||c.type==='finish')]

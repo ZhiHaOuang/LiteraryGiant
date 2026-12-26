@@ -145,7 +145,10 @@ async function harness(t,mode='team',limit=100,selected,budgetMode='limited',pro
    }else if(mode==='auto-plan'||mode==='plan-empty'){
     // The fixture Main never requests delegation. It can only use an actual returned candidate.
     const report=JSON.stringify(options.messages).includes(planning.alternatives[0].premise)
-    if(options.purpose==='lg-chat-opening-plan'){
+    if(options.purpose==='lg-chat-card-edit'){
+     const revision=ctx.literaryChat.read('main').revision
+     response=chunks('lg_chat_update',{revision,edits:[{number:4,note:'两人沿河走到石桥下。'}]},'patch-'+requests.length)
+    }else if(options.purpose==='lg-chat-opening-plan'){
      if(assignment?.rejectOpening){assignment.rejectOpening=false;throw Error('MALFORMED_RESPONSE')}
      if(!options.tools?.length)response=answer('概括|等雨停再过桥。\n核实|原题核实城门状态\n分段|按桥头和城里两个地点细化情节\n拟卡|逐章核对第3—32章\n交稿')
      else response=chunks('lg_chat_progress',{summary:'先核对试探，再整理章节卡。',titles:['推演门口的线索','把结果写入章节卡'],delivery:'chapter_plan',...assignment?.opening},'opening-'+requests.length)
@@ -508,6 +511,29 @@ async function ask(h,text){
  return (message?.message??message)?.content?.find(b=>b.type==='text')?.text
 }
 
+for(const preset of ['standard','lg'])test(preset+' focused edit uses current instructions only and reserves one request before generation',async t=>{
+ const h=await harness(t,'auto-plan',1,preset,'limited',true)
+ await h.ctx.plugin(chatPlugin)
+ const chat=h.ctx.literaryChat,store=h.ctx.literaryTeams.store
+ const board={...chat.read('main').board,mode:'planning',beats:[{id:'gate',title:'巷口',status:'current',
+  chapters:[{id:'a',number:4,note:'两人沿河走。',status:'current',title:'夜行'}]}]}
+ chat.update('main',0,board,'author')
+ const brief='只修改第4章的章卡，走到石桥下。不要委派。'
+ const answer=await ask(h,brief)
+ assert.match(answer,/两人沿河走到石桥下/)
+ assert.equal(h.requests.length,1)
+ const [request]=h.requests
+ assert.equal(request.purpose,'lg-chat-card-edit')
+ assert.equal(request.messages[0].content[0].text,brief)
+ assert.doesNotMatch(JSON.stringify(request.messages),/Independent tool guidance retained/)
+ assert.equal(store.requestSnapshot('main').conversation.by_role.coordinator,1)
+ assert.equal(store.budgetBlocked(),true)
+ assert.equal(store.tasks('main').length,0)
+ await ask(h,'只调整第4章的章卡，改成白天。')
+ assert.equal(h.requests.length,1)
+ assert.equal(chat.read('main').revision,2)
+})
+
 for(const preset of ['standard','lg'])test(preset+' planning request uses a real member between the opening report and chapter cards',{timeout:15000},async t=>{
  const h=await harness(t,'auto-plan',20,preset,'limited',true)
  await h.ctx.plugin(chatPlugin)
@@ -672,6 +698,9 @@ for(const [route,name] of [
  if(route==='new-check')assignment.opening.contract.checks.push('巡夜人在哪里')
  assignment.integrate=({state,results})=>{
    const draft=results.findLast(r=>r.value?.candidateId)?.value
+   if(draft&&multi)return {revision:state.revision,verification:{candidateId:draft.candidateId,
+     coverage:draft.changedChapters.map(({number})=>({chapter:number,passage:'桥头等到雨停',check:'没有去门口。'})),
+     evidenceReview:[{index:1,verdict:'supported',passage:'城门',reason:'城门已经关闭。'}]}}
    if(draft)return {revision:state.revision,verification:{candidateId:draft.candidateId,chapter:3,passage:'桥头等到雨停',check:'没有去门口。'}}
    if(multi){
      assert.equal(state.revision,2)
@@ -833,11 +862,14 @@ for(const [route,name] of [
    assert.deepEqual(verification.properties.candidateId.enum,[restored.draft.candidateId])
    if(multi){
      assert.deepEqual(restored.draft.plots,[
-       {title:'桥头',note:'等人',from:3,to:10},{title:'进城',note:'躲雨',from:11,to:32}
+       {title:'桥头',note,from:3,to:10},{title:'进城',note,from:11,to:32}
      ])
      assert.equal(restored.draft.chapters.length,30)
      assert.deepEqual(restored.draft.chapters.map(c=>c.number),Array.from({length:30},(_,i)=>i+3))
-     assert.equal(verification.properties.chapter.maximum,32)
+     assert.deepEqual(restored.outline,outline)
+     assert.equal(verification.properties.coverage.minItems,30)
+     assert.equal(verification.properties.coverage.maxItems,30)
+     assert.deepEqual(verification.properties.coverage.items.properties.chapter.enum,restored.draft.chapters.map(c=>c.number))
    }else assert.deepEqual(verification.properties.chapter.enum,[3])
    assert.equal(restored.draft.chapters[0].note,note)
    assert.deepEqual(restored.artifact.alternatives,repaired.artifact.alternatives)
@@ -868,7 +900,13 @@ for(const [route,name] of [
  const draft=saved.activity.find(e=>e.key.startsWith('draft:'))
  assert.equal(draft.steps.at(-1).status,'running')
  assert.equal(draft.outcome.changedCards,0)
- assert.deepEqual(saved.activity.find(e=>e.key==='verified:3')?.review,{chapter:3,passage:'桥头等到雨停',check:'没有去门口。'})
+ const verified=saved.activity.find(e=>e.key==='verified:3')?.review
+ const anchor={chapter:3,passage:'桥头等到雨停',check:'没有去门口。'}
+ if(multi){
+   assert.deepEqual(verified.coverage,Array.from({length:30},(_,i)=>({...anchor,chapter:i+3})))
+   assert.deepEqual(verified.scope,{mode:'full',numbers:verified.coverage.map(c=>c.chapter),questions:[1]})
+   assert.deepEqual(saved.board.beats.map(b=>b.note),[note,note])
+ }else assert.deepEqual(verified,anchor)
  assert.equal(saved.activity.findLast(e=>e.steps).outcome.status,'missing')
  assert.equal(h.results.filter(r=>r.isError&&!(recover&&r.name==='lg_planning_submit')).length,0)
  if(recover){
@@ -1320,4 +1358,98 @@ test('contradictory reading permissions produce no member or saved card',async t
  assert.match(await ask(h,'先检查第1章，再规划第3章，不要阅读第1章。'),/冲突/)
  assert.equal(h.ctx.literaryTeams.store.tasks('main').length,0)
  assert.equal(h.ctx.literaryChat.read('main').revision,0)
+})
+
+for(const typo of ['card','evidence'])test('incremental repair survives a failed verification, preserves the member and rechecks a remote dependency · '+typo,async t=>{
+ const other={id:'b',title:'等过第3章的雨',premise:'主角避开门口绕到桥头',beats:['桥头等人'],tradeoffs:['晚一步']}
+ const evidence=[{check:1,chapter:1,paragraph:1,quote:'城门已经关闭'}]
+ const assignment={
+   opening:{titles:['核实城门状态','比较两条路线','请作者选路线','写入第3—32章卡'],
+     contract:{stepKinds:['evidence','options','choice','cards'],optionCount:2,checks:['城门是否开着']}},
+   response:{...planning,evidence,alternatives:[planning.alternatives[0],other]},
+   refinement:'摘要|在桥上等雨停\n情节|3-10|桥头|等人\n情节|11-32|进城|躲雨\n依据|1|1|1\n交稿',
+   integrate:({state})=>({revision:state.revision,decision:{title:'走哪条线？',note:'等雨会晚一步。'}})
+ }
+ const h=await harness(t,'auto-plan',22,'standard','limited',true,null,assignment)
+ if(!h.ctx.get('sessionQuery'))await h.ctx.plugin(SessionQuery)
+ await h.ctx.plugin(chatPlugin)
+ h.db.exec("UPDATE documents SET sequence=3 WHERE id=2; INSERT INTO documents VALUES(9,'chapter','draft',2,9,'第二章'); INSERT INTO document_versions VALUES(9,9,'')")
+ h.db.prepare('UPDATE document_versions SET content=? WHERE id=1').run('城门已经关闭。')
+ const read=()=>h.ctx.literaryChat.read('main')
+ await ask(h,'规划第2章之后的内容')
+ const task=read().board.tasks[0]
+ const respond=(t,answer)=>ask(h,'【作者答复 '+t.id+'】\n'+t.title+'\n决定：'+answer)
+ const packets=[]
+ let interrupt=true
+ const old=n=>n===6?'她从敞开的城门直接通过。':n===31?'守卫抄录她的通行时间。':'桥上的第'+n+'盏灯亮了。'
+ const fixed='守卫先开小门，验过文书才放她通过。'
+ assignment.integrate=({state,results})=>{
+   const req=h.requests.at(-1)
+   const packet=JSON.parse(req.messages.at(-1).content[0].text.split('\n').at(-1))
+   packets.push(packet)
+   const {revision}=state
+   if(packet.repairChapters)return {revision,edits:[{number:6,note:fixed}]}
+   if(packet.draft){
+     if(packet.draft.changed&&interrupt){interrupt=false;throw Error('MALFORMED_RESPONSE')}
+     const coverage=packet.draft.chapters.map(c=>({chapter:c.number,passage:c.note,check:'检查通行条件及先后。',...c.number===31?{links:[6]}:{}}))
+     const verification={candidateId:packet.draft.candidateId,coverage}
+     if(!packet.draft.context){
+       if(typo==='card')coverage[12].passage='这句话抄错了'
+       verification.evidenceReview=[{index:1,verdict:'supported',passage:typo==='card'?'城门已经关闭':'城门早已关闭',reason:'门已关闭'}]
+       verification.conflicts=[{earlier:1,paragraph:1,prior:'城门已经关闭',chapter:6,passage:'敞开的城门',reason:'缺少开门的过程。'}]
+     }
+     if(packet.draft.changed&&typo==='evidence')verification.evidenceReview=[{index:1,verdict:'supported',passage:'城门已经关闭',reason:'门已关闭'}]
+     return {revision,verification}
+   }
+   const from=results.findLast(r=>r.value?.next?.from)?.value.next.from??3
+   return {revision,batch:{from,chapters:Array.from({length:6},(_,i)=>({title:'等雨'+(from+i),note:old(from+i)}))}}
+ }
+ const asked=await respond(task,other.title)
+ const waiting=read(),issue=waiting.board.tasks.find(t=>t.status==='waiting')
+ assert.ok(issue,asked)
+ if(typo==='card'){
+   assert.deepEqual(packets.at(-1).draft.chapters.map(c=>c.number),[15])
+   assert.equal(packets.at(-1).draft.context.length,29)
+ }else{
+   assert.equal(packets.filter(p=>p.draft).length,1)
+   assert.equal(waiting.activity.findLast(r=>r.outcome).outcome.supported,0)
+ }
+ assert.equal(waiting.members.length,2)
+ assert.deepEqual(waiting.review.findings[0].editNumbers,[6])
+ assert.equal(waiting.board.beats.length,0)
+ await respond(issue,'保留原安排')
+ const paused=read(),action=unfinishedChoice(paused)
+ assert.ok(action,JSON.stringify(paused.draft?.action))
+ assert.equal(paused.draft.cards.length,30)
+ assert.match(paused.draft.action,/复核第 5、6、7、31 章/)
+ const count=h.requests.length
+ const answer=await ask(h,action.command)
+ const delivered=read()
+ assert.equal(h.requests.length,count+1,answer)
+ assert.equal(delivered.members.length,2)
+ assert.equal(packets.filter(p=>p.repairChapters).length,1)
+ assert.deepEqual(packets.at(-2).draft,packets.at(-1).draft)
+ const {draft,basis}=packets.at(-1)
+ assert.deepEqual(draft.changed,[6])
+ assert.deepEqual(draft.chapters.map(c=>c.number),[5,6,7,31])
+ assert.equal(draft.context.length,26)
+ if(typo==='card'){
+   assert.equal(draft.verifiedEvidence[0].passage,'城门已经关闭')
+   assert.deepEqual(basis.checks,[])
+ }else{
+   assert.deepEqual(draft.verifiedEvidence,[])
+   assert.deepEqual(basis.checks.map(c=>c.index),[1])
+ }
+ assert.equal(basis.chapters[0].paragraphs[0].text,'城门已经关闭。')
+ const cards=delivered.board.beats.flatMap(b=>b.chapters)
+ assert.equal(cards.length,30)
+ for(const c of cards){
+   assert.equal(c.note,c.number===6?fixed:old(c.number))
+   assert.ok(answer.includes(c.note))
+ }
+ const result=delivered.activity.findLast(a=>a.key.startsWith('verified:')).review
+ assert.equal(result.coverage.length,30)
+ assert.equal(result.scope.mode,'delta')
+ assert.deepEqual(result.scope.numbers,[5,6,7,31])
+ assert.equal(delivered.activity.findLast(e=>e.steps).outcome.supported,1)
 })

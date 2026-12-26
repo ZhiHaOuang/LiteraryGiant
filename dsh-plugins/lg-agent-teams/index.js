@@ -14,8 +14,9 @@ import {syncForms,syncRequest,syncScan,syncProposal,syncVerdict} from './src/bel
 import {syncSchema,syncBeliefs} from './src/outline-sync.js'
 import {chapterReviewRequest,delegationAllowed,reviewChapter,reviewNotice,runRoutedMember} from './src/chapter-review.js'
 import {requestedChapters,continuationTarget} from './src/chapter-selection.js'
+import {checkBindings} from './src/planning-evidence.js'
 import {needsRefinement,refinementRequest,receiveRefinement,parseRefinement,carryEvidence,correctionFor,correctedText} from './src/planning-refinement.js'
-import {prepareContinuation} from './src/planning-context.js'
+import {prepareContinuation,planningHistory} from './src/planning-context.js'
 import {TeamStore,memberLimitMessage,memberRequestLimit} from './src/store.js'
 import {createBookUsageReader} from './src/session-usage.js'
 import {createTrials,trialRequest,trialInputs,trialSubmission,verifyTrialSource} from './src/trial.js'
@@ -220,9 +221,17 @@ export function apply(ctx,config){
       publicSource.trial={chapter,plot,goal}
     }
     const contract=task.role==='planning'&&source.plan?.contract
+    const previous=source.plan?.previous
+    if(contract&&previous?.locations&&previous.checks?.some((q,i)=>q!==contract.checks[i])){
+      // The UI keeps the historical receipt. Never expose a second, incompatible
+      // index in the member's current assignment.
+      const {locations,...branch}=previous
+      publicSource.plan={...source.plan,previous:branch}
+    }
     const submission=contract?{optionCount:task.option_count,limits:planningLimits,prose:source.chapters.map(c=>c.number),
+      checks:checkBindings(source),
       ...contract.cards?.total>8?{outline:'按起止章分成少数阶段，每阶段只写推动力和转折。Main 会分批展开章卡，不在一次提交中写全卷章卡。'}:{},
-      note:'各题最多 '+planningLimits.perCheck+' 处引文，约束最多 '+planningLimits.constraints+' 项，待核最多 '+planningLimits.open_questions+' 项。只有 prose 所列章可用于 evidence。records、priorPlan 和 previous 仅为参考。证据不足保留原题号写入 open_questions。将不同阶段写成 beats，不增加方案。'}:null
+      note:'各题最多 '+planningLimits.perCheck+' 处引文，约束最多 '+planningLimits.constraints+' 项，待核最多 '+planningLimits.open_questions+' 项。按 submission.checks 的 check 和 question 一一对应，sourceChapters 是指定原文，需逐章引证。仅 anyWithinRange 为 true 时可在该区间选一处。draftChapters 是未来目标。只有 prose 所列章可用于 evidence。records、priorPlan 和 previous 仅为参考。证据不足保留原题号写入 open_questions。将不同阶段写成 beats，不增加方案。'}:null
     const receipt={task_id:task.id,objective:task.objective,...submission?{submission}:{},...task.focus?{focus:task.focus}:{},...task.chapter_card?{chapter_card:task.chapter_card}:{},...task.outline_action?outlineProtocols(outline(),source):{},...diff?{outline_diff:diff}:{},source:{...publicSource,chapters:source.chapters.map(c=>({...c,paragraphs:c.paragraphs.map((text,i)=>({paragraph:i+1,text}))}))},inputs}
     if(independent)Object.assign(receipt,independent)
     if(scoped&&beliefForm(source.outline_target)){
@@ -606,10 +615,15 @@ export function apply(ctx,config){
        !continuation&&JSON.stringify(prior.chapters.map(c=>c.number))!==JSON.stringify(chapters))return
     verifySource(books,prior,ctx.get('literaryChat'),request.revision)
     const artifact=task.artifact
-    const selected=link.optionId===undefined?null:artifact.alternatives.find(a=>a.id===link.optionId)
-    if(link.optionId!==undefined&&!selected)throw Error('作者选择与原规划候选不符')
+    // Reparse the bound author message. An alternative ID or a model's
+    // claimed selection must not substitute for an author's numbered plan.
+    const selected=link.authored
+      ?ctx.get('literaryChat').authoredSelection(request.authorAnswer,prior.narrative?.after)
+      :artifact.alternatives.find(a=>a.id===link.optionId)
+    if(link.authored&&(!selected||request.authorAnswer!==link.answer)||selected?.id!==link.optionId)
+      throw Error('作者选择与原规划候选不符')
     return {task_id:task.id,brief:prior.brief,question:link.question,selected:selected?.id??null,
-      alternatives:selected?[selected]:artifact.alternatives,constraints:artifact.constraints,
+      alternatives:selected?[selected]:artifact.alternatives,...link.authored?{authored:true}:{},constraints:artifact.constraints,
       checks:prior.plan.contract?.checks??[],cards:prior.plan.contract?.cards,
       ...selected?{open_questions:artifact.open_questions,locations:(artifact.evidence??[]).map(({check,chapter,paragraph})=>({check,chapter,paragraph}))}:{}}
   }
@@ -702,7 +716,7 @@ export function apply(ctx,config){
     }
     const source=planningSource(books,book,agent.id,{...request,chapters,continuation,previous})
     checkSource(source)
-    const objective=request.steps.join(' · ')||request.brief
+    const objective=source.plan.steps.join(' · ')||source.brief
     const source_id=store.source(agent.id,source),operation='chat-plan:'+hash(request.messageId)
     const assignment={role:'planning',objective,inputs:[],source_id,operation,option_count:request.contract?.optionCount??request.optionCount}
     const route={role:'planning',callId:null}
@@ -729,11 +743,33 @@ export function apply(ctx,config){
       throw planningFailure(error,task,source)
     }finally{memberRoutes.delete(agent)}
   }
-  function checkPlan(agent,candidate){
+  function checkedPlanningSource(agent,candidate){
     const task=own(agent,candidate.task_id),source=store.readSource(agent.id,task.source_id)
-    if(!planningTurns.has(agent)||task.status!=='completed'||task.role!=='planning'||source.plan?.owner!==agent.id||
+    if(task.status!=='completed'||task.role!=='planning'||source.plan?.owner!==agent.id||
        source.path!==bookForAgent(books,agent)?.path||source.fingerprint!==candidate.source.fingerprint)throw Error('规划任务已不属于当前作品或本轮会话')
     verifySource(books,source,ctx.get('literaryChat'),candidate.revision)
+    if(candidate.source.supplement)planningHistory(books,source,candidate.source.supplement)
+    return source
+  }
+  function checkPlan(agent,candidate,notes=[]){
+    if(!planningTurns.has(agent))throw Error('规划任务已不属于本轮会话')
+    const source=checkedPlanningSource(agent,candidate)
+    if(notes.length){
+      const extra=planningHistory(books,source,candidate.source.supplement,notes)
+      if(!extra.length)return
+      candidate.source={...candidate.source,supplement:extra}
+      candidate.basis={...candidate.basis,characterHistory:[...source.characterHistory??[],...extra]}
+    }
+  }
+  // Read-only check of a previously delivered board, without a new delegation.
+  function planningChapters(agent,receipt,revision){
+    return numberedChapters(checkedPlanningSource(agent,{...receipt,revision}))
+  }
+  function planningEvidence(agent,receipt,revision,notes){
+    const source=checkedPlanningSource(agent,{...receipt,revision})
+    const extra=planningHistory(books,source,receipt.source.supplement,notes)
+    const pinned=extra.length?{...receipt,source:{...receipt.source,supplement:extra}}:receipt
+    return {chapters:numberedChapters(source),history:[...source.characterHistory??[],...extra],receipt:pinned}
   }
   ctx.on('agent/pre-step',async ({agent},next)=>{
     const decision=await next()
@@ -802,11 +838,20 @@ export function apply(ctx,config){
       if(preset!=='lg'&&!store.taskForChild(agent.id))throw Error('文学成员 preset 需要由 LG 主 Agent 派发任务，不能单独启动付费会话')
       attach(agent)
     }
+    // A direct card edit has its own scoped prompt, no delegation and no
+    // planningTurns ticket. Account for it even on a fresh Standard session.
+    const cardEdit=options.purpose==='lg-chat-card-edit'
+    if(cardEdit){
+      const book=agent&&bookForAgent(books,agent)
+      if(!book||book.archived||agent.session.header.parentSession||!['standard','lg'].includes(preset))
+        throw Error('单章修改需要当前作品的主会话')
+      store.bind(agent.id,'coordinator',book.path)
+    }
     const identity=store.session(options.sessionId??'')
     const character=identity?.role==='character'
     if((character||options.purpose===studyPurpose)&&(!character||agent||!characters.allowed(options)))throw Error('人物推演请求与当前授权不符')
     const standardReview=options.purpose==='lg-team-chapter-review'?memberRoutes.has(agent):!options.purpose&&standardReviews.has(agent)
-    if(!identity||(!character&&!managed(agent)&&!standardReview&&!planningTurns.has(agent))){yield* next();return}
+    if(!identity||(!character&&!managed(agent)&&!standardReview&&!cardEdit&&!planningTurns.has(agent))){yield* next();return}
     let delivery=!options.purpose&&refinements.get(agent)
     if(!options.purpose&&!delivery&&identity.task){
       const task=store.task(identity.task)
@@ -860,7 +905,7 @@ export function apply(ctx,config){
     finally{store.finish(reservation.id,{status,usage,failure,finish,elapsedMs:Math.round(performance.now()-start),telemetry:telemetry.finish()})}
   })
   const bookUsage=createBookUsageReader()
-  const service={beginPlanning,preparePlanning,plan,checkPlan,canRecheck,trialRequest,trials,characters,catalog:()=>roles.map(r=>({...r,...config.activation==='registered-book'?{}:presetCatalog().find(p=>p.id===r.id),enabled:true})),overview:options=>store.overview(options),task:id=>store.task(id),store}
+  const service={beginPlanning,preparePlanning,plan,checkPlan,planningChapters,planningEvidence,canRecheck,trialRequest,trials,characters,catalog:()=>roles.map(r=>({...r,...config.activation==='registered-book'?{}:presetCatalog().find(p=>p.id===r.id),enabled:true})),overview:options=>store.overview(options),task:id=>store.task(id),store}
   async function dashboardOverview(input,signal){
     if(!input.path)return service.overview(input)
     const rows=await bookUsage(ctx.get('sessionQuery'),input.path,books.list({includeArchived:true}),store.sessionBindings(),signal)

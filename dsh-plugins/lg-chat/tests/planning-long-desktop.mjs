@@ -7,7 +7,8 @@ const preset=process.env.LG_TEST_PRESET??'standard'
 const scenario=process.env.LG_TEST_SELECTION??'refine'
 assert.ok(['expand','refine'].includes(scenario))
 const keep=scenario==='refine'
-const expectedMembers=2 // Long scopes require a fresh planner even when Main requested expand.
+const recover=process.env.LG_TEST_RECOVERY==='1',finalRetry=process.env.LG_TEST_RECOVERY==='final'
+const expectedMembers=2 // Long selections keep their own planner during refinement.
 const {app,root}=await startDesktop(preset,scenario)
 const errors=[]
 let page
@@ -37,6 +38,38 @@ try{
  assert.equal(original.revision,1)
  assert.equal(original.members.length,1)
  await q.getByRole('button',{name:'等雨停',exact:true}).click()
+ let saved
+ if(recover){
+   const preview=plot.getByRole('region',{name:'暂拟章卡'})
+   await preview.getByText('已暂停',{exact:true}).waitFor()
+   const retry=panel.getByRole('button',{name:'继续拟卡',exact:true})
+   await retry.waitFor()
+   const current=await state()
+   assert.equal(current.revision,2)
+   assert.equal(current.board.beats.length,0)
+   assert.equal(current.draft.paused,true)
+   assert.equal(current.draft.next,9)
+   assert.equal(current.draft.action,'继续核对原案')
+   assert.equal(current.draft.total,8)
+   saved=current.draft.cards
+   assert.deepEqual(saved.map(c=>c.number),[3,4,5,6,7,8])
+   assert.equal(await preview.locator('details').count(),6)
+   assert.equal(trace().filter(r=>r.request==='lg-chat-event-review').length,2)
+   assert.ok(!trace().some(r=>r.tool==='lg_chat_read'&&r.ok))
+   assert.deepEqual(trace().filter(r=>r.ok===false).map(r=>r.tool),['lg_chat_read','lg_chat_update'])
+   assert.match(trace().find(r=>r.ok===false&&r.tool==='lg_chat_update').error,/reviewId、judgments/)
+   const paused=trace().filter(r=>r.request).length
+   for(const [index,card] of saved.entries()){
+     const item=preview.locator('details').nth(index)
+     await item.locator('summary').click()
+     assert.equal(await item.locator('p').innerText(),card.note)
+     if(index===1)await page.screenshot({path:join(root,'interrupted.png')})
+     await item.locator('summary').click()
+   }
+   assert.equal(trace().filter(r=>r.request).length,paused)
+   await retry.click()
+ }
+ await panel.getByRole('region',{name:'拟卡变更待确认'}).waitFor()
  await relay.getByText('6/8 暂拟',{exact:true}).waitFor()
  const staged=await state()
  assert.equal(staged.revision,3)
@@ -81,6 +114,18 @@ try{
  await resize(1450,1060)
  await chatBody.waitFor()
  writeFileSync(join(root,'trace.jsonl.reviewed'),'ok')
+ if(finalRetry){
+   const retry=panel.getByRole('button',{name:'继续拟卡',exact:true})
+   await retry.waitFor()
+   const paused=await state()
+   assert.equal(paused.revision,4)
+   assert.equal(paused.board.beats.length,0)
+   assert.equal(paused.draft.cards.length,8)
+   assert.equal(paused.draft.action,'复核整版章卡')
+   assert.ok(paused.board.tasks.every(t=>t.status==='done'))
+   await page.screenshot({path:join(root,'final-paused.png')})
+   await retry.click()
+ }
  await relay.getByText('工作板 v5',{exact:true}).waitFor()
  await chatBody.getByText(/拟卡中的作者决定/).last().waitFor()
  const end=await state()
@@ -114,10 +159,31 @@ try{
  }
  assert.deepEqual(cards.filter(c=>c.note.includes('传消息后进城')).map(c=>c.number),[keep?6:8])
  assert.equal((await state()).revision,5)
- assert.equal(trace().filter(r=>r.request==='lg-chat-plan-integration').length,keep?5:4)
- assert.equal(trace().filter(r=>r.request==='lg-chat-event-review').length,1)
+ assert.equal(trace().filter(r=>r.request==='lg-chat-plan-integration').length,(keep?5:4)+Number(finalRetry))
+ assert.equal(trace().filter(r=>r.request==='lg-chat-event-review').length,recover?3:1)
+ if(finalRetry){
+   const calls=trace().filter(r=>r.candidateId)
+   assert.equal(calls.length,2)
+   assert.deepEqual(calls[0],calls[1])
+   assert.deepEqual(trace().filter(r=>r.page).map(r=>r.page),[3,9])
+   assert.equal(end.members.length,2)
+   assert.equal(end.recovery,undefined)
+   assert.equal(end.draft,undefined)
+ }
+ if(recover){
+   assert.equal(new Set(trace().filter(r=>r.reviewId).map(r=>r.reviewId)).size,1)
+   assert.deepEqual(trace().filter(r=>r.page).map(r=>r.page),[3,9])
+   for(const old of saved){
+     if(keep&&[6,8].includes(old.number))continue
+     const card=cards.find(c=>c.number===old.number)
+     assert.equal(card.note,old.note)
+     assert.equal(card.title,old.title)
+   }
+   assert.equal(end.recovery,undefined)
+   assert.equal(end.draft,undefined)
+ }
  assert.deepEqual(errors,[])
- assert.equal(trace().filter(r=>r.ok===false).length,0)
+ assert.equal(trace().filter(r=>r.ok===false).length,recover?2:0)
  assert.equal(trace().filter(r=>r.request==='lg-team-refinement').length,expectedMembers-1)
  await page.screenshot({path:join(root,'expanded.png')})
  await editor.fill('只调整第7章的章卡，先让引渡人点起黄灯。')
@@ -158,8 +224,8 @@ try{
  assert.equal(trace().filter(r=>r.request).length,count)
  assert.equal(trace().filter(r=>r.request==='lg-chat-card-edit').length,2)
  assert.deepEqual(errors,[])
- assert.equal(trace().filter(r=>r.ok===false).length,0)
- console.log(JSON.stringify({root,scenario,staged:staged.revision,final:end.revision,focused:resolved.revision,matched:cards.length,memberCount:end.members.length,boards:end.board.beats.map(b=>b.chapters.length),errors}))
+ assert.equal(trace().filter(r=>r.ok===false).length,recover?2:0)
+ console.log(JSON.stringify({root,scenario,recover,finalRetry,staged:staged.revision,final:end.revision,focused:resolved.revision,matched:cards.length,memberCount:end.members.length,boards:end.board.beats.map(b=>b.chapters.length),errors}))
 } catch(e){
  console.error('Evidence:',root)
  if(page){console.error((await page.locator('body').innerText()).slice(-1250));await page.screenshot({path:join(root,'failure.png')})}

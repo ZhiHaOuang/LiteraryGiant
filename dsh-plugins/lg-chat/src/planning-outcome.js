@@ -24,6 +24,7 @@ export function recordPreparation(store,id,messageId,p){
     p.recent.length?'本次读取第 '+p.recent.join('、')+' 章':'未读取正文',
     p.missing.length?'缺第 '+p.missing.join('、')+' 章':'',
     p.omitted.length?'篇幅超出本次预算，未读第 '+p.omitted.join('、')+' 章':'',
+    p.charactersToCheck?.length?'出场需核对 · '+p.charactersToCheck.join('、'):'',
     c.stateThrough?'人物状态资料只到第 '+c.stateThrough+' 章':'暂无有效人物状态资料',
     c.threadThrough?'线索记录截至第 '+c.threadThrough+' 章，选取 '+c.threads+' / '+c.availableThreads+' 条':'暂无有效的未决线索记录',
     c.threadThrough?'其中标注的伏笔共 '+(c.openClues??0)+' 条未结、'+(c.possibleClues??0)+' 条待核实':'',

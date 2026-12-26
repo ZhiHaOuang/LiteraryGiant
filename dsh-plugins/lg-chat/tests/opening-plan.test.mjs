@@ -149,3 +149,19 @@ test('a textual preamble cannot mask a valid published plan or become a second d
  assert.equal(plan.find(c=>c.type==='block-end').block,block);assert.equal(plan[0].index,0)
  assert.ok(!plan.some(c=>c.block?.type==='text'));assert.deepEqual(plan.at(-2),chunks.at(-2))
 })
+
+test('the genuine opening call, agent plan and member all see the contracted range',async()=>{
+  const args={summary:'核对第32—24章旧约',titles:['查第32—24章的原承诺','写入第31—41章章卡'],
+    contract:{optionCount:2,checks:['第23—24章的承诺'],cardRange:{from:31,to:39},stepKinds:['evidence','cards']},delivery:'chapter_plan'}
+  const chunks=[{type:'block-end',block:{type:'tool-call',id:'authentic',name:tool.name,arguments:JSON.stringify(args)}},
+    {type:'usage',usage:{inputTokens:19,outputTokens:15}},{type:'finish',reason:{kind:'tool-calls'}}]
+  const planning={prepared:{after:30,recent:[23,24,28],missing:[30]},optionCount:2}
+  const result=await openingPlan(provider(chunks),options,'规划后续',tool,()=>{},false,planning)
+  const call=result.find(c=>c.type==='block-end').block
+  assert.equal(call.id,'authentic')
+  assert.deepEqual(result.at(-2),chunks[1])
+  const plan=JSON.parse(call.arguments)
+  assert.equal(plan.summary,'核对第23—24章旧约')
+  assert.deepEqual(plan.titles,['查第23—24章的原承诺','写入第31—39章章卡'])
+  assert.deepEqual(plan.contract,args.contract)
+})
