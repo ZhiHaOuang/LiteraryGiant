@@ -35,13 +35,14 @@ export function watchStory(directory,signal){
   if(handles.has(path))return
   try{
    const handle=watch(path,{persistent:false},(type,name)=>{
-    if(!stream||path===folder&&name&&!/^story\.sqlite3(?:-wal|-journal)?$/.test(name))return
+    if(!stream||handles.get(path)!==handle||path===folder&&name&&!/^story\.sqlite3(?:-wal|-journal)?$/.test(name))return
     if(type==='rename'&&path!==folder){handle.close();handles.delete(path)}
     // Batch one transaction's file events. Nothing runs while the book is idle.
     if(!pending)pending=setTimeout(check,80)
    })
    handle.on('error',close)
    handles.set(path,handle)
+   return true
   }catch(error){
    if(path!==file+'-wal'||error.code!=='ENOENT')throw error
   }
@@ -50,8 +51,13 @@ export function watchStory(directory,signal){
   pending=null
   try{
    // macOS directory events alone can miss writes to an already-open WAL.
-   observe(file)
-   observe(file+'-wal')
+   const added=observe(file)
+   if(observe(file+'-wal')||added){
+    // Let the new watcher start before publishing a snapshot. A reader can
+    // commit its next edit in the same microtask that receives this version.
+    pending=setTimeout(check,0)
+    return
+   }
    const next=revisions(directory)
    if(next!==previous)stream.enqueue(new TextEncoder().encode(next+'\n'))
    previous=next

@@ -1,18 +1,54 @@
 import React,{useContext,useEffect,useMemo,useRef,useState} from 'react'
-import {requestStory,shouldRestartStoryPage,withCharacterPortraits} from './story-read.js'
+import {requestStory,linkedRecordKey,shouldRestartStoryPage,withCharacterPortraits} from './story-read.js'
 import {StoryRecord} from './story-record.jsx'
 import {CollectionFrame} from './card-collection.jsx'
 import {EntryLoading,StorySlide,useStoryReady} from './story-slide.jsx'
-import {StoryPages} from './story-preload.js'
+import {directoryPage,StoryPages} from './story-preload.js'
 import {PeopleCollection} from './people-collection.jsx'
 import {useCollectionLayout} from './use-collection-layout.js'
 import {MaterialCollection} from './material-collection.jsx'
 import {DossierBack} from './dossier-reader.jsx'
 import {CharacterMain} from './character-main.jsx'
+import {StoryTabs} from './story-tabs.jsx'
+import {sourceOptions,checkSourcePage,sourceStatus} from './story-sections-data.js'
+import {evidenceLabel} from './story-fields.js'
+import catalog from '../../lg-books/src/story-data/catalog.json' with {type:'json'}
+
+export function SourceVersions({path,book}){
+ const [mode,setMode]=useState('confirmed'),[id,select]=useState('')
+ const [query,search]=useState(''),[type,filter]=useState('')
+ const stamp=useContext(StoryPages)?.stamp
+ const options=sourceOptions(mode,{id,type,query})
+ const empty=mode==='confirmed'?'没有匹配的作者确认版。已撤回的记录仅保留在修订中。':'没有匹配的提取记录。'
+ return <section className="lgd-story-data" aria-label="全书提取资料版本">
+  <div className="lgd-section-controls">
+   <StoryTabs label="提取资料版本" value={mode} onChange={setMode}
+    items={[['confirmed','作者确认版'],['latest','最新修订（含候选）']]}/>
+   {id&&<button type="button" onClick={()=>select('')}>返回来源列表</button>}
+  </div>
+  {id?<p className="lgd-muted lgd-record-values">记录编号 <span>{id}</span></p>:
+   <form className="lgd-story-search" onSubmit={e=>{e.preventDefault();search(e.currentTarget.elements.query.value.trim())}}>
+    <select aria-label="提取资料类型" value={type} onChange={e=>filter(e.target.value)}>
+     <option value="">全书提取资料</option>
+     {Object.entries(catalog).map(([key,row])=><option value={key} key={key}>{row.label}</option>)}
+    </select>
+    <input type="search" name="query" aria-label="检索提取资料" placeholder="标题、内容或编号" defaultValue={query} maxLength={200}
+     onChange={e=>{if(!e.target.value)search('')}}/>
+    <button type="submit">检索</button>
+   </form>}
+  <StoryBrowser key={JSON.stringify([options,stamp?.data_revision,book])} path={path} empty={empty}
+   options={options} sources={{select,book:stamp?.book_id??book}}/>
+ </section>
+}
 
 function LinkedRecord({path,through,section,personField,source,id,tabs,onReference,onBack,backLabel}){
  const pages=useContext(StoryPages)
- const known=source?.records.find(r=>r.id===id)
+ const listed=source?.records.find(r=>r.id===id)
+ // A resize can move this record off the list page. Its dossier (including
+ // reader position) can stay mounted while the same directory contains it.
+ const [opened,remember]=useState(listed)
+ const known=listed??(source?.data_revision&&Object.hasOwn(source.directory,id)?opened:undefined)
+ useEffect(()=>{if(listed)remember(listed)},[listed])
  const [data,setData]=useState(null),[error,setError]=useState(''),[attempt,retry]=useState(0)
  const result=known?source:data
  const record=known??data?.records[0]
@@ -28,12 +64,12 @@ function LinkedRecord({path,through,section,personField,source,id,tabs,onReferen
   return ()=>controller.abort()
  },[id,path,through,known,pages,attempt])
  if(!result&&!error)return <EntryLoading/>
- if(!personField&&!error&&record?.payload.entity_kind==='character')
+ if(!through&&!personField&&!error&&record?.payload.entity_kind==='character')
   return <CharacterMain path={path} person={record} onBack={onBack} backLabel={backLabel}/>
  return <>
   {(personField||!record)&&<DossierBack label={backLabel} onBack={onBack}/>}
   {error?<p role="alert">{error} <button onClick={()=>retry(n=>n+1)}>重试</button></p>:!record?<p className="lgd-section-empty">此范围暂无该资料。</p>:
-   <StoryRecord tabs={tabs} key={record.revision} path={path} section={section} personField={personField} data={result} record={record}
+   <StoryRecord tabs={tabs} through={through} key={record.revision} path={path} section={section} personField={personField} data={result} record={record}
     onReference={onReference} onBack={onBack} backLabel={backLabel}/>}
  </>
 }
@@ -50,12 +86,12 @@ export function RecordNavigator({path,through,section,personField,source,backLab
   })
  }
  return <StorySlide route={id?'record/'+id:'list'} order={trail.length} immediate={!id}>
-  {id?<LinkedRecord {...{path,through,section,personField,source,id,tabs}} onReference={follow}
+  {id?<LinkedRecord key={linkedRecordKey(source,path,through,section,personField,id)} {...{path,through,section,personField,source,id,tabs}} onReference={follow}
    onBack={()=>visit(stack=>stack.slice(0,-1))} backLabel={trail.length>1?'返回上一级':backLabel}/>:children(follow)}
  </StorySlide>
 }
 
-export function StoryBrowser({path,options={},through='',people=false,onPerson,peoplePosition,personField,section,view='card',onView,peopleSort,onPeopleSort,empty='此范围尚无记录。'}){
+export function StoryBrowser({path,options={},through='',people=false,mainOnly=false,onPerson,peoplePosition,personField,section,view='card',onView,peopleSort,onPeopleSort,empty='此范围尚无记录。',sources,renderPage}){
  const browser=useRef(null),portraitCache=useRef(null)
  const previews=useContext(StoryPages)
  const material=Boolean(section)
@@ -83,7 +119,7 @@ export function StoryBrowser({path,options={},through='',people=false,onPerson,p
  const keep=collection&&result?.scope===scope&&!error
  const previous=peoplePosition?.current
  const saved=previous?.cache===previews&&previous?.data?.offset===offset&&previous.data.limit===pageSize&&previous.data.sort===sort?previous.data:null
- const data=result?.key===key||keep?result.value:ready&&!result&&!error?saved??previews?.peek(input):null
+ const data=result?.key===key||keep?result.value:ready&&!result&&!error&&!sources&&!mainOnly?saved??previews?.peek(input):null
  useStoryReady(collection&&!busy&&Boolean(data||error))
  // Keep the current records visible during a resize, within the new page's row budget.
  const records=data?.records
@@ -94,13 +130,16 @@ export function StoryBrowser({path,options={},through='',people=false,onPerson,p
   if(personField&&data)browser.current?.closest('.lgd-source-scroll')?.scrollTo({top:0})
  },[personField,data?.offset])
  useEffect(()=>{
-  if(!ready)return
+  if(!ready||mainOnly&&!previews?.directory)return
   const controller=new AbortController();setBusy(true);setError('')
   if(cursor.current?.key!==key)setNotice('')
-  const read=previews?.read??requestStory
-  read(input,controller.signal).then(async value=>{
+  // Source inspection must not reuse or replace the active gallery's cached titles.
+  const read=sources?requestStory:previews?.read??requestStory
+  const page=mainOnly?Promise.resolve(directoryPage(previews.directory,input.options)):read(input,controller.signal)
+  page.then(async value=>{
     if(controller.signal.aborted)return
-    if(people){
+    if(sources)checkSourcePage(value,input.options,sources.book)
+    if(people&&!mainOnly){
      try{value=await withCharacterPortraits(value,input,portraitCache,controller.signal)}
      catch(e){if(!controller.signal.aborted)setError(e.message)}
     }
@@ -111,7 +150,7 @@ export function StoryBrowser({path,options={},through='',people=false,onPerson,p
     setResult({key,scope,value})
    }).catch(e=>{if(!controller.signal.aborted)setError(e.message)}).finally(()=>{if(!controller.signal.aborted)setBusy(false)})
   return()=>controller.abort()
- },[input,previews,request,people,ready,key,scope,offset,pageSize])
+ },[input,previews,request,people,mainOnly,ready,key,scope,offset,pageSize])
  const pages=Math.max(1,Math.ceil((data?.total??0)/shownSize))
  const layoutProps={records:visibleRecords,columns:layout.columns,reflow,view,page:shownPage,pages,
   reading:!error&&(busy||data?.offset!==offset),
@@ -138,19 +177,27 @@ export function StoryBrowser({path,options={},through='',people=false,onPerson,p
   {error&&<p role="alert">{error} <button onClick={()=>goToOffset(offset)}>重试</button></p>}
   {busy&&!data&&(collection?<EntryLoading/>:<p role="status" className="lgd-muted">读取资料…</p>)}
   {data&&!data.total&&<p className="lgd-section-empty">{empty}</p>}
+  {sources&&!!visibleRecords?.length&&(options.id?
+   <StoryRecord section="source" record={visibleRecords[0]} data={data} path={path}/>:
+   <dl className="lgd-data-fields">{visibleRecords.map(r=><React.Fragment key={r.revision}>
+    <dt>{catalog[r.type]?.label??r.type}</dt>
+    <dd><button type="button" className="lgd-data-link" onClick={()=>sources.select(r.id)}>{r.title}</button>
+     <small> {[sourceStatus(r),evidenceLabel(r.display)].filter(Boolean).join(' · ')}</small></dd>
+   </React.Fragment>)}</dl>)}
   {collection&&Boolean(visibleRecords?.length)&&(people
-   ?<PeopleCollection {...layoutProps} onPerson={openPerson}/>
+   ?<PeopleCollection {...layoutProps} entities={previews?.directory?.entities??data.entities} onPerson={openPerson}/>
    :<MaterialCollection {...layoutProps} directory={data.directory} section={section} onOpen={r=>follow(r.id)}/>)}
-   {personField&&<div className="lgd-dossier-excerpts">{visibleRecords?.map(r=><StoryRecord key={r.revision}
-    personField={personField} record={r} path={path} data={data} onReference={follow}/>)}</div>}
-  {data&&pages>1&&<nav className="lgd-pager" aria-label="资料分页"><button disabled={pagingBusy||!shownPage} onClick={()=>goToOffset((shownPage-1)*shownSize)}>上一页</button><span aria-live="polite" aria-atomic="true">{shownPage+1} / {pages} · {data.total} 条</span><button disabled={pagingBusy||shownPage+1>=pages} onClick={()=>goToOffset((shownPage+1)*shownSize)}>下一页</button></nav>}
+   {renderPage&&Boolean(data?.total)&&renderPage({data,onReference:follow,goToOffset,busy:pagingBusy})}
+   {personField&&!renderPage&&<div className="lgd-dossier-excerpts">{visibleRecords?.map(r=><StoryRecord key={r.revision}
+    personField={personField} through={through} record={r} path={path} data={data} onReference={follow}/>)}</div>}
+  {data&&!renderPage&&pages>1&&<nav className="lgd-pager" aria-label="资料分页"><button disabled={pagingBusy||!shownPage} onClick={()=>goToOffset((shownPage-1)*shownSize)}>上一页</button><span aria-live="polite" aria-atomic="true">{shownPage+1} / {pages} · {data.total} 条</span><button disabled={pagingBusy||shownPage+1>=pages} onClick={()=>goToOffset((shownPage+1)*shownSize)}>下一页</button></nav>}
   </>
   return collection?<CollectionFrame noun={people?'人物':section==='plot'?'情节':'环境'} view={view} onView={onView}
-   sort={data?.sort??sort} onSort={changeSort} primarySort={people?'importance':'recommended'} primaryLabel={people?'评级排序':options.type==='entity'?'关联优先':'章节顺序'}
+   sort={data?.sort??sort} onSort={changeSort} primarySort={people?'importance':'recommended'} primaryLabel={mainOnly?'档案顺序':people?'评级排序':options.type==='entity'?'关联优先':'章节顺序'}
    sortLabel={people?'人物排序':'资料排序'}>{body}</CollectionFrame>:body
  }
  return <div ref={browser} className={'lgd-story-browser'+(people?' lgd-person-browser':'')} aria-busy={busy}>
-  {people?renderList():<RecordNavigator path={path} through={through} section={section} personField={personField} source={data}
+  {people||sources?renderList():<RecordNavigator path={path} through={through} section={section} personField={personField} source={data}
    backLabel={personField?'返回本栏':section==='world'?'返回环境':'返回情节'}>{renderList}</RecordNavigator>}
  </div>
 }

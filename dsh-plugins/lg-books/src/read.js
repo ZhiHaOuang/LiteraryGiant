@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
-import { projectSummary } from './summary.js'
+import { isCurrentDocument, projectSummary } from './summary.js'
 import { pendingByChapter } from './pending-versions.js'
 import { readPolicy } from './supervision-policy.js'
 
@@ -82,12 +82,12 @@ export function readBook(directory) {
     const pending=pendingByChapter(book.db)
     for (const chapter of summary.chapters) chapter.pendingVersions=pending.get(chapter.id)??0
     if (!overview) {
-      const outline = documents.find(row => row.kind === 'outline' && row.content)
+      const outline = documents.find(row => row.kind === 'outline' && isCurrentDocument(row) && row.content)
       const match = outline?.content.match(/(?:^|\n)#{1,6}\s*(?:一句话简介|故事前提|故事梗概)\s*\n([^#]+)/u)
       overview = match?.[1]?.trim().slice(0, 2000) ?? ''
     }
     const fingerprint = createHash('sha256')
-    for (const row of documents) fingerprint.update(JSON.stringify([row.id, row.active_version_id, row.state, row.content, row.updated_at]))
+    for (const row of documents) fingerprint.update(JSON.stringify([row.id, row.active_version_id, row.state, isCurrentDocument(row) ? row.content : null, row.updated_at]))
     const revision = fingerprint.digest('hex')
     book.verify()
     return { id: book.project.project_id, name: book.project.name, path: book.root,

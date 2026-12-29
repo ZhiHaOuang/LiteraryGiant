@@ -118,3 +118,32 @@ test('a failed session read is retried and never shown as zero usage; removing a
   assert.equal((await run()).length,1)
   assert.deepEqual(f.stats(),[1,1])
 })
+
+const stream=(...chunks)=>chunks.map((chunk,i)=>({type:'chunk',time:time+230+i,chunk}))
+
+test('failed attempts and retries have separate bills, including a terminal usage chunk before malformed tool JSON',async()=>{
+  const terminal={type:'finish',reason:{kind:'error'}}
+  const events=seed().slice(0,3)
+  events.push(record(3,'assistant/attempt',{turn:1,step:1,stream:stream({type:'usage',usage},terminal)}),
+    record(4,'assistant/attempt',{turn:1,step:1,stream:stream(terminal)}),
+    record(5,'assistant/message',assistant(1)))
+  const f=fixture([entry('root',book,{},events)])
+  const rows=await createBookUsageReader()(f.query,book,[{path:book}],new Map())
+  assert.deepEqual(rows.map(r=>[r.seq,r.status,r.usage]),[[3,'failed',usage],[4,'failed',null],[5,'completed',usage]])
+  const stored=rows.map((r,i)=>({row:{...r,id:'call-'+i,purpose:'lg-chat-plot-selection'}}))
+  assert.deepEqual(mergeSessionUsage(stored,rows).map(r=>r.id),['call-0','call-1','call-2'])
+  assert.deepEqual(mergeSessionUsage([stored[1]],rows).map(r=>r.status).sort(),['completed','failed','failed'])
+  stored[2].archived=true
+  assert.equal(mergeSessionUsage(stored,rows).length,2)
+})
+
+test('only a marked local receipt is free, not legacy or interrupted unmetered responses',async()=>{
+  const events=seed().slice(0,3)
+  const finish={type:'finish',lgOrigin:'chapter-receipt',reason:{kind:'stop'}}
+  const receipt={...assistant(1,null),stream:stream(finish)}
+  events.push(record(3,'assistant/message',receipt),record(4,'assistant/message',{...receipt,stream:stream({...finish,lgOrigin:undefined})}),
+    record(5,'assistant/message',{...receipt,interrupted:true}),record(6,'assistant/message',{...receipt,usage}))
+  const f=fixture([entry('root',book,{},events)])
+  const rows=await createBookUsageReader()(f.query,book,[{path:book}],new Map())
+  assert.deepEqual(rows.map(r=>[r.seq,r.status,r.usage]),[[4,'completed',null],[5,'failed',null],[6,'completed',usage]])
+})

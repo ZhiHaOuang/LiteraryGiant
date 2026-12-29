@@ -25,3 +25,25 @@ const terms={
   core:'核心',major:'主要',supporting:'配角',minor:'次要',protagonist:'主角',antagonist:'对抗者',mentor:'导师',ally:'伙伴',other:'其他'
 }
 export const term=value=>Object.hasOwn(terms,value)?terms[value]:value
+
+// Only captions understood by both author panels can label a passage.
+const citationLabels={milestone:'进度依据',speaker:'说话人',claim:'说法',report:'传闻',narration:'叙述依据'}
+export const citationRole=roles=>Array.isArray(roles)?
+  Object.keys(citationLabels).filter(key=>roles.includes(key)).map(key=>citationLabels[key]).join('、'):''
+
+export function summaryCitations({freshness,sourcePositions}){
+  if(freshness!=='current'||!Array.isArray(sourcePositions))return []
+  const chapters=new Map()
+  for(const position of sourcePositions){
+    const {chapter,scene,paragraph,sceneParagraph}=position??{}
+    const local=scene!==undefined
+    if(local?paragraph!==undefined:sceneParagraph!==undefined)return []
+    const coordinates=local?[chapter,scene,sceneParagraph]:[chapter,paragraph]
+    if(!coordinates.every(n=>Number.isSafeInteger(n)&&n>0))return []
+    const role=citationRole(position.roles)
+    const label=(role?role+' · ':'')+'第 '+chapter+' 章'+(local?' · 场景 '+scene:'')
+    if(!chapters.has(label))chapters.set(label,new Set())
+    chapters.get(label).add(local?sceneParagraph:paragraph)
+  }
+  return [...chapters].map(([label,positions])=>label+' · 第 '+[...positions].join('、')+' 段')
+}

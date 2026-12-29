@@ -1,6 +1,84 @@
+import {beliefHeading} from '../../lg-books/src/story-data/reference-fields.js'
+import {characterLabeler} from '../../lg-books/src/story-data/labels.js'
+export {characterLabeler}
+
+// The dashboard may be between two refreshes. A stale card cannot start
+// a comparison against the next book, party, or extraction edition.
+function proofReady(row,page,directory,through){
+ const chapters=row.display?.source_chapters
+ return directory&&page.book_id&&directory.book_id===page.book_id&&page.data_revision&&
+  directory.data_revision===page.data_revision&&row.revision&&row.evidence?.length&&
+  ['candidate','confirmed'].includes(row.approval)&&row.freshness==='current'&&!row.related_changed?.length&&
+  (!row.confirmed_revision||row.confirmed_revision===row.revision)&&through!==null&&
+  chapters?.length&&chapters.every(n=>Number.isSafeInteger(n)&&n>0&&(!through||n<=Number(through)))
+}
+const hasPassages=(directory,id)=>directory.modules.get(id)?.some(m=>m==='core@2.state'||m==='core@2.ability')??false
+
+// Only author-wide graphs have a matching directory. Cutoff graphs use
+// the bounded response alone, never an additional full-edition quote read.
+export function relationProof(row,page,directory){
+ if(row.type==='relation'&&proofReady(row,page,directory))
+  return {id:row.id,revision:row.revision,citationCount:row.evidence.length,chapters:row.display.source_chapters}
+}
+
+export function readingProof(row,person,page,directory,through){
+ // An event-time snapshot is separate from a chapter-based source history.
+ if(page.timeline||!proofReady(row,page,directory,through))return
+ const actor=row.type==='knowledge'?row.payload.holder:row.type==='state'?row.payload.subject:null
+ if(!actor||actor!==person)return
+ return {id:row.id,revision:row.revision,citationCount:row.evidence.length,canComparePassages:hasPassages(directory,person)}
+}
+
+// Follow the explicit actor order of this revision. Never collapse two
+// identically named people or substitute a name from the full directory.
+export function comparisonActors(record,page,directory,through){
+ const ids=record.type==='event'?record.payload.actors:record.type==='scene'?record.payload.participants:null
+ if(!ids?.length||!proofReady(record,page,directory,through))return
+ const label=characterLabeler(page.entities)
+ const names=[...new Set(ids)].map(id=>{
+  const ref=Object.hasOwn(page.directory,id)&&page.directory[id]
+  if(ref&&hasPassages(directory,id))return label(id,ref.title)
+ })
+ if(names.some(Boolean))return names
+}
+
+export function comparisonRows(value,row,chapters,names){
+ if(!Array.isArray(value?.matches)||value.count!==row.evidence.length||
+    !Number.isSafeInteger(value.paragraphs)||value.paragraphs<1||value.paragraphs>value.count||
+    value.matches.length>value.paragraphs)return
+ const used=new Set(),out=[]
+ for(const {position:p,offsets,groups} of value.matches){
+  if(!row.display.source_chapters.includes(p?.chapter)||!offsets?.length||!groups?.length)return
+  const quotes=[]
+  for(const i of offsets){
+   if(!Number.isSafeInteger(i)||!row.evidence[i]||used.has(i))return
+   const q=row.evidence[i]
+   if(p.scene?(!Number.isSafeInteger(p.scene)||p.scene<1||p.sceneParagraph!==q.paragraph):
+     (chapters[p.chapter-1]?.id!==q.document_id||p.paragraph!==q.paragraph))return
+   used.add(i)
+   quotes.push(q.quote)
+  }
+  const actors=[]
+  for(const g of groups){
+   if(!Number.isSafeInteger(g.slot)||g.slot<0||g.slot>=names.length)return
+   if(names[g.slot])actors.push({...g,title:names[g.slot]})
+  }
+  if(actors.length)out.push({position:p,quotes,actors})
+ }
+ return out
+}
+
+export function coveredBeliefFields(row,title,through){
+ if(!through||row.type!=='knowledge'||!row.payload.proposition)return []
+ if(!title.endsWith(beliefHeading(row.payload)))return []
+ const full=row.payload.proposition.trim().replace(/。$/u,'')
+ return title.endsWith('「'+full+'」')?['proposition','stance']:['stance']
+}
+
 const prominence={core:'核心人物',major:'重要人物',supporting:'配角',minor:'次要人物',unknown:'重要程度未定'}
 const roles={protagonist:'主角',antagonist:'对抗者',mentor:'导师',ally:'伙伴',other:'其他角色'}
 const unique=values=>[...new Set(values.filter(Boolean))]
+
 export function characterRoleView(role){
  const assignments=role?.assignments??[]
  if(!assignments.length)return {label:'未评级',detail:'',scope:'',roles:'',approval:''}
@@ -32,6 +110,31 @@ export function chapterRange(scope){
  const matches=[...scope.matchAll(/(?:第\s*)?([0-9零〇一二三四五六七八九十百千两]+)\s*(?:[-—–~～至到])\s*(?:第\s*)?([0-9零〇一二三四五六七八九十百千两]+)\s*章/gu)]
  if(matches.length===1)return `第 ${matches[0][1]}–${matches[0][2]} 章`
  return matches.length?'':(scope.match(/前\s*[0-9零〇一二三四五六七八九十百千两]+\s*章/u)?.[0]??'')
+}
+
+// A topic is a protocol key. Only expose named records that are actually
+// reachable in this directory, including alternative candidate updates.
+export function observationLinks(row,directory){
+ const later=[]
+ for(const {id,approval} of directory[row.id]?.successors??[]){
+  const to=directory[id]
+  if(!to?.title||to.type!==row.type||!['confirmed','candidate'].includes(approval))continue
+  later.push({id,title:to.title,status:term(approval)})
+ }
+ const t=row.story_time
+ const begin=directory[t?.after_event],end=directory[t?.before_event]
+ const interval=t?.kind==='interval'&&begin?.type==='event'&&end?.type==='event'&&begin.title&&end.title?
+  `“${begin.title}”之后，“${end.title}”之前`:''
+ return {later,interval}
+}
+
+// Only declared reference fields can become links. The dedicated source
+// inspector may show original IDs, but must never link to a different edition.
+export function displayValue(value,{directory,reference=false,source=false}){
+ if(!reference)return {text:term(String(value))}
+ if(source)return {text:String(value)}
+ const target=Object.hasOwn(directory,value)&&directory[value]
+ return target?.title?{text:target.title,id:value}:{text:'当前范围暂无可查看的记录',missing:true}
 }
 
 export function previousLabel(type){return {knowledge:'此前认知',relation:'此前关系',state:'此前状态'}[type]??'前序记录'}

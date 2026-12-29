@@ -44,6 +44,13 @@ function recordSeed(id){
 
 // Only explicit fields and typed links supply literary terms. Guide examples and
 // free-text prose never assign tags. Missing terms stay browsable in the reference.
+function visibilityLabel(visibility){
+  if(!visibility)return
+  if(!Array.isArray(visibility.revelations))return '揭露待核对'
+  const kinds=new Set(visibility.revelations.map(item=>valueLabel(item.presentation)))
+  return kinds.size?[...kinds].join('、'):'未关联揭示记录'
+}
+
 export function materialCard(record,section,timeGroup='',directory={}){
   const p=record.payload,type=record.type
   const base=protocolTag(section,type)
@@ -100,12 +107,11 @@ export function materialCard(record,section,timeGroup='',directory={}){
   const chapter=chapters?.length>1?'第 '+chapters.join('、')+' 章':source?.chapter?'第 '+source.chapter+' 章':''
   const title=record.display?.title||record.title
   const kind=valueLabel(p.entity_kind??p.thread_kind??p.dimension??p.presentation??p.category??p.level??'')||base.label
-  const visibility={revealed:'有揭露依据',unmarked:'揭露待核对',unrevealed:'未向读者揭露'}
   const note={
     thread:valueLabel(p.progress),world_rule:p.domain,plan:valueLabel(p.selection),requirement:valueLabel(p.strength),
     event:directory[p.location]?.title,scene:directory[p.location]?.title,entity:p.aliases?.[0],
   }[type]
   const summary=p.action||p.statement||p.question||p.description||p.purpose||p.proposition||p.objective||p.assessment||p.instruction||record.summary
-  return {title,kind,note,visibility:visibility[record.display?.reader_visibility?.state],chapter,group:timeGroup,tags:[...tags.values()],icon,
+  return {title,kind,note,visibility:visibilityLabel(record.display?.reader_visibility),chapter,group:timeGroup,tags:[...tags.values()],icon,
     intro:firstSentence(summary),status:valueLabel(record.approval),freshness:record.freshness==='current'?'':valueLabel(record.freshness)}
 }

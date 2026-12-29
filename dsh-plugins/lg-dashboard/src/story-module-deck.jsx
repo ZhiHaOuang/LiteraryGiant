@@ -7,9 +7,10 @@ import {storySections} from './story-sections-data.js'
 import {focusStoryCard} from './story-card-motion.js'
 import {StorySourceCount} from './story-quality.jsx'
 
-export function StoryModuleDeck({section,person,onSection,stats,data,children,detailRef}){
+export function StoryModuleDeck({section,person,onSection,stats,data,children,detailRef,sources}){
  const deck=useRef(null),panel=useId()
  const [toolbar,setToolbar]=useState(null)
+ const [inspecting,setInspecting]=useState(false)
  useStoryMarker(deck,section)
  function navigate(event){
   if(event.altKey||event.metaKey||event.ctrlKey)return
@@ -38,7 +39,10 @@ export function StoryModuleDeck({section,person,onSection,stats,data,children,de
     {stats[section].map(([label,count])=><div key={label}><dt>{label}</dt><dd>{data?number(count):'—'}</dd></div>)}
    </dl>
    <StorySourceCount data={data}/>
+   {sources&&<button type="button" className="lgd-data-link" aria-expanded={inspecting} aria-controls={panel+'-sources'}
+    onClick={()=>setInspecting(open=>!open)}>来源版本</button>}
   </div>
+  <div id={panel+'-sources'} hidden={!inspecting}>{inspecting&&sources}</div>
   <div ref={detailRef} id={panel} role="region" aria-labelledby={panel+'-'+section} className="lgd-story-data lgd-story-detail">
    <StorySlide immediate={!person} route={person?'person/'+person.id:section} order={person ? 0.5 : storySections.findIndex(s=>s.id===section)} toolbar={toolbar}>
     {children}

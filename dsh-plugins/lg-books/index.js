@@ -21,7 +21,7 @@ import {candidateAnalysis} from './src/candidate-analysis.js'
 import {latestPublication,retryAnalyses} from './src/analysis-publication.js'
 import {timelineView} from './src/story-data/temporal.js'
 import {storyRecordHistory} from './src/story-data/store.js'
-import {readStoryTime,readNarrativeRecords,readPerspective,perspectiveMenu} from './src/story-data/queries.js'
+import {readStoryTime,readNarrativeRecords,readChapterRecords,readPlanningIndex,readSummaryIndex,readCharacterIndex,readPerspective,perspectiveMenu} from './src/story-data/queries.js'
 import {readStoryPage,readStoryTimeline,readStoryOverview} from './src/story-data/read-model.js'
 import {watchStory} from './src/story-data/watch.js'
 
@@ -57,6 +57,10 @@ export function apply(ctx, config) {
     storyTimeProjection:records=>timelineView(records),
     // Internal author-planning view. Avoid the dashboard's whole-book revision scan.
     storyRecordsAt:(path,through_chapter)=>readStoryTime(registered(path),{through_chapter,include_candidates:true}).records,
+    characterIndexAt:(path,through_chapter,options)=>readCharacterIndex(registered(path),through_chapter,options),
+    summaryIndexAt:(path,through_chapter)=>readSummaryIndex(registered(path),through_chapter),
+    chapterRecordsAt:(path,through_chapter,documents)=>readChapterRecords(registered(path),through_chapter,documents),
+    planningIndexAt:(path,through_chapter)=>readPlanningIndex(registered(path),through_chapter),
     narrativeRecordsAt:(path,through_chapter)=>readNarrativeRecords(registered(path),through_chapter),
     perspectiveAt:(path,options)=>readPerspective(registered(path),options),
     perspectiveMenu:(path,through)=>perspectiveMenu(registered(path),through),

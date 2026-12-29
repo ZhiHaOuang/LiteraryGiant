@@ -5,12 +5,17 @@ const limits={state:10,knowledge:4,thread:10,world_rule:3,event:5,revelation:4,p
 const layers={state:'world',event:'world',world_rule:'world',knowledge:'character',
   revelation:'reader',thread:'author',plan:'author'}
 const size=value=>Buffer.byteLength(JSON.stringify(value))
-const compare=(a,b)=>b.score-a.score||b.through-a.through||Number(b.r.approval==='confirmed')-Number(a.r.approval==='confirmed')||a.r.id.localeCompare(b.r.id)
+const compare=(a,b)=>a.history-b.history||b.score-a.score||b.through-a.through||Number(b.r.approval==='confirmed')-Number(a.r.approval==='confirmed')||a.r.id.localeCompare(b.r.id)
 
 // Record evidence can predate both the recent prose window and the time when
 // a character learned something. Neither ordering establishes fictional time.
 function admitted(records,rows){
-  const positions=new Map(rows.map((row,i)=>[row.id,{...row,number:i+1}]))
+  const positions=new Map()
+  for(const [i,row] of rows.entries()){
+    if(row.scenes){
+      for(const [j,s] of row.scenes.entries())positions.set(s.id,{number:i+1,scene:j+1,bytes:s.bytes,version_id:s.version})
+    }else positions.set(row.id,{number:i+1,bytes:row.bytes,version_id:row.version_id})
+  }
   const live=new Map(),reverse=new Map()
   for(const r of records){
     const intention=r.type==='plan'&&r.basis==='author'&&r.approval==='confirmed'
@@ -19,7 +24,7 @@ function admitted(records,rows){
     const origins=r.evidence.map(e=>{
       const row=positions.get(e.document_id)
       if(!row?.bytes||e.version_id!=null&&row.version_id!==e.version_id)return null
-      return [row.number,row.version_id,e.paragraph??null]
+      return [row.number,row.version_id,e.paragraph??null,...row.scene?[row.scene]:[]]
     })
     if(origins.includes(null))continue
     const dependencies=r.dependencies??[]
@@ -69,20 +74,57 @@ function dependencyReceipt(item,live){
     dependencyChapters:[...new Set(versions.flatMap(([, , ,origins])=>origins.map(([n])=>n)))].sort((a,b)=>a-b)}
 }
 
-export function projectNarrative(records,rows,chapters,maxBytes=12288){
+function sourcePoints(items){
+  const set=new Set()
+  for(const item of items??[])for(const p of item.sources??[]){
+    const paragraph=p.scene?p.sceneParagraph:p.paragraph
+    if(paragraph)set.add([item.holder??'',p.chapter,p.scene??0,paragraph].join(':'))
+  }
+  return (origins,holder='')=>set.size>0&&origins.some(([chapter,,para,scene])=>set.has([holder,chapter,scene??0,para].join(':')))
+}
+
+export function projectNarrative(records,rows,chapters,maxBytes=12288,hints){
   if(!Number.isSafeInteger(maxBytes)||maxBytes<512||maxBytes>16384)throw Error('续篇资料预算无效')
   const live=admitted(records,rows)
-  const people=new Map(),superseded=new Set(),recent=new Set(chapters.map(c=>c.number))
+  const people=new Map(),superseded=new Set(),successors=new Map(),recent=new Set(chapters.map(c=>c.number))
   const prose=chapters.flatMap(c=>c.paragraphs).join('\n')
   const nearby=words(prose)
   for(const {r} of live.values()){
     const p=r.payload
     if(r.type==='entity'&&p.entity_kind==='character')people.set(r.id,p.name)
     const prior=live.get(p.previous_record)?.r
-    if(prior&&prior.type===r.type&&r.approval==='confirmed'&&
-      (r.type==='state'&&prior.payload.subject===p.subject&&prior.payload.facet===p.facet||
-       r.type==='knowledge'&&p.topic&&prior.payload.holder===p.holder&&prior.payload.topic===p.topic))superseded.add(prior.id)
+    if(!prior||prior.id===r.id||prior.type!==r.type)continue
+    const linked=r.type==='state'&&p.subject&&p.facet&&prior.payload.subject===p.subject&&prior.payload.facet===p.facet||
+      r.type==='knowledge'&&p.topic&&p.holder&&prior.payload.holder===p.holder&&prior.payload.topic===p.topic
+    if(!linked)continue
+    // A candidate can make an earlier candidate less useful for continuation.
+    // It cannot supersede a confirmed record or prove a change by recency alone.
+    if(r.approval==='confirmed')superseded.add(prior.id)
+    else if(prior.approval!=='candidate')continue
+    if(!successors.has(prior.id))successors.set(prior.id,new Set())
+    successors.get(prior.id).add(r.id)
   }
+  // Private lookup vocabulary. Use the same admitted records as the
+  // projection so a missing dependency cannot re-enable an old alias.
+  const identities=[],observations=[]
+  for(const {r,through} of live.values()){
+    const p=r.payload
+    if(people.has(r.id)&&r.evidence.every(e=>e.version_id!=null))
+      identities.push({id:r.id,name:p.name,aliases:p.aliases})
+    // Before a change there is no previous_record to rank. Only consider
+    // visible, versioned initial beliefs with a recent passage, never a
+    // free inference or a hidden suffix outside the projected statement.
+    if(hints&&r.type==='knowledge'&&r.approval==='candidate'&&r.basis==='text'&&
+      p.acquired_by==='experience'&&p.holder&&p.stance&&p.topic&&!p.previous_record&&
+      !successors.has(r.id)&&!superseded.has(r.id)&&recent.has(through)&&
+      typeof p.proposition==='string'&&[...p.proposition].length<=240&&
+      r.evidence.every(e=>e.version_id!=null&&e.paragraph>0))
+      observations.push({holder:p.holder,id:r.id,text:p.proposition})
+  }
+  const {named,reviewed,pending,topical}=hints?.(identities,observations)??{}
+  const matches=new Set(topical)
+  const initial=new Set(observations.filter(o=>matches.has(o.id)).map(o=>o.id))
+  const priority=new Set(named),points=sourcePoints(reviewed?.items),held=sourcePoints(pending)
   const mentioned=new Set([...people].filter(([,name])=>name&&prose.includes(name)).map(([id])=>id))
   const entries=[]
   for(const item of live.values()){
@@ -99,7 +141,8 @@ export function projectNarrative(records,rows,chapters,maxBytes=12288){
     if(r.type==='state')Object.assign(row,{subject:p.subject,facet:p.facet,story_time:r.story_time?.kind})
     if(r.type==='knowledge')Object.assign(row,{holder:p.holder,stance:p.stance})
     if(r.type==='state'||r.type==='knowledge'){
-      row.validity=superseded.has(r.id)?'superseded':r.story_time?.kind==='all'&&r.approval==='confirmed'?'all':'last_observed'
+      row.validity=superseded.has(r.id)?'superseded':successors.has(r.id)?'prior_candidate':
+        r.story_time?.kind==='all'&&r.approval==='confirmed'?'all':'last_observed'
       if(p.previous_record&&live.has(p.previous_record))row.previous=p.previous_record
     }
     if(r.type==='thread')Object.assign(row,{progress:p.progress,kind:p.thread_kind})
@@ -109,13 +152,47 @@ export function projectNarrative(records,rows,chapters,maxBytes=12288){
     const related=p.actors?.some(id=>mentioned.has(id))||p.setup_records?.some(id=>
       live.get(id)?.r.payload.actors?.some(a=>mentioned.has(a)))
     const overlap=[...words(row.summary)].filter(k=>nearby.has(k)).length
-    const score=(mentioned.has(person)||related?12:0)+Math.min(10,overlap*2)+(recent.has(through)?5:0)+
-      (p.thread_kind==='foreshadowing'?3:0)+(p.progress==='open'?2:0)+(r.approval==='confirmed'?1:0)-
-      (row.validity==='superseded'?20:0)
-    entries.push({...item,row,score})
+    // Sharing a paragraph is a relevance hint, not independent corroboration.
+    // Never boost an unlinked candidate belief merely because its holder
+    // was named. The author may have withdrawn that particular inference.
+    const matched=priority.has(person)||p.actors?.some(id=>priority.has(id))
+    const aboutAction=r.type==='state'||r.type==='event'
+    // A shared source cannot prove two claims equivalent. Withhold only
+    // the extra priority, not independent items or an author confirmation.
+    const update=r.type==='knowledge'&&(r.approval==='confirmed'||
+      successors.get(p.previous_record)?.has(r.id)&&!held(origins,p.holder))
+    const requested=matched&&(aboutAction||update)
+    const score=(requested?12:0)+(aboutAction&&points(origins)?12:0)+(mentioned.has(person)||related?12:0)+Math.min(10,overlap*2)+(recent.has(through)?5:0)+
+      (p.thread_kind==='foreshadowing'?3:0)+(p.progress==='open'?2:0)+(r.approval==='confirmed'?1:0)
+    const history=row.validity==='superseded'?2:row.validity==='prior_candidate'?1:0
+    entries.push({...item,row,score,history,requested})
+  }
+  // Relevance follows explicit links forward. A phrase in an old report
+  // can otherwise win a slot while its correction misses the cutoff. Scores
+  // are bounded and only increase, even with cyclic input.
+  if(successors.size){
+    const byId=new Map(entries.map(e=>[e.r.id,e]))
+    const queue=entries.filter(e=>successors.has(e.r.id))
+    for(const parent of queue){
+      for(const id of successors.get(parent.r.id)){
+        const child=byId.get(id)
+        if(!child||child.score>=parent.score)continue
+        child.score=parent.score
+        if(successors.has(id))queue.push(child)
+      }
+    }
   }
   entries.sort(compare)
-  const groups=Object.keys(limits).map(type=>entries.filter(e=>e.r.type===type).slice(0,limits[type]))
+  const groups=Object.keys(limits).map(type=>{
+    const group=entries.filter(e=>e.r.type===type)
+    // Reserve one current item for an explicit author focus. Leave the
+    // other slots to the normal mix of nearby prose and source matches.
+    let at=group.findIndex(e=>e.requested&&!e.history)
+    if(at<0&&type==='knowledge'&&initial.size)at=group.findIndex(e=>
+      initial.has(e.r.id)&&priority.has(e.row.holder)&&!e.history&&!held(e.origins,e.row.holder))
+    if(at>0)group.unshift(...group.splice(at,1))
+    return group.slice(0,limits[type])
+  })
   // Reserve the first round for diversity before filling by relevance.
   const candidates=[...groups.flatMap(group=>group.slice(0,1)),...groups.flatMap(group=>group.slice(1)).sort(compare)]
   const selected=new Set()
@@ -136,7 +213,7 @@ export function projectNarrative(records,rows,chapters,maxBytes=12288){
   // Join source positions only on the host. They are not quotations and must
   // never be used as if a member had seen the prose for a distant chapter.
   const receipt=chosen.map(e=>({id:e.r.id,revision:e.r.revision,origins:e.origins,...dependencyReceipt(e,live)}))
-  return {records:chosen.map(e=>e.row),coverage,receipt}
+  return {records:chosen.map(e=>e.row),coverage,receipt,identities,...reviewed&&{reviewed}}
 }
 
 export function continuationImpact(previous,current){

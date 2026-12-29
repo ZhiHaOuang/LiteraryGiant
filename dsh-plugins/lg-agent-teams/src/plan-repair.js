@@ -6,7 +6,12 @@ export async function resumePlanner(ctx,agent,task,store,signal){
   signal.throwIfAborted()
   const prompt='继续原任务 '+task.id+'，原目标、题号和作者选择不变。'+
     (task.correction?'上次交稿需修正：'+task.correction:'上次执行中断，尚未交稿。')+
-    '先调用 lg_team_context 核对原任务，再按原格式提交。'
+    // context_read records a past tool call, not visibility after compaction.
+    // Only reuse a complete, still-visible receipt. Refinement needs its tool
+    // call to reattach the host's in-memory submission and repair state.
+    (task.context_read&&task.role==='planning'&&task.option_count>1?
+      '若当前会话仍可见 task_id 为 '+task.id+' 的完整 lg_team_context 回执（含正文、题号和交稿要求），沿用它，勿重复读取，按要求直接调用 lg_planning_submit；否则必须先调用 lg_team_context 核对原任务再提交。':
+      '先调用 lg_team_context 核对原任务，再按原格式提交。')
   const {promise,resolve}=Promise.withResolvers()
   const off=ctx.on('subagent/end',info=>{
     if(info.id===task.child&&info.parentSessionId===agent.id)resolve(info.stopReason)
@@ -61,10 +66,11 @@ export function recheckCorrection(task,repair,calls,observation){
     if(message?.role!=='assistant'||message.source?.kind!=='model'||turn!==step.data.turn||number!==step.data.step||
         !message.content.every(c=>c.type==='text'))continue
     const text=message.content.map(c=>c.text).join('')
+    const characters=[...text].length // Same code-point units as the stream telemetry.
     const matching=calls.filter(r=>r.task===task.id&&r.session===task.child&&r.role==='planning'&&
       r.purpose==='lg-team-refinement'&&r.status==='completed'&&r.finish==='stop'&&
       Date.parse(r.started)>=step.time&&Date.parse(r.finished)<=event.time&&
-      r.telemetry?.toolCalls===0&&r.telemetry.outputChars?.text===text.length)
+      r.telemetry?.toolCalls===0&&r.telemetry.outputChars?.text===characters)
     if(text===repair.previous){
       original=matching.length===1?matching[0].id:null
       results.clear()

@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react'
+import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {BookOpen} from 'lucide-react'
 import {baseRegistration} from './registration.js'
 import {PanelHeader,UsageCard} from './usage-card.jsx'
@@ -42,6 +42,21 @@ function Overview({data,storage,registration,onApplied,onBook}){
   </>
 }
 
+// Keep totals for visited books until the next bookshelf snapshot. One
+// Main edit should not remeasure disk usage or open every other book.
+function withUsage(shelf,updates) {
+  if(!shelf||updates?.shelf!==shelf)return shelf
+  const totals={...shelf.totals}
+  const books=shelf.books.map(book=>{
+    const counts=updates.books.get(book.path)
+    if(!counts||book.error)return book
+    totals.main+=counts.main-book.main
+    totals.records+=counts.records-book.records
+    return {...book,...counts}
+  })
+  return {...shelf,books,totals}
+}
+
 export function StoryDataConsole({page,pageChrome,updatePage}){
   const records=useRef(null)
   const [applied,setApplied]=useState(null)
@@ -54,7 +69,14 @@ export function StoryDataConsole({page,pageChrome,updatePage}){
     window.addEventListener('lg-books-changed',changed)
     return()=>window.removeEventListener('lg-books-changed',changed)
   },[])
-  const {value,error}=useInventory('overview',undefined,{locale:'zh',includeArchived:true},refresh)
+  const {value:shelf,error}=useInventory('overview',undefined,{locale:'zh',includeArchived:true},refresh)
+  const [updates,setUpdates]=useState()
+  const onUsage=useCallback((path,counts)=>setUpdates(last=>{
+    const books=new Map(last?.shelf===shelf?last.books:[])
+    books.set(path,counts)
+    return {shelf,books}
+  }),[shelf])
+  const value=useMemo(()=>withUsage(shelf,updates),[shelf,updates])
   const storage=useInventory('storage',undefined,{},refresh)
   const registration=applied&&applied.revision>(value?.registration?.revision??-1)?applied:(value?.registration??baseRegistration)
   const books=value?.books.filter(b=>!b.error)??[],book=books.find(b=>b.path===path)??books.find(b=>!b.archived)??books[0]
@@ -76,7 +98,7 @@ export function StoryDataConsole({page,pageChrome,updatePage}){
           </label>}
         </PanelHeader>
         {value.books.some(b=>b.error)&&<p className="lg-book-unreadable" role="status">Unavailable · {value.books.filter(b=>b.error).map(b=>b.name||'Unknown book').join(' · ')}</p>}
-        {book?<BookUsage registration={registration} key={book.path} book={book} protocol={value.protocol} storage={storage} refresh={refresh}/>
+        {book?<BookUsage onUsage={onUsage} registration={registration} key={book.path} book={book} protocol={value.protocol} storage={storage} refresh={refresh}/>
           :<p>No readable books on the bookshelf.</p>}
       </section>
     </>}

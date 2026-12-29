@@ -16,7 +16,7 @@ function coordinate(c){
  n.end_min=Math.max(n.end_min,n.start_min);n.start_max=Math.min(n.start_max,n.end_max)
  return {axis:c.axis,...n}
 }
-function sameKey(r){
+export function progressionKey(r){
  const p=r.payload
  if(r.type==='state')return JSON.stringify([r.type,p.subject,p.facet])
  if(r.type==='knowledge')return p.topic?JSON.stringify([r.type,p.holder,p.topic]):null
@@ -29,8 +29,8 @@ function verifyChains(records,byId){
   if(r.type==='role_assignment'&&byId.get(r.payload.subject)?.payload.entity_kind!=='character')throw Error('叙事角色必须属于人物')
   const previous=r.payload.previous_record
   if(!previous)continue
-  const p=byId.get(previous),key=sameKey(r)
-  if(!p||!key||sameKey(p)!==key)throw Error('前序记录必须属于同一人物／主体及同一状态属性或认知主题')
+  const p=byId.get(previous),key=progressionKey(r)
+  if(!p||!key||progressionKey(p)!==key)throw Error('前序记录必须属于同一人物／主体及同一状态属性或认知主题')
  }
  for(const r of records){
   const active=new Set();let current=r
@@ -41,22 +41,45 @@ function verifyChains(records,byId){
   for(const id of active)done.add(id)
  }
 }
-function build(records,strict=true){
- bounded(records,strict)
+// A statement may be fully sourced here while its closing event and the
+// prose describing the whole interval are only documented in a later scene.
+// Project before display metadata and paging, never back into the record.
+export function projectTimeBounds(records){
+ const events=new Set(records.filter(r=>r.type==='event').map(r=>r.id))
+ const visible=id=>!id||events.has(id)
+ return records.map(row=>{
+  const t=row.story_time
+  const links=row.links.filter(l=>!['before','overlaps','simultaneous'].includes(l.relation)||visible(l.target))
+  if(visible(t.after_event)&&visible(t.before_event)&&visible(t.offset?.anchor_event))
+   return links.length===row.links.length?row:{...row,links}
+  const after_event=visible(t.after_event)?t.after_event:null
+  const before_event=visible(t.before_event)?t.before_event:null
+  const offset=visible(t.offset?.anchor_event)?t.offset:null
+  const kind=t.coordinate?'range':after_event||before_event||offset?'relative':'unknown'
+  return {...row,links,time_incomplete:true,story_time:{
+   kind,after_event,before_event,label:'有效时段未确定',
+   ...offset&&{offset},...t.coordinate&&{coordinate:t.coordinate}
+  }}
+ })
+}
+
+function constraints(records,strict){
  let work=0
  const spend=(n=1)=>{work+=n;if(work>20_000_000)throw Error('时间约束检查超过计算预算，请拆分或复核过密关联；未返回不完整结果')}
  const byId=new Map(records.map(r=>[r.id,r])),events=records.filter(r=>r.type==='event'),eventIds=new Set(events.map(r=>r.id)),warnings=[],edges=[],overlaps=[],same=[]
  if(byId.size!==records.length)throw Error('时序记录 ID 重复')
  if(strict)verifyChains(records,byId)
+ const gap='部分时间依据不在当前可见范围；相关顺序保持未知'
  const requireEvent=id=>{
   if(eventIds.has(id))return true
   if(strict)throw Error('时间边界引用缺失或不是事件：'+id)
-  if(!warnings.includes('部分时间依据不在当前可见范围；相关顺序保持未知'))warnings.push('部分时间依据不在当前可见范围；相关顺序保持未知')
+  if(!warnings.includes(gap))warnings.push(gap)
   return false
  }
  const edge=(a,b)=>{const left=requireEvent(a),right=requireEvent(b);if(left&&right){if(a===b)throw Error('事件不能先于或晚于自身');edges.push([a,b])}}
  for(const r of records){
   const t=r.story_time??{},o=t.offset
+  if(r.time_incomplete&&!warnings.includes(gap))warnings.push(gap)
   if(t.after_event)requireEvent(t.after_event)
   if(t.before_event)requireEvent(t.before_event)
   if(r.type==='event'){
@@ -99,6 +122,26 @@ function build(records,strict=true){
   for(const next of anchoredBy.get(r.id)){anchorDegree.set(next,0);anchorQueue.push(next)}
  }
  if(anchorQueue.length!==events.length)throw Error('相对时间锚点存在循环；同一时段请使用同时关系')
+ return {byId,events,eventIds,warnings,edges,overlaps,same,coords,spend}
+}
+
+// Overview only needs to know which events have no placement. Every inferred
+// ordering joins two already coordinated events. Neither the all-pairs pass
+// nor transitive closure can place another isolated event.
+export function eventOverview(records,total){
+ const limit=total>MAX_QUERY_RECORDS?'records':
+  records.filter(r=>r.type==='event').length>MAX_QUERY_EVENTS?'events':null
+ if(!limit)return {unplaced:timelineView(records).unplaced}
+ bounded(records,true)
+ const {events,coords,edges,same,overlaps}=constraints(records,false)
+ const placed=new Set(coords.keys())
+ for(const pairs of [edges,same,overlaps])for(const [a,b] of pairs){placed.add(a);placed.add(b)}
+ return {unplaced:events.map(e=>e.id).filter(id=>!placed.has(id)).sort(),limit}
+}
+
+function build(records,strict=true){
+ bounded(records,strict)
+ const {byId,events,eventIds,warnings,edges,overlaps,same,coords,spend}=constraints(records,strict)
  // Only disjoint, fully bounded ranges prove a chronological order.
  // Writes validate numeric constraints along explicit graph paths below, without an all-pairs graph.
  if(!strict)for(let i=0;i<events.length;i++)for(let j=i+1;j<events.length;j++){
@@ -200,7 +243,7 @@ function applicability(g,r,event,phase){
  const t=r.story_time??{}
  if(t.kind==='all')return true
  const checks=[]
- if(t.offset)checks.push(null)
+ if(t.offset||r.time_incomplete)checks.push(null)
  if(t.after_event)checks.push(boundary(g,t.after_event,event,phase,true))
  if(t.before_event)checks.push(boundary(g,t.before_event,event,phase,false))
  if(t.coordinate){
@@ -241,7 +284,7 @@ export function characterAt(records,{subject,event,phase='after'}={}){
   else if(status===null)uncertain.push(r)
  }
  const keyed=new Map()
- for(const r of certain){const key=sameKey(r);if(!key)continue;const group=keyed.get(key)??[];group.push(r);keyed.set(key,group)}
+ for(const r of certain){const key=progressionKey(r);if(!key)continue;const group=keyed.get(key)??[];group.push(r);keyed.set(key,group)}
  for(const rows of keyed.values()){
   const value=r=>JSON.stringify(r.type==='state'?r.payload.value:r.type==='knowledge'?[r.payload.proposition,r.payload.stance]:r.payload.description)
   if(new Set(rows.map(value)).size>1)conflicts.push({records:rows.map(r=>r.id),reason:'同一维度存在多个不同描述；可能并存或冲突，需要作者核对，不按最后写入覆盖。'})

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {characterNeighbors,readCharacterRelations,relationFields,relationNetwork} from '../src/character-relations.js'
+import {characterNeighbors,readCharacterRelations,relationFields,relationNetwork,relationView} from '../src/character-relations.js'
 import {relationAt,relationLayout,relationPaths} from '../src/relation-layout.js'
 
 const person={id:'lead',payload:{name:'林澈',aliases:['小林']}}
@@ -8,6 +8,25 @@ const entities=[{id:'lead',kind:'character',name:'林澈'},{id:'sailor',kind:'ch
  {id:'port',kind:'place',name:'码头'},{id:'other',kind:'character',name:'许舟'}]
 const relation=(id,subject,object,kind,approval='candidate')=>({id,approval,freshness:'current',related_changed:[],
  payload:{subject,object,relation:kind,description:kind+'的记录'}})
+test('a chapter graph uses only the bounded extraction, with the same anchor on every page',async()=>{
+ const {relationsAtChapter}=await import('../src/character-relations.js')
+ const signal=new AbortController().signal,calls=[]
+ const rows=[relation('a','lead','sailor','交接'),relation('b','lead','other','协作')]
+ const read=async({options})=>{
+  calls.push([options.offset,options.through_chapter])
+  return {book_id:'b',data_revision:'1',offset:options.offset,total:2,
+   entities:[{id:'lead',name:'守灯人',kind:'character'},entities[1]],records:[rows[options.offset]]}
+ }
+ const result=await readCharacterRelations('/one',undefined,signal,read,7)
+ assert.deepEqual(calls,[[0,7],[1,7]])
+ const {network,name}=relationsAtChapter('lead',result)
+ assert.equal(name,'守灯人')
+ assert.deepEqual(network.peers.map(p=>p.id),['sailor'])
+ assert.equal(relationsAtChapter('other',result),null)
+ for(const bad of [0,-1,1.2,'7',null])await assert.rejects(readCharacterRelations('/one',undefined,signal,read,bad),/截止章/)
+ assert.equal(calls.length,2)
+})
+
 test('one node per person, both directions, current reviews and distinct observations',()=>{
  const records=[relation('a','lead','sailor','交接'),relation('b','other','lead','协作','confirmed'),relation('c','port','lead','途经'),
   relation('d','lead','lead','自身'),relation('e','sailor','lead','撤回','withdrawn'),{...relation('f','other','lead','失效'),freshness:'stale'}]
@@ -21,6 +40,44 @@ test('one node per person, both directions, current reviews and distinct observa
  assert.deepEqual(Object.fromEntries(relationFields('林澈',graph[0])),{对象:'阿远',关系:'师徒',本人的态度:'信任',来源:'已审查'})
  assert.deepEqual(Object.fromEntries(relationFields('林澈',graph[1])),{对象:'许舟',关系:'协作',方向:'许舟 → 林澈',关系说明:'协作的记录',来源:'已确认'})
 })
+test('reviewed bonds arriving through two reads count once; two owners and every cited observation stay separate',()=>{
+ const bond=(id,target,attitude)=>({id,module:'core@2.relation',freshness:'current',entries:[
+  {key:'bond',facet:'bond',target_id:target,structured:{target,kind:'同门',attitude}}]})
+ const own=bond('lead','sailor','信任'),other=bond('sailor','lead','疑虑')
+ const stamp={book_id:'same',data_revision:'v4'}
+ const seen=(id,chapter,reverse=false)=>({...relation(id,reverse?'sailor':'lead',reverse?'lead':'sailor',chapter===9?'师生':'旧识'),
+  type:'relation',revision:chapter,evidence:[{}],display:{source:{chapter,chapter_title:'位置'+chapter,paragraph:2},source_chapters:[chapter]}})
+ const records=[seen('c',13,true),seen('a',9),seen('b',10)]
+ const page={entities,records,...stamp}
+ const directory={...stamp,rows:new Map()}
+ const view=relationNetwork(person,page,{items:[own],incomingRelations:[other]},null,[own,structuredClone(other)],directory)
+ const peer=view.direct.get('sailor')
+ assert.deepEqual(peer.notes.map(n=>n.status),['已审查','已审查','候选','候选','候选'])
+ assert.equal(view.edges.get('sailor').get('lead').notes.length,5)
+ const values=i=>Object.fromEntries(relationFields('林澈',peer,peer.notes[i]))
+ assert.equal(values(0).本人的态度,'信任')
+ assert.equal(values(1).对方的态度,'疑虑')
+ assert.deepEqual(peer.notes.slice(2).map(n=>n.proof.id),['a','b','c'])
+ assert.equal(values(2).关系,'师生')
+ assert.equal(values(4).方向,'阿远 → 林澈')
+ assert.equal(values(4).来源,'位置13 · 候选')
+ assert.deepEqual(peer.notes[4].proof,{id:'c',revision:13,citationCount:1,chapters:[13]})
+ assert.ok(!JSON.stringify(peer.notes).includes('evidence'))
+})
+
+test('a relation citation opens only for the matching live directory and edition',()=>{
+ const stamp={book_id:'one',data_revision:'now'}
+ const r={...relation('rel','lead','sailor','旧识'),type:'relation',revision:7,evidence:[{}],display:{source_chapters:[9]}}
+ const pick=(patch,anchor)=>relationNetwork(person,{entities,records:[{...r,...patch}],...stamp},null,null,[],
+  anchor&&{...stamp,...anchor,rows:new Map()}).direct.get('sailor')?.notes[0]
+ assert.equal(pick({},{}).proof.revision,7)
+ for(const change of [{book_id:'other'},{data_revision:'was'},null])assert.equal(pick({},change).proof,undefined)
+ for(const patch of [{confirmed_revision:6},{display:{source_chapters:[]}},{evidence:[]}])
+  assert.equal(pick(patch,{}).proof,undefined)
+ for(const patch of [{freshness:'stale'},{approval:'withdrawn'},{related_changed:['lead']}])
+  assert.equal(pick(patch,{}),undefined)
+})
+
 test('direct and indirect portraits reuse the character descriptions by ID',()=>{
  const people=entities.filter(e=>e.kind==='character').map(e=>({
   id:e.id,type:'entity',payload:{entity_kind:'character',name:e.name,description:e.id==='sailor'?'银色卷发':'黑色短发'}
@@ -38,10 +95,90 @@ test('explicit IDs survive homonyms and unresolved names do not create links to 
  const entries=['阿远','初夏','小林'].map((target,i)=>({key:String(i),facet:'bond',structured:{target,kind:'同伴'}}))
  entries.push({...entries[0],key:'explicit',target_id:'second'})
  const item={id:'lead',freshness:'current',module:'core@2.relation',entries}
- const {peers,characters}=relationNetwork(person,{records:[],entities:[...entities,duplicate]},{items:[item]})
+ const {peers,characters,notice}=relationNetwork(person,{records:[],entities:[...entities,duplicate]},{items:[item]})
+ assert.match(notice,/1 条已审关系涉及同名人物/)
  assert.deepEqual(new Set(peers.map(p=>p.id)),new Set(['name/初夏','second']))
  assert.equal(characters.has('name/初夏'),false)
  assert.equal(characters.get('second'),null,'a known ID without a timeline row can be read by ID')
+})
+test('a paused bond is never current, and one expired source cannot erase a separately cited bond',()=>{
+ const entries=['sailor','other'].map((target_id,i)=>({key:'link'+i,facet:'bond',target_id,
+  structured:{kind:i?'船主':'同伴',target:i?'许舟':'阿远'}}))
+ const item={id:'lead',title:'林澈',module:'core@2.relation',entries,freshness:'current'}
+ const own=patch=>relationNetwork(person,{entities},{items:[{...item,...patch}]})
+ const paused={...item,entries:[{...entries[0],suspended:'待当事人确认'},entries[1]]}
+ const view=own(paused)
+ assert.deepEqual(view.peers.map(p=>p.id),['other'])
+ assert.match(view.notice,/暂停/)
+ assert.doesNotMatch(view.notice,/阿远|当事人/)
+ const other={id:'sailor',payload:{name:'阿远'}}
+ const incoming=record=>relationNetwork(other,{entities},
+  {items:[],incomingRelations:[{...record,entries:[record.entries[0]]}]},null,[record])
+ assert.equal(incoming(paused).direct.size,0)
+ assert.equal(incoming(paused).notice,'')
+ assert.equal(incoming(paused).edges.get('lead').get('other').notes.length,1)
+ const mixed={...item,freshness:'stale',entryProof:{link0:{freshness:'stale'},link1:{freshness:'current'}}}
+ assert.deepEqual(own(mixed).peers.map(p=>p.id),['other'])
+ assert.match(own(mixed).notice,/来源已变更/)
+ assert.equal(incoming(mixed).direct.size,0)
+ const slim={...item,freshness:'stale',entries:[{...entries[0],freshness:'current'},{...entries[1],freshness:'stale'}]}
+ assert.deepEqual([...incoming(slim).direct.keys()],['lead'])
+ assert.equal(incoming(slim).edges.get('lead').has('other'),false)
+ assert.equal(own({freshness:'stale'}).direct.size,0)
+})
+test('both views open one reviewed bond by its author, version and key, never the viewer or a nearby candidate',()=>{
+ const outgoing={id:'lead',section:'people',module:'core@2.relation',title:'林澈',revision:3,freshness:'current',entries:[
+  {key:'master',facet:'bond',target_id:'sailor',structured:{target:'阿远',kind:'同伴',attitude:'信任'}}]}
+ const page={entities,records:[relation('r','lead','sailor','委托')]}
+ const own=relationNetwork(person,page,{items:[outgoing]}).direct.get('sailor')
+ const reverse=relationNetwork({id:'sailor',payload:{name:'阿远'}},page,{items:[],incomingRelations:[outgoing]}).direct.get('lead')
+ for(const peer of [own,reverse]){
+  assert.equal(peer.notes[0].main.id,'lead')
+  assert.equal(peer.notes[0].main.revision,3)
+  assert.equal(peer.notes[0].main.key,'master')
+  assert.equal(peer.notes[0].proof,undefined)
+  assert.equal(peer.notes[1].main,undefined)
+  assert.equal('evidence' in peer.notes[0].main,false)
+ }
+ assert.deepEqual(own.notes[0].main,reverse.notes[0].main)
+ assert.equal(Object.fromEntries(relationFields('阿远',reverse)).对方的态度,'信任')
+})
+
+test('a withheld reviewed bond is not an empty dossier or a hint on a possible recipient',()=>{
+ const entry={key:'same',facet:'bond',target_ambiguous:true,structured:{target:'阿远',kind:'师徒'}}
+ const item={id:'lead',module:'core@2.relation',freshness:'current',entries:[entry]}
+ const own=patch=>relationNetwork(person,{entities},{items:[{...item,...patch}]})
+ assert.equal(own().peers.length,0)
+ assert.match(own().notice,/1 条已审关系涉及同名人物/)
+ assert.doesNotMatch(own().notice,/阿远|师徒/)
+ assert.match(own({freshness:'stale'}).notice,/来源已变更/)
+ assert.equal(own({entries:[]}).notice,'')
+ assert.equal(own({entries:[{...entry,target_id:'sailor'}]}).notice,'')
+ const other={id:'sailor',payload:{name:'阿远'}}
+ const recipient=relationNetwork(other,{entities},{items:[],incomingRelations:[item]},null,[item])
+ assert.equal(recipient.notice,'')
+ assert.equal(recipient.peers.length,0)
+})
+test('late dossiers, timelines and indirect bonds cannot restore links from a different Main revision',()=>{
+ const stamp={book_id:'book',data_revision:'same'}
+ const before={stamp:{...stamp,outline_revision:1}},pages={stamp:{...stamp,outline_revision:2}}
+ const item={id:'lead',module:'core@2.relation',freshness:'current',
+  entries:[{key:'first',facet:'bond',structured:{target:'阿远',kind:'同窗'}}]}
+ const dossier={person,pages,registered:{items:[item]}}
+ const timeline={pages,value:{...stamp,entities,records:[]}}
+ const item2={...item,id:'sailor',entries:[{key:'second',facet:'bond',structured:{target:'许舟',kind:'师徒'}}]}
+ const archive={pages,value:{book_id:'book',items:[item2]}}
+ const waiting=relationView(pages,{...dossier,pages:before},timeline,archive)
+ assert.equal(waiting.loading,true)
+ assert.equal(waiting.peers.length,0)
+ const stale=relationView(pages,dossier,timeline,{...archive,pages:before})
+ assert.deepEqual(stale.peers.map(p=>p.id),['sailor'])
+ assert.equal(stale.edges.get('sailor').has('other'),false)
+ const late=relationView(pages,{person,pages},{pages:before,value:{...timeline.value,records:[relation('a','lead','other','同窗')]}})
+ assert.equal(late.peers.length,0)
+ const current=relationView(pages,dossier,timeline,archive)
+ assert.equal(current.loading,false)
+ assert.equal(current.edges.get('sailor').has('other'),true)
 })
 test('relation reads are book and participant scoped, follow every page, and reject mixed revisions',async()=>{
  const calls=[],signal=new AbortController().signal

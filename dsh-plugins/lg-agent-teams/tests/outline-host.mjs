@@ -7,7 +7,7 @@ import * as outline from '../../lg-storydata/index.js'
 import * as teams from '../index.js'
 import * as presets from '../presets/index.js'
 
-const {LlmAdapter,createUserMessage}=await native('dsh-llm')
+const {LlmAdapter,LlmError,createUserMessage}=await native('dsh-llm')
 const {mountAgentLoopTestDependencies}=await native('dsh-agent-loop-testkit')
 const {default:AgentLoop}=await native('dsh-agent-loop')
 const {default:Subagents}=await native('dsh-subagent')
@@ -15,7 +15,7 @@ const spawn=await native('dsh-subagent-spawn-in-process')
 
 // Fixed dispatch for a reproducible host experiment. The two callbacks see only
 // their own task's delivered source, old dossier or review diff, and validation feedback.
-export async function runOutlineCase({path,state,ids,brief,propose,review,scan,attemptForbidden=false,outline_target,rounds=1,sync,commit=true,replay=false}) {
+export async function runOutlineCase({path,state,ids,brief,propose,review,scan,attemptForbidden=false,outline_target,lookup,rounds=1,sync,commit=true,previewFirst=false,replay=false,requestLimit=24*rounds,accountFixture=false}) {
   const ctx=new Context(), events=[],requests=[],steps=new Map()
   let handle,sequence=0
   try {
@@ -44,7 +44,7 @@ export async function runOutlineCase({path,state,ids,brief,propose,review,scan,a
     await ctx.agentPresets.register({id:'standard',name:'Standard',plugins:[]})
     await ctx.plugin(Subagents)
     await ctx.plugin(spawn,{providerName:'spawn'})
-    await ctx.plugin(teams,{stateDirectory:state,budgetId:'outline-case',budgetMode:'limited',requestLimit:24*rounds,methods:true,activation:'preset'})
+    await ctx.plugin(teams,{stateDirectory:state,budgetId:'outline-case',budgetMode:'limited',requestLimit,methods:true,activation:'preset'})
     await ctx.plugin(presets)
     ctx.on('tools/result',(exec,result)=>events.push({session:exec.agent?.id,name:exec.name,error:result.isError,value:result.value,content:result.isError?result.content:undefined}))
     const main='outline-test-main'
@@ -57,7 +57,7 @@ export async function runOutlineCase({path,state,ids,brief,propose,review,scan,a
         if(sync){
           assert.equal(options.tools.length,1)
           const data=JSON.parse(options.messages[0].content[0].text)
-          const answer=await sync(options.purpose,data,task,step)
+          const answer=await sync(options.purpose,data,task,step,options.tools[0].parameters)
           return answer?[options.tools[0].name,answer]:null
         }
         if(!step) return ['lg_team_context',{}]
@@ -78,9 +78,11 @@ export async function runOutlineCase({path,state,ids,brief,propose,review,scan,a
         return ['lg_outline_propose',await propose(input,priors,events.findLast(e=>e.session===session && e.error)?.content)]
       }
       const tasks=orderedTasks()
-      const source_id=last(main,'lg_team_prepare')?.source_id
+      const source_id=last(main,lookup?'lg_team_outline_find':'lg_team_prepare')?.source_id
+      if(!step&&lookup)return ['lg_team_outline_find',lookup]
       if (!step) return ['lg_team_prepare',{chapters:[1],through_chapter:1,brief,outline_target}]
-      if(sync)return step===1||replay&&step===2?['lg_team_outline_sync',{source_id,operation:'case',commit_approved:commit}]:null
+      if(sync)return step===1||(replay||previewFirst)&&step===2?
+        ['lg_team_outline_sync',{source_id,operation:'case',commit_approved:commit&&(!previewFirst||step!==1)}]:null
       if (!tasks.length) return ['lg_team_delegate',{role:'analysis',source_id,objective:brief,operation:'propose',outline_action:'propose',inputs:[]}]
       const [proposal,decision]=tasks.slice(Math.floor((tasks.length-1)/2)*2)
       if (proposal.status!=='completed' || (decision && decision.status!=='completed')) throw Error('成员中断 '+JSON.stringify(tasks.map(t=>[t.status,t.error])))
@@ -104,6 +106,21 @@ export async function runOutlineCase({path,state,ids,brief,propose,review,scan,a
           if(reviewTool)assert.deepEqual(reviewTool.parameters.required,['items','coverage'])
         }
         const result=await next(options.sessionId,options).catch(error=>{harnessErrors.push(error.message);throw error})
+        if(result?.[1]==='malformed-response')throw new LlmError('test malformed tool arguments','MALFORMED_RESPONSE')
+        if(result?.[1]==='malformed-block'){
+          // Messages ends the block and reports usage before checking the JSON.
+          const [name]=result,id='call-'+(++sequence),args='{"r1_decision":'
+          yield {type:'block-start',index:0,blockType:'tool-call'}
+          yield {type:'tool-call-delta',index:0,id,name,argumentsDelta:''}
+          yield {type:'tool-call-delta',index:0,id,argumentsDelta:args}
+          yield {type:'block-end',index:0,block:{type:'tool-call',id,name,arguments:args}}
+          yield {type:'usage',usage:{inputTokens:24,outputTokens:5,totalTokens:29}}
+          throw new LlmError('test invalid JSON after block end','MALFORMED_RESPONSE')
+        }
+        if(result?.[1]==='max-tokens'){
+          yield {type:'finish',reason:{kind:'max-tokens'}}
+          return
+        }
         if(result&&result[1]!==null){
           const [name,args]=result,id='call-'+(++sequence),argumentsText=JSON.stringify(args)
           yield {type:'block-start',index:0,blockType:'tool-call'}
@@ -118,8 +135,10 @@ export async function runOutlineCase({path,state,ids,brief,propose,review,scan,a
         }
       }
     }
-    ctx.llm.registerAdapter(['outline-case'],new CaseAdapter())
-    handle=await ctx.agents.create({sessionId:main,meta:{cwd:path,agentPreset:'lg'},agentOptions:{provider:'outline-case',model:'case',reasoningEffort:'off'},
+    // A local adapter, including for the account-specific wire format. No provider plugin is mounted.
+    const provider=accountFixture?'deepseek-account':'outline-case'
+    ctx.llm.registerAdapter([provider],new CaseAdapter())
+    handle=await ctx.agents.create({sessionId:main,meta:{cwd:path,agentPreset:'lg'},agentOptions:{provider,model:'case',reasoningEffort:'off'},
       setup:async agentCtx=>{await ctx.agentPresets.mount(agentCtx,'lg')}})
     handle.agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text:brief}]}))
     await handle.agent.whenIdle()
@@ -127,6 +146,9 @@ export async function runOutlineCase({path,state,ids,brief,propose,review,scan,a
     await handle.agent.whenIdle()
     const tasks=orderedTasks()
     assert.deepEqual(harnessErrors,[],JSON.stringify({harnessErrors,events:events.map(e=>[e.name,e.content]),requests:requests.length}))
+    if(lookup)return {tasks,requests,errors:events.filter(e=>e.error),main:ctx.literaryOutline.main(path),
+      reply:handle.agent.session.snapshotEvents().findLast(e=>e.type==='assistant/message')?.data.message.content.filter(c=>c.type==='text').map(c=>c.text).join(''),
+      lookup:last(main,'lg_team_outline_find'),receipts:events.filter(e=>e.name==='lg_team_outline_sync'&&!e.error).map(e=>e.value)}
     assert.equal(tasks.length,2*rounds+(sync?1:0),JSON.stringify({tasks:tasks.map(t=>[t.status,t.error]),errors:events.filter(e=>e.error)}))
     const interrupted=sync&&last(main,'lg_team_outline_sync')?.status==='interrupted'
     if(interrupted)assert.equal(tasks.at(-1).status,'failed')

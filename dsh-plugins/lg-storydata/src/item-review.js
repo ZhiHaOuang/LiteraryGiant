@@ -1,3 +1,4 @@
+import {beliefTopicIssue} from './registration.js'
 import {resolveItems} from './item-changes.js'
 import {revision} from './storage.js'
 import {fingerprint} from './contracts.js'
@@ -23,15 +24,18 @@ function memberDiff(previous,current){
 
 // A ref is scoped to one immutable, post-validation proposal. No-op updates
 // have already been removed. Older whole-module batches keep their old API.
-export function reviewUnits({changes},diff){
+export function reviewUnits({changes},diff,{pending=false}={}){
   if(!changes.some(item=>item.operations))return []
   const units=[]
   for(const [index,{id,module,operations,entries}] of changes.entries()){
     const add=fields=>units.push({ref:'r'+(units.length+1),id,module,...fields})
     if(!operations)add({op:'module'})
-    else for(const {op,key,sources,review_group} of operations)
-      add({op,key,sources,...review_group&&{review_group},
-        ...diff&&{members:memberDiff(diff[index].before?.entries.find(e=>e.key===key),entries.find(e=>e.key===key))}})
+    else for(const {op,key,sources,review_group} of operations){
+      const entry=diff&&entries.find(e=>e.key===key)
+      const issue=pending&&op==='create'&&module==='core@2.state'&&entry?.facet==='knowledge'&&beliefTopicIssue(entry.structured)
+      add({op,key,sources,...review_group&&{review_group},...issue&&{topic_issue:issue},
+        ...diff&&{members:memberDiff(diff[index].before?.entries.find(e=>e.key===key),entry)}})
+    }
   }
   return units
 }

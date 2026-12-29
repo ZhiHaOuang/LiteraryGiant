@@ -30,6 +30,13 @@ test('every StoryData facet, term and field has a distinct reachable pixel drawi
 const record=(type,payload,overrides={})=>({id:'test:stable',type,payload,title:'旧门',summary:'旧门仍未打开。',links:[],
  approval:'candidate',freshness:'current',display:{source:{chapter:3}},...overrides})
 
+test('a chapter-limited link to a belief keeps its stance and source, without the editorial topic code',()=>{
+ const item=record('knowledge',{holder:'lin',topic:'father:alive',proposition:'他已去世',stance:'believes',acquired_by:'told'})
+ const keys=limited=>materialSections(item,false,limited).flatMap(s=>s.fields??[])
+ assert.deepEqual(keys(true),['holder','proposition','stance','acquired_by'])
+ assert.deepEqual(keys(false),Object.keys(item.payload))
+})
+
 test('all populated material fields have exactly one reading location, with no empty detail tabs',()=>{
  for(const type of ['world_rule','scene','entity','event','thread','analysis','plan','requirement','revelation']){
   const payload=Object.fromEntries(catalog[type].fields.map(key=>[key,'实例']))
@@ -52,6 +59,16 @@ test('cards use typed fields and the shared vocabulary; a plan or a prose mentio
  assert.ok(paid.tags.some(t=>t.label==='正文回收'))
  assert.deepEqual(materialCard({...input,title:'改名',revision:'new'},'plot').icon,view.icon)
  assert.equal(materialCard(input,'world'),null)
+})
+
+test('world cards describe evidence rather than inferring whether the reader knows',()=>{
+ const label=(...kinds)=>materialCard(record('world_rule',{statement:'合成规则。'},{
+  display:{reader_visibility:{state:'revealed',revelations:kinds.map(presentation=>({presentation}))}}
+ }),'world').visibility
+ assert.equal(label(),'未关联揭示记录')
+ assert.equal(label('hint'),'暗示')
+ assert.equal(label('statement','statement','correction'),'人物陈述、纠正')
+ assert.equal(label('reveal','narration'),'揭晓、旁白')
 })
 
 test('situational labels follow evidence and missing disclosure stays unresolved',()=>{

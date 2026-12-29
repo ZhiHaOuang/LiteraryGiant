@@ -9,7 +9,7 @@ import planningAvatar from '../../lg-dashboard/src/assets/display/planning-avata
 import writingAvatar from '../../lg-dashboard/src/assets/display/writing-avatar.png'
 const avatars={coordinator:mainAvatar,analysis:analysisAvatar,planning:planningAvatar,writing:writingAvatar}
 const roles=Object.keys(avatars)
-const phases={waiting:'等待模型首个输出',receiving:'模型正在生成',compare:'Main 正在比较候选方向',organize:'Main 正在整理情节安排',correcting:'Main 正在修正本批章卡格式，尚未保存',review:'Main 正在对照作者答复核对章卡'}
+const phases={waiting:'等待模型首个输出',receiving:'模型正在生成',compare:'Main 正在比较候选方向',organize:'Main 正在整理情节安排',correcting:'Main 正在修正本批章卡格式，尚未保存',selection:'Main 正在从章卡提取情节梗概',review:'Main 正在对照作者答复核对章卡'}
 function citationLine(check){
  const refs=check.locations??(check.chapter?[check]:[])
  const labels=refs.map(e=>'第 '+e.chapter+' 章第 '+e.paragraph+' 段').join('、')
@@ -19,6 +19,8 @@ function citationLine(check){
 }
 function WorkItem({entry,stale,steps}){
  const {role,task,from,number,at,reports,material}=entry
+ const questions=!stale&&entry.review?.readingQuestions
+ const notes=!stale&&entry.review?.reportNotes
  const status=stale&&entry.active?'unknown':task?.delivery?.status??task?.status
  return <li data-task-id={task?.id}>
   <img src={avatars[role]??avatars.coordinator} alt=""/>
@@ -55,9 +57,17 @@ function WorkItem({entry,stale,steps}){
      {entry.comparison.findings.map((item,i)=><p key={i}>{anchorLabel(item)} · {item.expected} · {driftLabel(item)}</p>)}
    </details>}
    {entry.review&&<details>
-     <summary>Main 复核 · 第 {entry.review.chapter} 章与作者选择</summary>
+     <summary>Main 复核 · 第 {entry.review.chapter} 章与作者选择{questions?.length>0&&' · 待核 '+questions.length+' 项'}{notes?.length>0&&' · 交接提示 '+notes.length+' 项'}</summary>
      <p>候选章卡原句 · {entry.review.passage}</p>
      <p>Main 说明 · {entry.review.check}</p>
+     {questions&&questions.map((q,i)=><details key={i}>
+       <summary>第 {q.earlier} → {q.chapter} 章 · Agent 待核意见</summary>
+       <p>第 {q.earlier} 章{q.paragraph?'原文第 '+q.paragraph+' 段':'卡'}「{q.prior}」<br/>第 {q.chapter} 章卡「{q.passage}」</p>
+     </details>)}
+     {notes?.length>0&&<>
+       <p>工作板 v{entry.revision} · 消息传递或交接过程待核</p>
+       {notes.map((n,i)=><p key={i}>第 {n.earlier} 章{n.paragraph?`原文第 ${n.paragraph} 段`:'卡'}「{n.prior}」<br/>第 {n.chapter} 章卡「{n.passage}」</p>)}
+     </>}
    </details>}
   </div>
  </li>
@@ -101,7 +111,7 @@ export function Relay({planPainted,members,request,brief=[],modelPhase,progress,
   {latest&&<div className="lgc-route-map" aria-label="当前协作线路"><svg viewBox="0 0 320 26" preserveAspectRatio="none" aria-hidden="true"><defs><marker id={arrowId} viewBox="0 0 6 6" refX="5" refY="3" markerWidth="7" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M 0 0 L 6 3 L 0 6" fill="currentColor"/></marker></defs>{fromRoles.map((role,i)=><path key={role} d={role===latest.role?`M ${x(role)-10} 2 C ${x(role)-25} 30, ${x(role)+25} 30, ${x(role)+10} 2`:`M ${x(role)} 2 V ${12+i*6} H ${x(latest.role)} V 2`} fill="none" stroke="currentColor" strokeWidth="1.6" vectorEffect="non-scaling-stroke" strokeLinejoin="round" markerEnd={'url(#'+arrowId+')'}/>)}</svg></div>}
   {report?.outcome?.drafted>0&&<div className="lgc-staging" role="status"><span>{progress.waiting?'拟卡暂停':'拟卡进度'}</span><span>{report.outcome.drafted}{report.outcome.expectedCards?'/'+report.outcome.expectedCards:''} 暂拟</span></div>}
   <div className="lgc-relay-scroll" aria-live="polite" aria-relevant="additions text">
-   {progress.status==='running'&&modelPhase&&!latest&&<p className="lgc-model-phase">{phases[modelPhase]??phases.receiving}</p>}
+    {progress.status==='running'&&modelPhase&&!latest&&!progress.active?.preparingChoice&&<p className="lgc-model-phase">{phases[modelPhase]??phases.receiving}</p>}
    {showIntake&&brief.length>0&&<div className="lgc-intake"><small>作者要求 · 等待 Main 拆分</small><ul>{brief.map(item=><li key={item}>{item.replace('｜',' · ')}</li>)}</ul></div>}
    <ol ref={stepsList} data-report-key={report?.key} className="lgc-steps" aria-label="本轮工作步骤">
     {steps.map((step,i)=>{
@@ -114,7 +124,7 @@ export function Relay({planPainted,members,request,brief=[],modelPhase,progress,
     })}
    </ol>
    <ol className="lgc-work-log" aria-label="工作与交接">
-    {log.map(entry=><WorkItem key={entry.key} entry={entry} stale={stale} steps={steps}/>)}
+    {log.map(entry=><WorkItem key={entry.key} entry={entry} stale={stale} steps={report?.steps??steps}/>)}
     {!log.length&&!steps.length&&!(showIntake&&brief.length)&&<li className="lgc-empty">{running?<div>等待 Main 提交工作步骤{request&&<small>已收到 · {request}</small>}</div>:'暂无工作记录'}</li>}
    </ol>
   </div>

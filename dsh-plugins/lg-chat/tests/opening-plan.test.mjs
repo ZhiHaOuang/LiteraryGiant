@@ -13,6 +13,10 @@ function provider(chunks,{off=true}={}){
    return {config:{...config,...controls},async *stream(req){requests.push(req);yield* chunks}}
  }}
 }
+test('a chapter number followed by a name or verb is not a request for cards',()=>{
+ for(const text of ['请梳理截至第10章卡尔对安娜的认知变化并更新人物档案','整理第十章卡拉的经历','第 2 章卡住了，帮我找下原因','帮我核对这章卡车的去向','上一章卡西的目标是什么？'])assert.equal(chapterPlanInput([author(text)]),null,text)
+ for(const text of ['给第10章写章卡','重写第10章卡','调整第十章卡的最后一个场景','把第2章卡改成倒叙','给卡拉写章节卡','写出第10章卡尔的章卡','整理章卡并写明转折'])assert.equal(chapterPlanInput([author(text)]),text,text)
+})
 test('only direct chapter planning or relevant panel replies get an opening request',()=>{
  for(const text of ['请帮我规划成两个情节，每章一个转折。','【作者答复 ch3】\n信件公开\n决定：暂不公开。第 3 章怎样试探？','Outline the next two chapters.'])assert.equal(chapterPlanInput([author(text)]),text)
  for(const text of ['你好','请评估第3章已有规划','请不要改章卡','查看第3章的规划','先不要改第3章章卡','解释“帮我规划成四章”的意思','a'.repeat(4001)])assert.equal(chapterPlanInput([author(text)]),null)
@@ -122,13 +126,13 @@ test('substantive prose alone cannot mark a step complete; Main files its own re
 })
 test('isolated work cannot forward an unrelated tool and the desktop accounts for both calls on a prose handoff',async()=>{
  const request={...options,tools:[{name:tool.name,parameters:{properties:{completedTitle:{enum:['审读']}}}}]}
- const final=[{type:'block-end',block:{type:'tool-call',name:tool.name}},{type:'usage',usage:{inputTokens:15,outputTokens:5,totalTokens:20}},{type:'finish',reason:{kind:'tool-calls'}}]
+ const final=[{type:'block-end',block:{type:'tool-call',name:tool.name}},{type:'usage',usage:{inputTokens:15,cacheWriteTokens:2,outputTokens:5,totalTokens:22}},{type:'finish',reason:{kind:'tool-calls'}}]
  const llm={
-  async *stream(){yield {type:'block-end',block:{type:'text',text:'潮退时可以上岸。'}};yield {type:'usage',usage:{inputTokens:100,outputTokens:30,totalTokens:130}};yield {type:'finish',reason:{kind:'stop'}}},
+  async *stream(){yield {type:'block-end',block:{type:'text',text:'潮退时可以上岸。'}};yield {type:'usage',usage:{inputTokens:100,cacheReadTokens:9,outputTokens:30,totalTokens:139}};yield {type:'finish',reason:{kind:'stop'}}},
   async prepareCall(config){return {config,stream:async function*(){yield* final}}}
  }
  const out=await Array.fromAsync(executeDiscussionStep(llm,request,()=>{}))
- assert.deepEqual(out.find(c=>c.type==='usage').usage,{inputTokens:115,outputTokens:35,totalTokens:150})
+ assert.deepEqual(out.find(c=>c.type==='usage').usage,{inputTokens:115,cacheReadTokens:9,cacheWriteTokens:2,outputTokens:35,totalTokens:161})
  const invalid={async *stream(){yield {type:'block-end',block:{type:'tool-call',name:'lg_chat_update'}};yield {type:'finish',reason:{kind:'tool-calls'}}}}
  const rejected=await Array.fromAsync(executeDiscussionStep(invalid,request,()=>{}))
  assert.equal(rejected.at(-1).reason.kind,'error');assert.ok(!rejected.some(c=>c.type==='block-end'))
@@ -164,4 +168,98 @@ test('the genuine opening call, agent plan and member all see the contracted ran
   assert.equal(plan.summary,'核对第23—24章旧约')
   assert.deepEqual(plan.titles,['查第23—24章的原承诺','写入第31—39章章卡'])
   assert.deepEqual(plan.contract,args.contract)
+})
+
+test('Main sees only this assignment’s reading window in the verification schema',async()=>{
+ const llm=provider([])
+ const request=recent=>openingPlan(llm,options,'请规划后续',tool,()=>{},false,{prepared:{after:26,recent,missing:[26]}})
+ await request([21,25])
+ await request([13,17])
+ await request([])
+ const schema=llm.requests.map(r=>r.tools[0].parameters.properties.contract.properties.checks.description)
+ assert.match(schema[0],/第 21、25 章/u)
+ assert.doesNotMatch(schema[0],/13|17|26/)
+ assert.match(schema[1],/第 13、17 章/u)
+ assert.doesNotMatch(schema[1],/21|25/)
+ assert.doesNotMatch(schema[2],/21|25|13|17/)
+})
+
+test('a rejected Main plan reports the failed rule without echoing arguments or losing provider usage',async()=>{
+ const valid={titles:['查证航线','依次拟卡'],summary:'先查证再拟卡',delivery:'chapter_plan'}
+ const contract={optionCount:2,checks:[],stepKinds:['evidence','cards']}
+ const bill={type:'usage',usage:{inputTokens:123,outputTokens:71}}
+ for(const [delta,match]of [
+   [{titles:['重复','重复']},/重复/],[{summary:'超'.repeat(241)},/240/],[{delivery:'private-value'},/交付/],
+   [{contract:{...contract,stepKinds:['evidence']}},/数量不一致/],
+   [{contract:{...contract,stepKinds:['cards','choice']}},/最后一步/],
+   [{contract:{...contract,checks:['private-value'.repeat(12)]}},/核实问题/],
+   [{contract:{...contract,optionCount:5}},/候选数量/],
+   [{contract:{...contract,cardRange:{from:5,to:3}}},/起止范围/]
+ ]){
+   const reply={type:'block-end',block:{type:'tool-call',id:'id',name:tool.name,arguments:JSON.stringify({...valid,contract,...delta})}}
+   const llm=provider([reply,bill,{type:'finish',reason:{kind:'tool-calls'}}])
+   const hints=[]
+   const out=await openingPlan(llm,options,'请规划第 5 章',tool,()=>{},false,{},m=>hints.push(m))
+   assert.equal(out.at(-1).reason.failure.code,'INVALID_CHAPTER_PLAN')
+   assert.match(hints[0],match)
+   assert.deepEqual(out.slice(0,-1),[bill])
+   assert.doesNotMatch(JSON.stringify(out),/private-value/)
+ }
+ const errors=[]
+ const failure={type:'finish',reason:{kind:'error',failure:{code:'INVALID_CHAPTER_PLAN',message:'private-value'}}}
+ await openingPlan(provider([failure]),options,'计划',tool,()=>{},false,{},m=>errors.push(m))
+ assert.deepEqual(errors,[])
+})
+
+test('a selected long plan is presented once, with its original checks and a bounded reason to repair a rejected format',async()=>{
+ const answer=['选用方案《北上》','前提：夜里停船','第11—16章 寻找船只','第17—29章 设法靠岸','取舍：暴露行踪'].join('\n')
+ const original='【作者答复 route】\n雇佣还是收买旧部？\n决定：'+answer
+ const selection={id:'author-plan',title:'北上',premise:'夜里停船',beats:['第11—16章 寻找船只','第17—29章 设法靠岸'],tradeoffs:['暴露行踪']}
+ const checks=['第7章守卫的说法','第8章渡口何时关闭']
+ const retry={prepared:{after:10,selection,recent:[7,8],missing:[9,10]},resume:{authored:true,question:'雇佣还是收买旧部？',optionId:selection.id,answer,assignment:{checks,brief:'安排下一段海路'}},optionCount:1}
+ const long=['概括|船只','核实|旧说法','分段|上岸','拟卡|北岸','拟卡|南岸','拟卡|水中','拟卡|港口','拟卡|private-output','交稿'].join('\n')
+ const flow=text=>[{type:'block-end',block:{type:'text',text}},{type:'usage',usage:{inputTokens:423,outputTokens:156}},{type:'finish',reason:{kind:'stop'}}]
+ const llm=provider(flow(long)),hints=[]
+ const res=await openingPlan(llm,options,original,tool,()=>{},false,retry,s=>hints.push(s))
+ assert.equal(res.at(-1).reason.failure.code,'INVALID_CHAPTER_PLAN')
+ assert.match(hints[0],/过多|超过|多次/)
+ assert.doesNotMatch(JSON.stringify(res),/private-output/)
+ assert.equal(res[0].usage.outputTokens,156)
+ const prompt=llm.requests[0]
+ assert.equal(JSON.stringify(prompt.messages).match(/夜里停船/g)?.length,1)
+ assert.ok(prompt.messages[0].content[0].text.includes(answer))
+ assert.doesNotMatch(JSON.stringify(prompt.messages),/收买旧部/)
+ assert.match(JSON.stringify(prompt.messages),/安排下一段海路/)
+ assert.match(prompt.system,/2 段/)
+ assert.doesNotMatch(prompt.system,/首报明确指出起点缺章/)
+ for(const [claim,match] of [['起点第11章缺章',/缺章/],['11—16缺正文',/缺章/],['解决三段章界的衔接',/段数/]]){
+   const invalid=provider(flow('概括|北上\n核实|核实渡口\n分段|'+claim+'\n拟卡|拟第11—29章卡\n交稿'))
+   const issues=[]
+   const stopped=await openingPlan(invalid,options,original,tool,()=>{},false,retry,i=>issues.push(i))
+   assert.match(issues[0],match)
+   assert.equal(stopped.at(-1).reason.failure.code,'INVALID_CHAPTER_PLAN')
+ }
+
+ const more=provider(flow(long))
+ await openingPlan(more,options,original+'\n保留其他要求',tool,()=>{},false,retry)
+ assert.match(JSON.stringify(more.requests[0].messages),/保留其他要求/)
+ const ok=provider(flow('概括|北上\n核实|检查渡口和守卫\n分段|找船和靠岸\n拟卡|写第11—29章卡\n交稿'))
+ const result=await openingPlan(ok,options,original,tool,()=>{},false,{...retry,retryIssue:hints[0]})
+ assert.ok(ok.requests[0].system.includes(hints[0]))
+ assert.match(ok.requests[0].system,/各一行|各写一行|仅一行/)
+ const parsed=JSON.parse(result.find(c=>c.type==='block-end').block.arguments)
+ assert.deepEqual(parsed.contract.checks,checks)
+ assert.deepEqual(parsed.contract.cardRange,{from:11,to:29})
+ for(const sep of ['：',':','｜']){
+   const reply=provider(flow(['概括'+sep+'北上','核实'+sep+'核查渡口','分段'+sep+'找船再靠岸','拟卡'+sep+'交第11—29章卡','交稿'].join('\n')))
+   const result=await openingPlan(reply,options,original,tool,()=>{},false,retry)
+   assert.equal(result.at(-1).reason.kind,'tool-calls')
+ }
+ for(const text of ['概括：北上\n分段：分清船和岸\n核实：查证\n拟卡：拟第11—29章\n交稿','概括：任务\n分段：安排\n拟卡：只交卡\n执行：拒绝\n交稿']){
+   const raw=await openingPlan(provider(flow(text)),options,original,tool,()=>{},false,retry)
+   assert.equal(raw.at(-1).reason.failure.code,'INVALID_CHAPTER_PLAN')
+ }
+ const short=provider(flow('概括|北上\n分段|船只\n拟卡|拟卡\n交稿'))
+ await openingPlan(short,options,'同意，继续。',tool,()=>{},false,retry)
+ assert.ok(JSON.stringify(short.requests[0].messages).includes('夜里停船'))
 })

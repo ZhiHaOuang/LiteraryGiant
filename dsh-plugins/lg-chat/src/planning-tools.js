@@ -9,11 +9,16 @@ export function scopedTools({toolHistory,...options},tools){
 export function allowPlanningCall(work,request){
   work.allowed=new Set(request.tools.map(t=>t.name))
   work.phaseKeys=null
-  if(work.allowed.size!==1||!work.allowed.has('lg_chat_update'))return true
-  const keys=Object.keys(request.tools[0].parameters.properties)
-  work.phaseKeys=keys
-  const cursor=JSON.stringify([request.purpose,keys,work.staged?.rows.length,work.edit?.numbers,
-    work.review?.id,work.pending?.id])
+  if(work.allowed.size===1&&work.allowed.has('lg_chat_update')){
+    work.phaseKeys=Object.keys(request.tools[0].parameters.properties)
+  }else if(!work.candidate)return true
+  // Mixed-delivery requests can offer several tools. Rotating between read
+  // and update, retrying a rejected call, or issuing another id for an
+  // identical pending draft must not replenish the allowance.
+  const proof=work.pending?.proof
+  const cursor=JSON.stringify([request.purpose,work.phaseKeys,work.candidate?.task_id,
+    work.staged?.rows.length,work.edit?.numbers,work.outline?.length,work.review?.id,
+    !!work.pending,proof?.coverage?.length??0,proof?.answers?.length??0])
   const count=work.attempt?.cursor===cursor?work.attempt.count+1:1
   work.attempt={cursor,count}
   if(count>(work.review?2:3))return false

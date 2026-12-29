@@ -27,13 +27,40 @@ function validateChecks(checks,source){
   }
 }
 
+// Keep the original ID, order and text of the first copy. Use the exact same
+// independence test for metrics, the author gate and every further attempt.
+function independent(alternatives){
+  const seen=new Set()
+  return alternatives.filter(a=>{
+    const key=JSON.stringify([a.premise.trim(),a.beats.map(b=>b.trim())])
+    if(seen.has(key))return false
+    seen.add(key)
+    return true
+  })
+}
+
+export function missingChoice(source,artifact){
+  const {contract,previous,authorAnswer}=source.plan??{}
+  if(previous?.selected||authorAnswer||!contract?.deliverables?.some(d=>d.kind==='choice'))return
+  const alternatives=independent(artifact.alternatives)
+  if(alternatives.length<contract.optionCount)return {...artifact,alternatives}
+}
+export function choiceNote(draft,count){
+  const kept=draft.alternatives.length
+  return '已保留 '+kept+' / '+count+' 个独立方案和引文。只提交 alternatives，补 '+(count-kept)+' 个新 ID 的完整方案。不得覆盖已保留方向，只换标题或 ID 不算新方案。'
+}
+export function patchChoice(draft,patch){
+  if(!patch||Object.keys(patch).length!==1||!Array.isArray(patch.alternatives)||!patch.alternatives.length)
+    throw Error('补交方案超出本次范围。')
+  return {...draft,alternatives:[...draft.alternatives,...patch.alternatives]}
+}
+
 // A transport receipt closes the member session. It does not certify that all
 // deliverables arrived. Count independent proposals, not just different IDs.
 export function planningMetrics(source,artifact){
   const contract=source.plan?.contract
   if(!contract)return null
-  const unique=new Set(artifact.alternatives.map(a=>JSON.stringify([a.premise.trim(),a.beats.map(b=>b.trim())])))
-  const received=unique.size,expected=contract.optionCount
+  const received=independent(artifact.alternatives).length,expected=contract.optionCount
   const checks=contract.checks.length
   const checked=planningChecks(source,artifact).filter(c=>c.citations.length&&!c.missingChapter&&!c.issue).length
   const missing=source.narrative&&!source.narrative.anchorAvailable?source.narrative.after:null
@@ -94,9 +121,46 @@ export const artifactSchemas={
 }
 artifactSchemas.planning.properties.evidence={type:'array',maxItems:6*perCheck,description:'仅在 source.plan.contract.checks 非空时填写。同一题允许 1—4 处不同引文，沿用原题号。不能核实的在 open_questions 保留题号。',items:objectSchema({check:{type:'integer',minimum:1,description:'核实问题序号，从 1 开始'},chapter:{type:'integer'},...location})}
 
+// The member chooses the evidence. The host copies the exact bounded
+// paragraph from the same immutable snapshot that the member read.
+// Never replace a supplied quote, or infer an address from prose.
+export function resolvePlanningEvidence(value,source){
+  if(!Array.isArray(value?.evidence))return value
+  return {...value,evidence:value.evidence.map(e=>{
+    if(!e||typeof e!=='object'||Array.isArray(e)||Object.hasOwn(e,'quote')||
+      !Number.isSafeInteger(e.chapter)||!Number.isSafeInteger(e.paragraph)||e.paragraph<1)return e
+    const quote=source.chapters.find(c=>c.number===e.chapter)?.paragraphs[e.paragraph-1]
+    return typeof quote==='string'&&quote.length<=500?{...e,quote}:e
+  })}
+}
+
+// When only the proposal shape is rejected, retain addresses, not rejected
+// prose. Bind even a short excerpt to its exact text and assignment.
+const evidenceKey=(task,source,rows)=>hash([task.id,task.owner,task.child,task.source_id,
+  source.fingerprint,source.plan.contract.checks,rows.map(r=>[r.check,r.chapter,r.paragraph,r.quote])])
+export function retainEvidence(task,source,rows){
+  if(!Array.isArray(rows)||!rows.length||!source.fingerprint)return
+  try{validateChecks(rows,source)}catch{return}
+  const spans=rows.map(({check,chapter,paragraph,quote})=>{
+    const start=source.chapters.find(c=>c.number===chapter).paragraphs[paragraph-1].indexOf(quote)
+    return {check,chapter,paragraph,start,end:start+quote.length}
+  })
+  return {spans,key:evidenceKey(task,source,rows)}
+}
+export function restoreEvidence(task,source,value){
+  const saved=task.savedEvidence
+  if(!saved||!value||typeof value!=='object'||Array.isArray(value)||Object.hasOwn(value,'evidence'))return value
+  const rows=saved.spans.map(({check,chapter,paragraph,start,end})=>{
+    const quote=source.chapters.find(c=>c.number===chapter)?.paragraphs[paragraph-1]?.slice(start,end)
+    return {check,chapter,paragraph,quote}
+  })
+  if(evidenceKey(task,source,rows)!==saved.key)throw Error('暂存引文与当前任务或来源不符，请重新提交 evidence。')
+  return {...value,evidence:rows}
+}
+
 // Agent-scoped projections. Never mutate a global registration shared by
 // parallel members, and always validate the original frozen source at submit.
-export function planningParameters(source,count,correction){
+export function planningParameters(source,count,correction,choice){
   const params=structuredClone(artifactSchemas.planning)
   const {alternatives,evidence}=params.properties
   for(const field of ['constraints','open_questions']){
@@ -104,6 +168,10 @@ export function planningParameters(source,count,correction){
   }
   const fields=alternatives.items.properties
   for(const field of ['beats','tradeoffs'])fields[field]={...fields[field],maxItems:planningLimits[field]}
+  if(choice){
+    Object.assign(alternatives,{minItems:1,maxItems:count-choice.alternatives.length,description:choiceNote(choice,count)})
+    return objectSchema({alternatives})
+  }
   const numbers=source.chapters.map(c=>c.number)
   const checks=source.plan.contract.checks.length
   Object.assign(alternatives,{minItems:1,maxItems:count,
@@ -114,14 +182,17 @@ export function planningParameters(source,count,correction){
     fields.check.maximum=checks
     fields.chapter.enum=numbers
     fields.paragraph.minimum=1
-    fields.quote.maxLength=500
-    evidence.description='只引用 source.chapters 中第 '+numbers.join('、')+' 章的原句，每题最多 '+perCheck+' 处。问章首、章末就引用该章最前或最后约五分之一的段落（至多六段），覆盖所问人物、行动和条件，不能只看同章或人名。历史记录、缺章和旧规划只能作为线索，无法核实的题列入 open_questions。'
+    evidence.items.required=evidence.items.required.filter(field=>field!=='quote')
+    if(numbers.length&&source.chapters.some(c=>c.paragraphs?.some(p=>p.length>500)))
+      fields.quote={...fields.quote,maxLength:500,description:'仅当所选段超过 500 字时，填入该段直接相关的逐字短引。'}
+    else delete fields.quote
+    evidence.description='每项只填 check、chapter、paragraph，系统取回整段，仅超长段另填原句。只引用 source.chapters 中第 '+numbers.join('、')+' 章的原句，每题最多 '+perCheck+' 处。问章首、章末就引用该章最前或最后约五分之一的段落（至多六段），覆盖所问人物、行动和条件，不能只看同章或人名。历史记录、缺章和旧规划只能作为线索，无法核实的题列入 open_questions。'
   }else evidence.description='本次没有可直接引用的正文章段或核实问题，请留空。'
   if(correction){
     const scope=correction.checks
     evidence.maxItems=numbers.length?scope.length*perCheck:0
     if(scope.length)evidence.items.properties.check.enum=scope
-    evidence.description=correctionNote(correction)+' 每题最多 '+perCheck+' 条。只引用已给正文章段。'
+    evidence.description=correctionNote(correction)+' 每题最多 '+perCheck+' 条。只选已给正文的 check、chapter、paragraph，系统取回整段，仅超长段另填原句。'
     return objectSchema({evidence})
   }
   return params

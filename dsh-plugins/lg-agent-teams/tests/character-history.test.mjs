@@ -11,12 +11,12 @@ const book={id:'island',path:'/island'},chat={read:()=>({revision:2})}
 function fixture(t,{start='林舟身负重伤，被人抬下船。',recent='瑶青记得曾被林舟救下。',index=true}={}){
   const db=new DatabaseSync(':memory:')
   t.after(()=>db.close())
-  db.exec('CREATE TABLE documents(id INTEGER PRIMARY KEY,kind TEXT,state TEXT,sequence INTEGER,active_version_id INTEGER,title TEXT);CREATE TABLE document_versions(id INTEGER,document_id INTEGER,content TEXT)')
+  db.exec("CREATE TABLE documents(id INTEGER PRIMARY KEY,kind TEXT,state TEXT,sequence INTEGER,active_version_id INTEGER,title TEXT);CREATE TABLE document_versions(id INTEGER,document_id INTEGER,content TEXT,state TEXT DEFAULT 'accepted')")
   if(index)db.exec('CREATE VIRTUAL TABLE document_fts USING fts5(content)')
   function add(n,text,state='draft'){
     const id=n+100
     db.prepare("INSERT INTO documents VALUES(?,'chapter',?,?,?,?)").run(id,state,n,id,'片段')
-    db.prepare('INSERT INTO document_versions VALUES(?,?,?)').run(id,id,text)
+    db.prepare('INSERT INTO document_versions(id,document_id,content) VALUES(?,?,?)').run(id,id,text)
     if(index)db.prepare('INSERT INTO document_fts(rowid,content) VALUES(?,?)').run(id,text)
   }
   add(1,'月光洒在渡口。')
@@ -50,7 +50,7 @@ test('FTS selects active ordinal versions, not sequence numbers, status records 
     [2,2,'injury'],[3,1,'question'],[3,2,'witness'],[3,4,'conditional']])
   assert.ok(Buffer.byteLength(JSON.stringify(s.characterHistory))<6500)
   assert.doesNotMatch(JSON.stringify(basis),/越界标记|早已康复|已经苏醒|终于获救/u)
-  db.exec("INSERT INTO document_versions VALUES(201,102,'林舟获救。'); UPDATE documents SET active_version_id=201 WHERE id=102")
+  db.exec("INSERT INTO document_versions(id,document_id,content) VALUES(201,102,'林舟获救。'); UPDATE documents SET active_version_id=201 WHERE id=102")
   assert.throws(()=>verifySource(books,s,chat),/第 2 章/u)
 })
 test('a draft-only character can trigger a targeted, version-pinned lookup, never on explicit chapter-only tasks',t=>{
@@ -61,7 +61,7 @@ test('a draft-only character can trigger a targeted, version-pinned lookup, neve
   assert.deepEqual(extra.map(h=>h.name),['林舟'])
   assert.deepEqual(planningHistory(books,{...s,continuationFingerprint:null},[],['林舟出场。']),[])
   assert.deepEqual(planningHistory(books,s,extra,[]),extra)
-  db.exec("INSERT INTO document_versions VALUES(202,102,'林舟获救。'); UPDATE documents SET active_version_id=202 WHERE id=102")
+  db.exec("INSERT INTO document_versions(id,document_id,content) VALUES(202,102,'林舟获救。'); UPDATE documents SET active_version_id=202 WHERE id=102")
   assert.throws(()=>planningHistory(books,s,extra,[]),/出场依据已变化/u)
 })
 test('recovery must be grounded, testimony is tentative and a missing index never opens all old chapters',t=>{
@@ -206,4 +206,113 @@ test('draft return statements need a real assertion, even when another sentence 
   for(const text of ['林舟获救了吗？','林舟已获救？','林舟原来假死吗？','林舟已经脱险?','林舟已获救的消息是假的。','听说林舟原来是假死。','如果林舟此前获救，谁送他回家？','林舟其实并没有获救。','有人说林舟获救了。','林舟的弟弟获救了。']){
     assert.deepEqual(check(text).map(f=>f.chapter),[8],text)
   }
+})
+
+test('an unconfirmed or negated return cannot clear an earlier injury, even with a second speaker',t=>{
+  const observed=recent=>fixture(t,{recent:recent+'。瑶青记得曾被林舟救下。'}).prepare().characterHistory
+  for(const line of [
+    '尚未证实林舟已获救','没有证据表明林舟平安归来','没人能确认林舟苏醒',
+    '并不能据此断定林舟已康复','有关林舟平安归来的说法被否认','林舟已获救这一说法尚未证实',
+    '他们盼着林舟获救','传令兵否认林舟还活着','不能排除林舟获救的可能',
+    '那天如果林舟获救了就好了','林舟获救一事仍待查证','账簿里写着林舟安然无恙',
+    '船员以为风停了。并不意味着林舟已脱险','尚无消息能证明林舟已脱险','救援队尚未找到林舟获救的证据',
+  ])assert.equal(observed(line)?.[0]?.status,'injury',line)
+  for(const line of [
+    '林舟已获救。他们不知道谁把人救了回来','昨夜林舟已经获救，今日尚未确认路线',
+    '岸上曾有传言。但林舟终于苏醒','并非全无希望。林舟已平安归来',
+    '没有人说话，林舟终于苏醒','随后林舟已被船工救出，证人尚未到场',
+  ])assert.equal(observed(line),undefined,line)
+})
+
+test('a denied fatality, conditional rescue or question must not replace an established history',t=>{
+  for(const recent of [
+    '没有证据表明林舟身亡','尚不能断言林舟已经战死','林舟死了吗？',
+    '林舟已经失踪？','不能确定林舟已经遇害','未能证实林舟身亡','林舟身亡一事仍待查证',
+  ]){
+    const h=fixture(t,{recent:recent+'。她记得曾被林舟救下。'}).prepare().characterHistory
+    assert.equal(h?.[0].status,'injury',recent)
+  }
+})
+
+test('a linked event includes its actual object and the intermediate effect, with no inferred diagnosis',t=>{
+  const before='发出巨响的不是他。拴住闸板的老索突然断开。'+('撞击声传遍了半个工棚。'.repeat(3))
+  const event='吊臂折断了通气阀，液体从裂口涌出，水幕遮住了棚里最后一盏还未熄灭的红灯。'
+  const tail='液体先沿着倒下的钢板一路流淌，再溅向维修台边的两个人，林舟和船工来不及闪避。前者捂住左臂，随后昏迷，伤势不明。'
+  const {prepare}=fixture(t,{start:before+event+tail})
+  const evidence=prepare().characterHistory[0].evidence[0]
+  assert.equal(evidence.kind,'injury')
+  assert.ok(evidence.quote.includes(event+tail))
+  assert.ok((before+event+tail).includes(evidence.quote))
+  assert.ok(evidence.quote.length<=216)
+})
+
+test('a source explicitly calling the rescue false leaves the last reliable risk in force',t=>{
+  for(const line of ['林舟获救是假的','林舟早已获救的说法是伪造的','林舟获救，后来证实是误传','林舟已经脱险一事被证实为假']){
+    const {prepare}=fixture(t,{recent:line+'。众人记得曾被林舟救下。'})
+    assert.equal(prepare().characterHistory?.[0]?.status,'injury',line)
+  }
+  for(const line of ['林舟已经获救，但通告是假的','林舟获救后指认那张照片是假的']){
+    const {prepare}=fixture(t,{recent:line+'。众人记得曾被林舟救下。'})
+    assert.equal(prepare().characterHistory,undefined,line)
+  }
+})
+
+test('a rumor in the same paragraph cannot replace the versioned event, in either order',t=>{
+  for(const recent of ['林舟身负重伤。有人说林舟阵亡。','有人说林舟阵亡。林舟身负重伤。']){
+    const {source}=fixture(t,{index:false,recent:recent+'瑶青记得曾被林舟救下。'})
+    const basis=planningBasis(source(),{evidence:[]})
+    const risk=basis.characterHistory.find(h=>h.name==='林舟')
+    assert.equal(risk.status,'injury')
+    assert.deepEqual(risk.evidence.map(e=>[e.chapter,e.paragraph,e.kind]),[[6,1,'injury'],[6,1,'reported']],recent)
+    const rows=[{number:8,note:'林舟亲自带队走上船。'}]
+    const [finding]=continuityFindings(rows,[],[],basis.characterHistory)
+    assert.equal(finding?.character,'林舟')
+    assert.ok(finding.expected.includes('林舟身负重伤'))
+  }
+})
+
+test('negated or second-hand observations do not settle a previously observed injury',t=>{
+  const risk=line=>fixture(t,{recent:line+'。瑶青记得曾被林舟救下。'}).prepare().characterHistory?.find(h=>h.name==='林舟')
+  for(const line of [
+    '船员从未亲眼看见林舟获救','没人见过林舟脱险','他没看到林舟苏醒',
+    '没有任何人亲眼目睹林舟身亡','她不曾当面见到林舟获救','没人目击林舟失踪',
+    '无一人亲眼看见林舟获救','他否认自己亲眼看到林舟苏醒','未曾见过林舟苏醒',
+    '她说自己亲眼看见林舟获救','有人说船员目睹林舟脱险','船医转述船员见到林舟苏醒',
+  ])assert.equal(risk(line)?.status,'injury',line)
+  assert.equal(risk('船员说他亲眼看见林舟身亡')?.evidence.at(-1).kind,'reported')
+  assert.equal(risk('船医亲眼看见林舟身亡')?.status,'death')
+  for(const line of [
+    '船员亲眼看见林舟获救','船医目睹林舟苏醒','他没看见船长，但他亲眼看见林舟脱险',
+    '船医在门外说话时亲眼看见林舟苏醒',
+  ])
+    assert.equal(risk(line),undefined,line)
+})
+
+test('a missing reliable report does not establish a recovery',t=>{
+  for(const line of ['始终没有可靠消息能够证实林舟获救','没有可靠证据证明林舟已经身亡','尚无可信消息能确认林舟脱险']){
+    const h=fixture(t,{recent:line+'。瑶青记得曾被林舟救下。'}).prepare().characterHistory
+    assert.equal(h?.find(x=>x.name==='林舟')?.status,'injury',line)
+  }
+})
+
+test('earlier scene FTS results retain chapter paragraphs, scene versions and the actual chapter boundary',t=>{
+  const {db,source,books}=fixture(t,{start:''})
+  db.exec(`ALTER TABLE documents ADD COLUMN parent_id INTEGER;
+    UPDATE document_versions SET content='' WHERE id=102;
+    INSERT INTO documents VALUES(400,'scene','accepted',1,401,'第一场',102),(410,'scene','draft',2,411,'第二场',102),
+      (420,'scene','draft',1,421,'无关场景',108);
+    INSERT INTO document_versions VALUES(401,400,'夜雨。','accepted'),(411,410,'林舟身负重伤。','draft'),
+      (421,420,'林舟已经康复。','draft');
+    INSERT INTO document_fts(rowid,content) VALUES(410,'林舟身负重伤。'),(420,'林舟已经康复。');`)
+  const s=source()
+  const [risk]=s.characterHistory
+  assert.equal(risk.status,'injury')
+  const first=risk.evidence[0]
+  assert.deepEqual([first.chapter,first.paragraph,first.document_id,first.version_id,first.scene,first.sceneParagraph],[2,2,410,411,2,1])
+  assert.equal(verifySource(books,s,chat),true)
+  db.exec('UPDATE documents SET sequence=0 WHERE id=410')
+  assert.throws(()=>verifySource(books,s,chat),/已变化/)
+  assert.equal(source().characterHistory[0].evidence[0].paragraph,1)
+  db.exec("UPDATE document_versions SET state='candidate' WHERE id=411")
+  assert.notEqual(source().characterHistory?.[0]?.status,'injury')
 })

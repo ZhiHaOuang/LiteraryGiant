@@ -1,10 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createStoryPages,outlineRequest,plotRequest} from '../src/story-preload.js'
+import {readMaterialOverview,createStoryPages,outlineRequest,plotRequest} from '../src/story-preload.js'
 import {observeStory} from '../src/story-watch.js'
 
 const path='/synthetic/book-a',plot=plotRequest(path),outline=outlineRequest(path)
 const world={action:'story-data',path,options:{active_only:true,type:'world_rule',sort:'recommended',limit:8,offset:0}}
+test('material totals require the requested source boundary and the same book edition',async()=>{
+ const book={book_id:'a',data_revision:'v1',chapters:[{id:12},{id:47},{id:86}]}
+ const expected={...book,coverage:{chapters:book.chapters.slice(0,2)}}
+ const read=async input=>{
+  assert.deepEqual(input,{action:'story-overview',path,options:{active_only:true,through_chapter:2}})
+  return expected
+ }
+ assert.equal(await readMaterialOverview(path,book,'2',read),expected)
+ for(const through of [null,0,'4','bad'])await assert.rejects(readMaterialOverview(path,book,through,read),/不可用/)
+ for(const change of [{book_id:'b'},{data_revision:'v2'},{coverage:{chapters:book.chapters}},{coverage:{chapters:[{id:12},{id:86}]}}])
+  await assert.rejects(readMaterialOverview(path,book,2,async()=>({...expected,...change})),/已变化/)
+})
+
 const people={...world,options:{...world.options,type:'entity',entity_kind:'character',sort:'importance'}}
 const page=data_revision=>({book_id:'a',data_revision})
 const stamp=(revision='1',outline_revision='v1')=>({...page(revision),outline_revision})
@@ -27,6 +40,24 @@ test('preloads share one in-flight operation per landing page, including the out
   assert.equal(pages.peek(request),await pages.read(request))
  }
  assert.deepEqual(calls.sort(),['main','story-data','story-data','story-time'])
+})
+
+test('reviewed plots load on demand and never consume extracted events or the environment preview',async()=>{
+ const calls=[]
+ const pages=createStoryPages(path,{
+  story:async()=>page('1'),
+  outline:async({options})=>{calls.push([options.section,options.offset]);return {items:[options.section]}}
+ })
+ await pages.prime(8)
+ assert.deepEqual(calls,[['world',0]])
+ const main=outlineRequest(path,'plot')
+ assert.equal(main.action,'main')
+ assert.equal(pages.peek(main),undefined)
+ assert.deepEqual((await pages.read(main)).items,['plot'])
+ await pages.read(outlineRequest(path,'plot',undefined,12))
+ assert.deepEqual(calls,[['world',0],['plot',0],['plot',12]])
+ assert.deepEqual(pages.peek(outline).items,['world'])
+ assert.equal(pages.peek(plot).data_revision,'1')
 })
 
 test('other books, searches, page sizes and reading ranges cannot consume a preview',async()=>{
@@ -195,4 +226,61 @@ test('the watch decodes split notifications, resynchronizes after hiding and sto
  assert.ok(streams[1].signal.aborted)
  view.dispatchEvent(new Event('visibilitychange'))
  assert.equal(streams.length,2)
+})
+
+test('an unavailable book stream allows manual reads and cancellation stops any reconnect',async()=>{
+ const view=new EventTarget(),fallback=Promise.withResolvers()
+ let tries=0
+ const stop=observeStory(path,()=>assert.fail('no version'),{view,
+  post:async()=>{tries++;return new Response(null,{status:404})},
+  unavailable:fallback.resolve})
+ try{await fallback.promise}finally{stop()}
+ view.dispatchEvent(new Event('visibilitychange'))
+ await new Promise(setImmediate)
+ assert.equal(tries,1)
+})
+
+test('leaving the book discards any remaining versions in the same chunk',async()=>{
+ const view=new EventTarget(),received=[],ready=Promise.withResolvers()
+ const post=async()=>new Response([stamp(),stamp('2')].map(x=>JSON.stringify(x)+'\n').join(''))
+ const stop=observeStory(path,value=>{
+  received.push(value)
+  stop()
+  ready.resolve()
+ },{view,post})
+ await ready.promise
+ await new Promise(setImmediate)
+ assert.deepEqual(received,[stamp()])
+})
+
+test('a long book warms one event page after the overview and shares it only with the global listing',async()=>{
+ const wait=Promise.withResolvers(),calls=[]
+ const read=async input=>{calls.push(input);return input.action==='story-overview'?wait.promise:page('1')}
+ const pages=createStoryPages(path,{story:read,outline:read})
+ const overview=pages.read({action:'story-overview',path,options:{active_only:true}})
+ const first=pages.prime(8)
+ assert.equal(calls.some(i=>i.action==='story-time'),false)
+ wait.resolve({...page('1'),capabilities:{timeline_limit:'events'}})
+ await Promise.all([overview,first])
+ assert.equal(calls.some(i=>i.action==='story-time'),false)
+ const events={...world,options:{...world.options,type:'event'}}
+ assert.equal(pages.peek(events)?.data_revision,'1')
+ assert.equal(await pages.read(events),pages.peek(events))
+ assert.equal(pages.peek({...events,options:{...events.options,participant:'x'}}),undefined)
+ assert.equal(pages.peek(plot),undefined)
+ assert.equal(calls.filter(i=>i.options.type==='event').length,1)
+ pages.clear()
+})
+
+test('closing a book during overview cannot trigger a late time or event preload',async()=>{
+ const wait=Promise.withResolvers(),requests=[]
+ const read=async input=>{requests.push(input);return input.action==='story-overview'?wait.promise:page('1')}
+ const pages=createStoryPages(path,{story:read,outline:read})
+ const overview=pages.read({action:'story-overview',path,options:{active_only:true}})
+ const primed=pages.prime(8)
+ pages.clear()
+ wait.resolve({...page('1'),capabilities:{timeline_limit:'records'}})
+ await assert.rejects(overview,{name:'AbortError'})
+ await primed
+ assert.equal(requests.some(i=>i.action==='story-time'||i.options.type==='event'),false)
 })

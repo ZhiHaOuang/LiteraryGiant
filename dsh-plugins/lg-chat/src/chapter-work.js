@@ -39,6 +39,8 @@ export function requireWriteStep(work) {
 }
 
 const quote=text=>String(text??'').replace(/([\\\x60*_[\]<>!|#])/g,'\\$1').replace(/\n/g,'\n\n')
+// Match the card's single line break in the rendered Markdown answer.
+const noteText=text=>text.split('\n').map(quote).join('  \n')
 export function renderChapterReply(snapshot, before, authorAnswer, outcome, alternatives) {
   const {revision,board}=snapshot
   const old=new Map(before.beats.flatMap(b=>b.chapters.map(c=>[c.id,c])))
@@ -64,10 +66,10 @@ export function renderChapterReply(snapshot, before, authorAnswer, outcome, alte
     const chapters=beat.chapters.filter(c=>!earlier?.chapters.some(p=>p.id===c.id)||JSON.stringify(old.get(c.id))!==JSON.stringify(c))
     if(!chapters.length&&earlier&&earlier.title===beat.title&&earlier.note===beat.note)continue
     lines.push('## '+quote(beat.title))
-    if(beat.note)lines.push(quote(beat.note))
+    if(beat.note)lines.push(noteText(beat.note))
     for(const chapter of chapters){
       lines.push('**第 '+chapter.number+' 章 · '+quote(chapter.title)+'**')
-      if(chapter.note)lines.push(quote(chapter.note))
+      if(chapter.note)lines.push(noteText(chapter.note))
     }
   }
   const chapterIds=new Set(board.beats.flatMap(b=>b.chapters.map(c=>c.id)))
@@ -86,6 +88,6 @@ export function* chapterReplyStream(text,signal) {
   yield {type:'block-start',index:0,blockType:'text'}
   yield {type:'text-delta',index:0,text}
   yield {type:'block-end',index:0,block:{type:'text',text}}
-  yield {type:'finish',reason:{kind:'stop'}}
+  yield {type:'finish',reason:{kind:'stop'},lgOrigin:'chapter-receipt'}
 }
 

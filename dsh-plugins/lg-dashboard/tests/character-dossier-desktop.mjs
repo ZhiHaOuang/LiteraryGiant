@@ -27,7 +27,7 @@ try{
  protocol.apply({token})
  const cast=[['季青','师徒','季青教林澈识别雾号。'],['江禾','同窗','江禾与林澈一起读过航海志。'],['乔安','委托','乔安托林澈保管船契。'],
   ['许舟','邻居','许舟与林澈比邻而居。'],['宋岚','协作','宋岚和林澈一起校准潮钟。'],['陈伯·守灯人','社会与职责关系','陈伯将夜班移交给林澈。'+('他交给她灯室的钥匙，请她按顺序核对航标与记录。'.repeat(14))+'两人约好清晨再见。']]
- const content='林澈现在是守灯学徒，使用蓝灯。她能凭水线辨潮位，需要站在岸边，在等待中会错过一班船。她信任摆渡的阿远。'+cast.map(row=>row[2]).join('')+'季青和阿远共同领航。季青曾向周遥（渡口）请教测绘。'
+ const content='林澈现在是守灯学徒，使用蓝灯。她能凭水线辨潮位，需要站在岸边，在等待中会错过一班船。她信任摆渡的阿远。'+cast.map(row=>row[2]).join('')+'季青和阿远共同领航。季青曾向周遥（渡口）请教测绘。林澈终于亲眼见到了活着的父亲。'
  const source=store.changeState(path,db=>{
   const document=db.prepare("SELECT id FROM documents WHERE sequence=37 AND kind='chapter'").get()
   const version=Number(db.prepare("INSERT INTO document_versions(document_id,version_number,state,content,reason,created_at) VALUES(?,2,'draft',?,'fixture','now')").run(document.id,content).lastInsertRowid)
@@ -36,7 +36,11 @@ try{
  })
  const row=(facet,structured)=>({key:facet,facet,structured,sources:[1],scope:'第 37 章'})
  const item=(category,entries)=>({id:'person:lin',module:'core@2.'+category,section:'people',expected_revision:0,title:'林澈',text:'守灯学徒的当章登记。',basis:'text',entries,links:[],evidence:[source]})
+ const judgment=(conclusion,method,chapter,evidence)=>({...item('state',[{
+  ...row('knowledge',{topic:'生死',target:'父亲',method,stance:'相信',conclusion}),scope:'第 '+chapter+' 章'
+ }]),text:conclusion,evidence})
  const proposal=outline.propose(path,{schema:'lg.outline.change.v1',book_id:previous.book_id,beat:'合成测试',changes:[
+  judgment('父亲已经去世。','未知',1,storyRecordHistory(path,'knowledge:death')[0].record.evidence),
   item('profile',[row('identity',{name:'守灯学徒',period:'当前'}),row('beacon','蓝灯')]),
   item('ability',[row('skill',{name:'辨潮位',level:'熟练',condition:'站在岸边看到水线。',cost:'错过一班船。'})]),
   item('relation',[row('bond',{target:'阿远',kind:'同伴',attitude:'信任',scope:'摆渡时'})]),
@@ -44,6 +48,16 @@ try{
  ]},'fixture-analyst')
  outline.review(path,proposal.token,{decision:'approved',reason:'已比对合成正文'},'fixture-reviewer')
  outline.commit(path,proposal.token)
+ const updated=judgment('父亲还活着。','亲见',37,[source])
+ for(const [key,target,topic,conclusion] of [['mentor','季青','雾号','季青教过她识别雾号。'],
+  ['contract','乔安','船契','乔安托她保管船契。'],['shift','陈伯','交班','陈伯已将夜班移交给她。']]){
+  updated.entries.push({...row('knowledge',{target,topic,conclusion,method:'亲历',stance:'相信'}),key})
+ }
+ const next=outline.propose(path,{schema:'lg.outline.change.v1',book_id:previous.book_id,beat:'重逢',changes:[
+  {...updated,expected_revision:1}
+ ]},'fixture-analyst')
+ outline.review(path,next.token,{decision:'approved',reason:'重逢后改变判断。'},'fixture-reviewer')
+ outline.commit(path,next.token)
  const index=outline.main(path,{section:'people',relations_only:true})
  assert.deepEqual(index.items.map(i=>[i.id,i.module]),[['person:cast-0','core@2.relation'],['person:lin','core@2.relation']])
  assert.throws(()=>outline.main(path,{section:'world',relations_only:true}),/仅支持/)
@@ -140,6 +154,15 @@ try{
   assert.match(await graph.locator('.lgd-relation-note').innerText(),/林澈的态度/)
  assert.equal(await graph.locator('details').count(),0)
  assert.doesNotMatch(await graph.innerText(),/另外.*条关系记录|物品交接/)
+ const forwardNote=card.getByRole('button',{name:'下一条关系记录'})
+ const backNote=card.getByRole('button',{name:'上一条关系记录'})
+ await forwardNote.press('Enter')
+ assert.match(await graph.locator('.lgd-relation-note').innerText(),/物品交接/)
+ assert.equal(await forwardNote.isDisabled(),true)
+ await mentor.dispatchEvent('pointermove',{bubbles:true,pointerType:'mouse',movementX:0,movementY:0})
+ assert.equal(await peer.getAttribute('aria-pressed'),'true','layout-induced stationary events preserve the current comparison')
+ await backNote.press('Space')
+ assert.match(await graph.locator('.lgd-relation-note').innerText(),/林澈的态度/)
  const longPeer=graph.getByRole('button',{name:'查看与陈伯·守灯人的关系'})
  await longPeer.click()
  await graph.locator('.lgd-relation-note').getByText('社会与职责关系',{exact:true}).waitFor()
@@ -225,7 +248,36 @@ try{
  await choice('简介').focus();await choice('简介').press('ArrowRight')
  assert.ok(await choice('能力').isChecked())
  for(const label of ['辨潮位','掌握程度','条件','代价'])await card.getByText(label,{exact:true}).waitFor()
- await choice('人物外在').check();await choice('关系').check()
+ await choice('人物外在').check()
+ await choice('状态').check()
+ await settleStory(win)
+ const state=card.getByRole('region',{name:'已审状态档案'})
+ const current=state.locator('.lgd-current-belief').filter({hasText:'父亲'}),prior=state.locator('.lgd-prior-belief')
+ await current.getByText('父亲还活着。',{exact:true}).waitFor()
+ assert.match(await current.innerText(),/亲见/)
+ assert.equal(await current.locator('.lgd-proof-chapters').innerText(),'第 37 章 · 第 1 段')
+ assert.equal(await current.locator('.lg-belief-statement').textContent(),'相信「父亲还活着。」')
+ assert.doesNotMatch(await current.innerText(),/已经去世|候选/)
+ assert.equal(await prior.evaluate(el=>el.open),false)
+ await prior.locator('summary').press('Enter')
+ await prior.getByText('父亲已经去世。',{exact:true}).waitFor()
+ assert.match(await prior.innerText(),/已审档案 v1[\s\S]*未知/)
+ assert.equal(await prior.locator('.lgd-proof-chapters').innerText(),'第 1 章 · 第 2 段')
+ assert.equal(await prior.locator('.lg-belief-statement').textContent(),'相信「父亲已经去世。」')
+ assert.equal(await state.locator('.lgd-current-belief').count(),4)
+ assert.equal(await card.locator('.lg-protocol-example :is(.lgd-pager,.lgd-reader-pages)').count(),0)
+ const finalBelief=state.getByText('陈伯已将夜班移交给她。',{exact:true})
+ await finalBelief.scrollIntoViewIfNeeded()
+ assert.ok(await state.evaluate(box=>{
+  const rect=box.getBoundingClientRect()
+  return box.scrollWidth<=box.clientWidth+1&&[...box.querySelectorAll('.lgd-current-belief')].some(row=>{
+   const r=row.getBoundingClientRect()
+   return row.innerText.includes('陈伯已将夜班')&&r.top>=rect.top-1&&r.bottom<=rect.bottom+1
+  })
+ }))
+ await prior.locator('summary').click()
+ assert.equal(await prior.evaluate(el=>el.open),false)
+ await choice('关系').check()
  const details=card.getByRole('region',{name:'关系资料'}),target=details.getByRole('group',{name:'对象'})
  assert.equal(await graph.locator('.lgd-relation-reading,.lgd-relation-note').count(),0)
  assert.match(await target.innerText(),/季青/)
@@ -257,6 +309,22 @@ try{
  assert.match(await details.innerText(),/本人的态度/)
  assert.match(await details.innerText(),/摆渡时/)
  assert.doesNotMatch(await details.innerText(),/季青|物品交接/)
+ const reviewed=details.locator('summary').filter({hasText:'查看原句 · 林澈的档案'})
+ await reviewed.click()
+ // Original whole-module registrations have item support only. Never invent per-field labels.
+ const excerpt=details.locator('blockquote').filter({hasText:'她信任摆渡的阿远。'})
+ await excerpt.waitFor()
+ assert.doesNotMatch(await excerpt.locator('cite').innerText(),/态度/)
+ const registeredQuote=await excerpt.innerText()
+ await forwardNote.click()
+ assert.match(await details.innerText(),/物品交接/)
+ assert.equal(await details.locator('blockquote').count(),0)
+ assert.doesNotMatch(await details.innerText(),/摆渡时/)
+ await details.locator('summary').filter({hasText:'原引'}).click()
+ await details.locator('blockquote').getByText(/她把铜钥匙交给船夫阿远。/).first().waitFor()
+ await backNote.click()
+ assert.equal(await details.locator('blockquote').count(),0)
+ assert.match(await details.innerText(),/摆渡时/)
  assert.equal(await card.locator('details.lgd-dossier-fold,.lgd-story-search,.lgd-data-entry').count(),0)
  await card.screenshot({path:stage+'/character-bond.png'})
  await win.locator('.lgd-page').evaluate(el=>el.style.width='375px')
@@ -384,6 +452,8 @@ try{
  assert.match(await reverse.innerText(),/对方的态度/)
  assert.match(await reverse.getByRole('group',{name:'对象'}).innerText(),/林澈/)
  assert.doesNotMatch(await reverse.innerText(),/本人的态度/)
+ await reverse.locator('summary').filter({hasText:'查看原句 · 林澈的档案'}).click()
+ assert.equal(await reverse.locator('blockquote').innerText(),registeredQuote)
  await followPortrait(portrait(back,'林澈'),card,'林澈')
  assert.match(await card.getByRole('region',{name:'简介资料'}).innerText(),/蓝灯/)
  assert.equal(await peer.getAttribute('aria-pressed'),'true','the reverse link is selected on arrival')
@@ -411,8 +481,32 @@ try{
  await win.keyboard.press('Escape')
  await settleStory(win)
  await story.getByRole('button',{name:'阿远 · 打开人物资料',exact:true}).waitFor()
+ await story.getByRole('button',{name:'查找人物',exact:true}).click()
+ const search=story.getByRole('searchbox',{name:'搜索所有人物的姓名或别名'})
+ const searched=story.locator('.lgd-person-hits button').filter({hasText:'林澈'})
+ const beforeSearch=dossierReads.length
+ await search.fill('林澈')
+ await searched.waitFor()
+ assert.equal(dossierReads.length,beforeSearch,'filtering must not load a dossier')
+ await search.press('Enter')
+ await card.waitFor()
+ await settleStory(win)
+ await win.keyboard.press('Escape')
+ await searched.waitFor()
+ await settleStory(win)
+ assert.equal(await search.inputValue(),'林澈')
+ assert.ok(await searched.evaluate(el=>el===document.activeElement))
+ await searched.press('Escape')
+ assert.equal(await search.inputValue(),'')
+ await search.press('Escape')
+ const findToggle=story.getByRole('button',{name:'查找人物',exact:true})
+ assert.ok(await findToggle.evaluate(el=>el===document.activeElement))
+ await findToggle.click()
+ assert.ok(await search.evaluate(el=>el===document.activeElement))
+ await search.press('Escape')
+ await story.getByRole('button',{name:'林澈 · 打开人物资料',exact:true}).waitFor()
  assert.deepEqual(errors,[])
- console.log('PASS: shared protocol, custom fields, aligned excerpts, named portrait back button, animated history, keyboard, Characters reset and narrow layout')
+ console.log('PASS: name search and return, shared protocol, custom fields, aligned excerpts, named portrait back button, animated history, keyboard, Characters reset and narrow layout')
 }finally{await app.close()}
 
 // Observe the actual painted portrait, including when a peer becomes the hub.
@@ -438,7 +532,9 @@ async function followPortrait(button,character,name,{trigger=button,section='简
     }
     return inside(from,0)&&inside(to,line.getTotalLength())
    })
-   frames.push([hub?.dataset.portraitId,box?.left+box?.width/2,box?.top+box?.height/2,moving,attached])
+   const header=el.querySelector('.lgd-dossier-head')
+   frames.push([hub?.dataset.portraitId,box?.left+box?.width/2,box?.top+box?.height/2,moving,attached,
+    header.scrollWidth-header.clientWidth])
    if(el.frames===frames&&el.isConnected&&performance.now()<until)requestAnimationFrame(sample)
   }
   sample()
@@ -454,6 +550,7 @@ async function followPortrait(button,character,name,{trigger=button,section='简
  })
  assert.ok(Math.hypot(hub[0]-plot[0],hub[1]-plot[1])<1,'new character is centered')
  assert.ok(frames.every(f=>f[0]),'the graph never disappears between people')
+ assert.ok(frames.every(f=>f[5]<=1),'the title must stay inside the dossier during a return')
  const moving=frames.filter(f=>f[3])
  if(reduced)assert.equal(moving.length,0)
  else{
@@ -488,7 +585,8 @@ async function checkGraphLabels(graph){
   for(const node of plot.querySelectorAll('.lgd-relation-node')){
    const frame=node.querySelector('.lgd-peer-portrait').getBoundingClientRect()
    const name=node.querySelector('b')
-   if(name.scrollWidth>name.clientWidth+1||name.scrollHeight>name.clientHeight+1)problems.push('clipped name: '+name.textContent)
+   if(name.scrollWidth>name.clientWidth+1||name.scrollHeight>name.clientHeight+1)
+    problems.push(`clipped name: ${name.textContent} (${node.dataset.side}, graph ${plot.clientWidth}, ${name.scrollWidth}×${name.scrollHeight} in ${name.clientWidth}×${name.clientHeight})`)
    const avatar=node.querySelector('svg.lgd-person-avatar').getBoundingClientRect()
    if(avatar.width<24||avatar.width>=mainSize||avatar.height!==avatar.width)problems.push('avatar size: '+node.innerText)
    if(boxes.some(b=>frame.left<b.right+3&&frame.right>b.left-3&&frame.top<b.bottom+3&&frame.bottom>b.top-3))problems.push('avatar touches text: '+node.innerText)

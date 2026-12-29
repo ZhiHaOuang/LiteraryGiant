@@ -44,7 +44,7 @@ export function ChapterChart({chapters,path,projectId,t,onChoose}) {
   },[usage,chapters])
   const pageSize=16, pages=Math.max(1,Math.ceil(chapters.length/pageSize)), current=Math.min(page,pages-1)
   const start=current*pageSize, rows=chapters.slice(start,start+pageSize)
-  const valueOf=c=>tokens?(usage?.chapters[c.id]?.measured?usage.chapters[c.id].tokens:null):c[metric]
+  const valueOf=c=>tokens?(usage?.chapters[c.id]?.measured?usage.chapters[c.id].tokens:null):c.source==='unavailable'?null:c[metric]
   const max=Math.max(1,...rows.map(c=>valueOf(c)??0))
   const showBars=rows.length>0&&(!tokens||attribution?.hasMeasured)
   const bars=useRef(null),[tickStride,setTickStride]=useState(1)
@@ -68,7 +68,7 @@ export function ChapterChart({chapters,path,projectId,t,onChoose}) {
       <div className="lgd-bars" ref={bars} data-sparse={tickStride>1}>{rows.map((c,i)=>{
         const remaining=rows.length-1-i
         const showTick=i===0||remaining===0||(i%tickStride===0&&remaining>=tickStride)
-        const value=valueOf(c),label=c.title+' · '+(value===null?t('noUsageRecord'):t(metric)+' '+number(value))
+        const value=valueOf(c),label=c.title+' · '+(value===null?t(tokens?'noUsageRecord':'textUnavailable'):t(metric)+' '+number(value))
         return <button key={c.id} className="lgd-bar-column" onClick={()=>onChoose(c)} aria-label={label} title={label}>
           <span className="lgd-bar-space">{value===null?<em>—</em>:<i style={{height:`${value/max*100}%`,background:palette[metric==='acceptedWords'?0:1]}}/>}</span>
           <small aria-hidden="true" className={showTick?undefined:'lgd-tick-hidden'}>{start+i+1}</small>

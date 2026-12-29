@@ -1,8 +1,10 @@
 import Ajv from 'ajv/dist/2020.js'
+import {referenceFields} from './reference-fields.js'
 import {createHash} from 'node:crypto'
 import schema from './contract.json' with {type:'json'}
 import legacySchema from './contract-v1.json' with {type:'json'}
 import {verifyTemporalGraph} from './temporal.js'
+import {isCurrentDocument} from '../summary.js'
 
 export const VERSION='1.1.0'
 export const canonical=value=>JSON.stringify(value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.keys(value).sort().map(k=>[k,JSON.parse(canonical(value[k]))])):Array.isArray(value)?value.map(v=>JSON.parse(canonical(v))):value)
@@ -35,7 +37,7 @@ export function references(r) {
   const refs=[...r.scope.targets.map(id=>[id,null]),...r.links.map(l=>[l.target,null])]
   for(const k of ['after_event','before_event'])if(r.story_time[k])refs.push([r.story_time[k],'event'])
   if(r.story_time.offset)refs.push([r.story_time.offset.anchor_event,'event'])
-  const p=r.payload,fields={scene:{pov:'entity',location:'entity',participants:'entity'},event:{actors:'entity',location:'entity',scene:'scene'},state:{subject:'entity',previous_record:'state',trigger_event:'event'},relation:{subject:'entity',object:'entity',trigger_event:'event',previous_record:'relation'},knowledge:{holder:'entity',trigger_event:'event',previous_record:'knowledge'},role_assignment:{subject:'entity'},revelation:{speaker:'entity',about_record:null},thread:{setup_records:null,actual_payoff:null},plan:{parent:'plan',realized_events:'event'},portrait:{subject:'entity'},analysis:{about:null},requirement:{targets:null}}[r.type]??{}
+  const p=r.payload,fields=referenceFields(r.type)
   for(const [key,type] of Object.entries(fields))for(const id of Array.isArray(p[key])?p[key]:p[key]?[p[key]]:[])refs.push([id,type])
   return refs
 }
@@ -49,11 +51,46 @@ export function verifyGraph(records) {
   }
   verifyTemporalGraph(records)
 }
+// Scope this reader to a single selection. Each citation still needs its
+// own document, hash, paragraph and quote checks, even on a cache hit.
+export function createSourceReader(db) {
+  const read=db.prepare(`SELECT v.content,v.document_id,d.active_version_id,d.kind,d.state,
+    current.state AS version_state,p.kind AS parent_kind,p.state AS parent_state,
+    p.active_version_id AS parent_version,parent.state AS parent_version_state
+    FROM document_versions v JOIN documents d ON d.id=v.document_id
+    LEFT JOIN document_versions current ON current.id=d.active_version_id AND current.document_id=d.id
+    LEFT JOIN documents p ON p.id=d.parent_id AND d.kind='scene'
+    LEFT JOIN document_versions parent ON parent.id=p.active_version_id AND parent.document_id=p.id
+    WHERE v.id=?`)
+  const versions=new Map()
+  let chars=0
+  function get(id){
+    if(versions.has(id))return versions.get(id)
+    const row=read.get(id)
+    if(!row||!isCurrentDocument(row)||(row.active_version_id!=null&&row.version_state==null))return
+    // A scene can be read under a chapter with no edition, never a withheld one.
+    if(row.kind==='scene'&&(row.parent_kind!=='chapter'||(row.parent_version!=null&&row.parent_version_state==null)||
+      !isCurrentDocument({state:row.parent_state,version_state:row.parent_version_state})))return
+    const version={document:row.document_id,active:row.active_version_id,
+      hash:digest(row.content),lines:paragraphs(row.content)}
+    // Bound retained text in a long book. A large chapter is still checked.
+    if(row.content.length<=1_000_000){
+      if(versions.size>=128||chars+row.content.length>1_000_000){versions.clear();chars=0}
+      versions.set(id,version)
+      chars+=row.content.length
+    }
+    return version
+  }
+  return source=>{
+    const v=get(source.version_id)
+    if(!v||v.document!==source.document_id)return 'unavailable'
+    if(v.hash!==source.sha256||!v.lines[source.paragraph-1]?.includes(source.quote))return 'invalid'
+    return v.active===source.version_id?'current':'stale'
+  }
+}
+
 export function sourceState(db,source) {
-  const row=db.prepare('SELECT v.content,v.document_id,d.active_version_id FROM document_versions v JOIN documents d ON d.id=v.document_id WHERE v.id=?').get(source.version_id)
-  if(!row||row.document_id!==source.document_id)return 'unavailable'
-  if(digest(row.content)!==source.sha256||!paragraphs(row.content)[source.paragraph-1]?.includes(source.quote))return 'invalid'
-  return row.active_version_id===source.version_id?'current':'stale'
+  return createSourceReader(db)(source)
 }
 export function verifyEvidence(db,r) {
   for(const e of r.evidence)if(sourceState(db,e)!=='current')throw Error('原文证据无效或已过期：'+r.id)

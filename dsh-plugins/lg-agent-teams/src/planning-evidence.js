@@ -19,7 +19,10 @@ function targets(question,source){
     if(scope.length&&singleChapter.test(m[0])&&
        /(?:提到|提及|写明|说过|记载|交代|列出|指出|约定|说明)\s*(?:了\s*)?(?:跨过|跨越|跨|超过|超出)\s*$/u.test(question.slice(0,m.index))&&
        /^(?:时限|工期|期限|最后期限|承诺|约定|截止日期|截止时间|履约期限|时效|有效期|日程)/u.test(rest))continue
-    const position=/^(?:结尾|结束时|收尾|收束|末)/u.test(rest)?'末':/^(?:开头|开场|起笔|首段)/u.test(rest)?'首':''
+    const edge=rest.replace(/^[，,:：]?\s*章?\s*/u,'')
+    const exact=/^(?:最后(?:一|1)段|第(?:一|1)段|末段|首段)/u.test(edge)
+    const position=/^(?:结尾|结束时|收尾|收束|末|最后(?:一|1)段)/u.test(edge)?'末':
+      /^(?:开头|开场|开篇|起笔|第(?:一|1)段|首(?!次|先)|初(?!次|步|见|稿|版|遇|读|始))/u.test(edge)?'首':''
     for(const [,first,last] of m[0].matchAll(part)){
       const from=chapterNumber(first),to=chapterNumber(last??first)
       if(from<1||to<from||to-from>=120)return {scope,draft,issue:'章号范围无效或超过单次核实上限'}
@@ -27,7 +30,7 @@ function targets(question,source){
         // Only a known future deliverable is a target. A missing source
         // chapter still needs evidence, including in the middle of a range.
         if(through>0&&chapter>through&&range?.from<=chapter&&chapter<=range.to)draft.push(chapter)
-        else scope.push({chapter,position})
+        else scope.push({chapter,position,exact})
       }
     }
   }
@@ -39,6 +42,19 @@ function targets(question,source){
   return {scope,draft,any}
 }
 
+// A chapter outside the frozen packet is not necessarily missing from the
+// book. Keep absence distinct from omissions, and both from omitted citations.
+function gaps(chapters,source){
+  if(!source.chapters)return {}
+  const supplied=new Set(source.chapters.map(c=>c.number))
+  const missingProse=[],notProvided=[]
+  for(const n of chapters)if(!supplied.has(n)){
+    if(source.narrative?.missing?.includes(n))missingProse.push(n)
+    else notProvided.push(n)
+  }
+  return {...missingProse.length?{missingProse}:{},...notProvided.length?{notProvided}:{}}
+}
+
 // The frozen question itself is the identity. Numbers are local to a single
 // submission. Reuse a prior location only for the exact same question.
 export function checkBindings(source){
@@ -47,7 +63,8 @@ export function checkBindings(source){
     const prior=previous?.checks?.indexOf(question)??-1
     const {scope,draft,issue,any}=targets(question,source)
     const original=prior<0?[]:(previous.locations??[]).filter(e=>e.check===prior+1)
-    return {check:i+1,question,...issue?{issue}:{},...any?{anyWithinRange:true}:{},sourceChapters:[...new Set(scope.map(t=>t.chapter))],draftChapters:[...new Set(draft)],
+    const sourceChapters=[...new Set(scope.map(t=>t.chapter))]
+    return {check:i+1,question,...issue?{issue}:{},...any?{anyWithinRange:true}:{},sourceChapters,...gaps(sourceChapters,source),draftChapters:[...new Set(draft)],
       priorLocations:original.map(({chapter,paragraph})=>({chapter,paragraph}))}
   })
 }
@@ -75,12 +92,12 @@ function screen(question,citations,source){
   }
   if(draft.length&&!scope.length)return {issue:'仅指向续写目标章，缺少明确的原文核实范围'}
   const missing=[...new Set(scope.map(t=>t.chapter).filter(n=>!citations.some(e=>e.chapter===n)))]
-  if(missing.length)return {missingChapter:missing[0],...missing.length>1?{missingChapters:missing}:{}}
+  if(missing.length)return {missingChapter:missing[0],...gaps(missing,source),...missing.length>1?{missingChapters:missing}:{}}
   if(!citations.length)return {}
   const relevant=[]
-  for(const {chapter,position} of scope){
+  for(const {chapter,position,exact} of scope){
     const length=chapters.find(c=>c.number===chapter)?.paragraphs.length??0
-    const width=Math.min(6,Math.max(2,Math.ceil(length/5)))
+    const width=exact?1:Math.min(6,Math.max(2,Math.ceil(length/5)))
     const local=citations.filter(e=>e.chapter===chapter&&(!position||
       (position==='末'?e.paragraph>length-width:e.paragraph<=width)))
     if(!local.length)return {issue:'未引第 '+chapter+' 章'+position+'段落'}

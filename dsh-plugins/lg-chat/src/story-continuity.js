@@ -1,6 +1,8 @@
 import {characterFindings} from './character-presence.js'
+import {clippedAttribution,crossChapterChecks,enumerationFindings} from './cross-chapter-logic.js'
 import {manuscriptFindings,manuscriptLine,reportedOnly} from './manuscript-continuity.js'
 import {eventBody} from './planning-drift.js'
+import {reportNote,contextualReport,sourceTransitionNote} from './report-notes.js'
 
 // Compare actual card text. A possible conflict is a question with two
 // sources, never a claim about canon. The repair target is the later card.
@@ -8,29 +10,157 @@ const excerpt={type:'string',minLength:1,maxLength:240}
 export const conflictsSchema={type:'array',maxItems:6,
   description:'明确的跨章疑点。引两张章卡，或原文段落与新章卡。已解释的变化不列入。',
   items:{type:'object',additionalProperties:false,required:['earlier','prior','chapter','passage','reason'],
-    properties:{earlier:{type:'integer'},paragraph:{type:'integer',minimum:1,description:'仅当 earlier 是正文来源章时必填其原段号'},prior:excerpt,chapter:{type:'integer'},passage:excerpt,reason:excerpt}}}
+    properties:{gap:{type:'string',enum:['knowledge','prerequisite'],description:'明确缺少人物获知渠道或行动前提，需要作者裁定时填写。仅有传闻分歧不填。'},earlier:{type:'integer'},paragraph:{type:'integer',minimum:1,description:'仅当 earlier 是正文来源章时必填其原段号'},prior:excerpt,chapter:{type:'integer'},passage:excerpt,reason:excerpt}}}
 
-export const conflictInstruction='逐项检查旧承诺与新行动、人物认知、物件去向和事件先后。发现没有交代的矛盾时，在 conflicts 填 earlier、prior（较早章号、原句）、chapter、passage（后章号、原句）、reason（具体疑点）。按人逐项核对能力、时点、在场与前置条件。按正文区分各类别的适用者、例外、范围与代价，禁止把个别条件推广至全员。即使符合选案也要独立对照原文。此前依据来自 basis.chapters 时另填 paragraph，prior 引对应正文段落原句；来自较早章卡时不填 paragraph。passage 只引新章卡事件原句。传言、角色所信或档案说法不同不等于实际矛盾。已解释的变更及同义改写不算偏移。'
+export const conflictInstruction='逐项检查旧承诺与新行动、人物认知、物件去向和事件先后。对“仅有、全部、只问”等限定清单跨章逐项比对，先确认是同一场，再核实增减与改口原因。读者所见不能代替人物的获知途径。两线合流或由此断定同一主使时，核实双方能相互印证的共同线索及角色如何取得它。时间相近、名单并列或同一来源不能单独证明因果。发现没有交代的矛盾时，在 conflicts 填 earlier、prior（较早章号、原句）、chapter、passage（后章号、原句）、reason（具体疑点）。按人逐项核对能力、时点、在场与前置条件。按正文区分各类别的适用者、例外、范围与代价，禁止把个别条件推广至全员。即使符合选案也要独立对照原文。此前依据来自 basis.chapters 时另填 paragraph，prior 引对应正文段落原句；早年伤亡或失联可引 basis.characterHistory 中同状态的原句，填原章、段号且两处都引全人名，不以证词作事实。来自较早章卡时不填 paragraph。passage 只引新章卡事件原句。传言、角色所信或档案说法不同不等于实际矛盾。已解释的变更及同义改写不算偏移。'
+
+// Only an already pinned, versioned fact about the same person may support
+// a continuity question. Never add these snippets to manuscript question slots.
+function priorLine(c,chapters,history){
+  if(typeof c.prior!=='string'||typeof c.passage!=='string')return
+  if(chapters?.some(ch=>ch.number===c.earlier))return manuscriptLine(chapters,c.earlier,c.paragraph)
+  for(const {name,status,evidence} of history){
+    if(!name||!['injury','missing','death'].includes(status)||
+       !c.prior.includes(name)||!c.passage.includes(name))continue
+    const ref=evidence.find(e=>e.kind===status&&e.chapter===c.earlier&&e.paragraph===c.paragraph&&
+      e.document_id!=null&&e.version_id!=null&&e.quote.includes(c.prior))
+    if(ref)return ref.quote
+  }
+}
+
+// A chapter pair may contain several independent issues. Keep the original
+// validated quotes across retries, allowing a wider excerpt of the same event.
+function overlaps(a,b,note){
+  if(a===b)return true
+  // A full paragraph containing two separate complaints is not a duplicate
+  // of every shorter quotation from that paragraph.
+  const [long,short]=a.length>=b.length?[a,b]:[b,a]
+  if(note&&note.indexOf(short)!==note.lastIndexOf(short))return false
+  return long.includes(short)&&!/[。；;！？\n]/u.test(long.trim().replace(/[。；;！？]+$/u,''))
+}
+export function sameConflict(a,b,rows){
+  if(a.earlier!==b.earlier||a.paragraph!==b.paragraph||a.chapter!==b.chapter)return false
+  const note=number=>rows.find(c=>c.number===number)?.note
+  return overlaps(a.prior??a.expected,b.prior??b.expected,note(a.earlier))&&
+    overlaps(a.passage??a.proposal,b.passage??b.proposal,note(a.chapter))
+}
+// Attribution receipts identify a question, not a dispatch or proof that
+// the observer knew about it. A quote spanning another judgment is ambiguous.
+const endQuote=text=>text.trim().replace(/[。；;！？]+$/u,'')
+const attributionTopic=text=>/(?:获知|得知|知情|确知|认定|断定|确认|锁定|证据|凭据|依据|确据|知晓)/u.test(text)&&
+  /(?:主使|幕后|派遣人|委派人|指使者|下令者|谁派|何人派|委派者|派出者|派来的|来路)/u.test(text)
+export function attributionFor(f,rows,checks){
+  if(f.kind!=='continuity'||!f.proposal||!f.expected)return
+  const hits=checks.filter(p=>p.kind==='attribution'&&p.chapter===f.chapter&&f.proposal.includes(p.passage))
+  const [p]=hits
+  if(hits.length!==1||!p.actor||!p.earlier||p.earlier!==f.earlier||!p.prior||
+    !f.expected.includes(p.prior)||!p.passage.includes(p.actor)||!p.passage.includes(p.principal))return
+  const unique=(n,s)=>{
+    const note=rows.find(c=>c.number===n)?.note
+    return note?.includes(s)&&note.indexOf(s)===note.lastIndexOf(s)
+  }
+  if(!unique(p.earlier,p.prior)||!unique(p.chapter,p.passage))return
+  if(sameConflict(f,p,rows))return p
+  // A quotation mark after an embedded question mark is part of the
+  // order's context. Only earlier context can be added to the later claim.
+  const tail=endQuote(f.expected).split(p.prior).at(-1).replace(/[“「『][^”」』]*[”」』]/gu,'')
+  if(attributionTopic(f.reason)&&!/[。；;！？\n]/u.test(tail)&&endQuote(f.proposal).endsWith(p.passage))return p
+}
+
+export function sameAttribution(a,b,point){
+  const nested=(u,v)=>endQuote(u).endsWith(endQuote(v))||endQuote(v).endsWith(endQuote(u))
+  return (a.reason===b.reason||a.reason.includes(point.actor)&&b.reason.includes(point.actor))&&
+    attributionTopic(a.reason)&&attributionTopic(b.reason)&&
+    nested(a.expected,b.expected)&&nested(a.proposal,b.proposal)
+}
+
+export function distinctConflicts(items,rows){
+  const unique=[]
+  for(const item of items)if(!unique.some(prior=>sameConflict(item,prior,rows)))unique.push(item)
+  return unique
+}
 
 // The application validates both quotations even when a provider bypasses
 // JSON schema validation. Never let the model grant itself a broader edit.
-export function checkedConflicts(input,rows,range,chapters){
+export function checkedConflicts(input,rows,range,chapters,history=[],reportNotes,questions){
   if(input===undefined)return []
   if(!Array.isArray(input)||input.length>6)throw Error('跨章疑点限 6 项。')
   const byNumber=new Map(rows.map(c=>[c.number,c.note]))
-  return input.flatMap(c=>{
+  let checks
+  const notes=[],classified=new Set()
+  const accepted=input.flatMap(c=>{
     const source=c?.paragraph!==undefined
-    const prior=source?manuscriptLine(chapters,c.earlier,c.paragraph):byNumber.get(c?.earlier)
+    const prior=source?priorLine(c,chapters,history):byNumber.get(c?.earlier)
     const quote=byNumber.get(c?.chapter)
     if(!c||source&&(!Number.isSafeInteger(c.paragraph)||c.paragraph<1)||Object.keys(c).some(k=>!Object.hasOwn(conflictsSchema.items.properties,k))||
        !Number.isSafeInteger(c.earlier)||!Number.isSafeInteger(c.chapter)||c.earlier>=c.chapter||
        (range&&(c.chapter<range.from||c.chapter>range.to))||
        ![c.prior,c.passage,c.reason].every(s=>typeof s==='string'&&s.trim().length>=2&&s.length<=240)||
-       !prior?.includes(c.prior)||!quote?.includes(c.passage)||!eventBody(quote).includes(c.passage))
+       !prior?.includes(c.prior)||!source&&!eventBody(prior).includes(c.prior)||!quote?.includes(c.passage)||!eventBody(quote).includes(c.passage))
       throw Error('跨章疑点须按先后引用两张已拟章卡或原文段号及章卡的连续原句，后一章须在当前范围。')
-    if(reportedOnly(prior,c.prior)||reportedOnly(quote,c.passage))return []
+    if(c.gap!==undefined){
+      // An explicit referral is an author question, never positive proof.
+      // Do not let a fragment stripped of its negation / speaker become a
+      // decision. Both spans must be unique, whole clauses on this draft.
+      const exact=(body,s)=>{
+        const i=body.indexOf(s),j=i+s.length
+        const boundary=ch=>!ch||/[，,。；;！？：:\n]/u.test(ch)
+        return i>=0&&i===body.lastIndexOf(s)&&boundary(body[i-1])&&(boundary(s.at(-1))||boundary(body[j]))
+      }
+      if(!['knowledge','prerequisite'].includes(c.gap)||c.reason.trim().length<6)
+        throw Error('缺口需标明类型和具体缺失的前提。')
+      if(!exact(prior,c.prior)||!exact(quote,c.passage))
+        throw Error('请引用两处能唯一定位的完整分句，保留主语、否定与转述者。')
+      const {gap,...item}=c
+      classified.add(c)
+      return [item]
+    }
+    if(clippedAttribution(prior,c.prior)||clippedAttribution(quote,c.passage))return []
+    const context=contextualReport(c,prior,quote)
+    if(context||reportedOnly(prior,c.prior)||reportedOnly(quote,c.passage)){
+      // An incidental report can share a sentence with a separate order
+      // or judgment. Require both independent spans on these exact cards.
+      if(source){
+        const note=context||reportNotes&&(reportNote(c,prior,quote)||sourceTransitionNote(c,prior,quote))
+        if(note){notes.push(note);classified.add(c)}
+        return []
+      }
+      checks??=crossChapterChecks(rows)
+      const cites=(text,a,b)=>text.indexOf(a)===text.lastIndexOf(a)&&(a.includes(b)||b.includes(a))
+      if(!checks.some(p=>p.kind==='attribution'&&p.earlier===c.earlier&&p.chapter===c.chapter&&
+        !p.principal.includes(c.prior)&&c.passage.includes(p.principal)&&c.passage.length>p.principal.length+1&&
+        cites(prior,c.prior,p.prior)&&cites(quote,c.passage,p.passage))){
+        const note=context||reportNotes&&reportNote(c,prior,quote)
+        if(note){notes.push(note);classified.add(c)}
+        return []
+      }
+    }
+    classified.add(c)
     return [{...c}]
   })
+  // The semantic filters above may withhold an author decision. They
+  // cannot erase an independent concern with two validated citations.
+  // This channel has no authority to count as coverage, grant edits or
+  // create canon. Use only when an audit consumer binds it to a draft.
+  if(questions)for(const c of input){
+    if(classified.has(c)||notes.some(n=>sameConflict(n,c,rows)))continue
+    // No unverified prose or clipped quotations in the author panel.
+    const {earlier,paragraph,chapter}=c
+    const first=paragraph?priorLine(c,chapters,history):eventBody(byNumber.get(earlier))
+    const last=eventBody(byNumber.get(chapter))
+    const span=(text,quote)=>{
+      const at=text.indexOf(quote)
+      if(at<0||at!==text.lastIndexOf(quote))return
+      const start=Math.max(...Array.from('。！？\n',ch=>text.lastIndexOf(ch,at-1)))+1
+      const end=text.slice(at+quote.length).search(/[。！？\n]/u)
+      const value=text.slice(start,end<0?undefined:at+quote.length+end).trim()
+      if(value.length<=480&&value.includes(quote.trim()))return value
+    }
+    const prior=span(first,c.prior),passage=span(last,c.passage)
+    if(prior&&passage)questions.push({earlier,...paragraph?{paragraph}:{},prior,chapter,passage})
+  }
+  reportNotes?.push(...notes)
+  return accepted
 }
 
 const sentences=note=>note.replace(/【(?:依据|来源|原案|原方案|待核实|边界|复核|备注)】[^【]*/gu,'')
@@ -133,15 +263,47 @@ function prerequisite(earlier,later,between){
   }
 }
 
-export function continuityFindings(cards,reported=[],chapters=[],history=[]){
-  const sorted=cards.map(c=>({...c,parts:sentences(c.note)})).sort((a,b)=>a.number-b.number)
-  const findings=new Map()
-  function add(earlier,chapter,{paragraph,prior,passage,reason}){
-    const id=[earlier,paragraph,chapter].join('-')
-    if(!findings.has(id))findings.set(id,{kind:paragraph?'source':'continuity',from:chapter,to:chapter,chapter,earlier,
-      ...paragraph?{paragraph}:{},expected:prior,proposal:passage,reason})
+// Both ends must explicitly claim the same unique, physical original.
+// A memory, replica, proposal or an account of how it survived is not a reuse.
+const destroyed=/(?:烧光|烧毁|焚毁|销毁|焚尽|烧尽|熔毁|彻底毁掉)了?(?:[^，。；]{0,9}?)唯一(?:一[张件份把本册枚块幅封支只条])?的?([\p{Script=Han}·]{2,9})(?=[，,。；！]|$)/u
+const restored=/(?:复原|复制|复刻|抄本|仿制|赝品|调包|掉包|替换|幻觉|幸存|抢救|重制|修复|复写|烧的(?:却|其实|原来)|并未烧|未被烧|没有烧|没烧|回忆|倒叙|当年|梦见|假设|如果|此前|伪造|据说|传闻)/u
+function originalUses(sorted){
+  const missing=new Map(),results=[]
+  let last
+  for(const {number,note} of sorted){
+    if(last!==number-1)missing.clear()
+    last=number
+    for(const part of eventBody(note).split(/[。！？；\n]/u)){
+      const line=part.trim()
+      if(!line||reportedOnly(note,line)||/^(?:写作提醒|作者备注|提示|待核)[：:]/u.test(line))continue
+      for(const [item,earlier]of missing){
+        if(!line.includes(item))continue
+        if(restored.test(line)){missing.delete(item);continue}
+        if(earlier.chapter===number||line.length>240||!/(?:原件|原物|真迹|原本)/u.test(line)||
+           !/(?:递给|铺开|出示|展开|打开|递出|取出|拿出|取回|交还|翻开|展示|交出)/u.test(line)||
+           /(?:不|没|想|若|准备|打算|要求|试图|无法|不能|未能)/u.test(line))continue
+        results.push({earlier:earlier.chapter,chapter:number,prior:earlier.line,passage:line,
+          reason:'前文写明唯一的「'+item+'」已被销毁，后文再次使用原件。中间如何保全了它？'})
+        missing.delete(item)
+      }
+      const match=line.match(destroyed)
+      if(!match||restored.test(line)||line.length>240||/(?:打算|想要|试图|并非|未|没有|避免|阻止|下令|不曾|可能|只要|决定|听说|准备|计划|要求)/u.test(line))continue
+      missing.set(match[1],{line,chapter:number})
+    }
   }
-  for(const c of [...reported,...manuscriptFindings(cards,chapters)])add(c.earlier,c.chapter,c)
+  return results
+}
+
+export function continuityFindings(cards,reported=[],chapters=[],history=[]){
+  const sorted=cards.map(c=>{
+    const note=eventBody(c.note)
+    return {...c,note,parts:sentences(note)}
+  }).sort((a,b)=>a.number-b.number)
+  const findings=[]
+  // A later model review can quote a wider span of an already answered
+  // discrepancy. Keep its original evidence key, not a second author vote.
+  const lists=[...enumerationFindings(cards),...originalUses(sorted)]
+  findings.push(...reported,...manuscriptFindings(cards,chapters))
   for(let i=0;i<sorted.length;i++){
     const a=sorted[i]
     if(!ban.test(a.note)&&!answered.test(a.note)&&!condition.test(a.note))continue
@@ -149,11 +311,15 @@ export function continuityFindings(cards,reported=[],chapters=[],history=[]){
       const b=sorted[j]
       const between=sorted.slice(i+1,j)
       const issue=prerequisite(a,b,between)??movement(a,b,between)??correspondence(a,b)
-      if(issue){add(a.number,b.number,issue);break}
+      if(issue){findings.push({earlier:a.number,chapter:b.number,...issue});break}
     }
   }
   const cast=characterFindings(sorted,history)
-  const other=[...findings.values()].filter(f=>!cast.some(h=>h.earlier===f.earlier&&h.paragraph===f.paragraph&&
-    h.affected.includes(f.chapter)&&f.proposal.includes(h.character)))
-  return [...cast,...other]
+  const separate=distinctConflicts([...lists,...findings],cards).filter(f=>!cast.some(h=>
+    h.earlier===f.earlier&&h.paragraph===f.paragraph&&h.affected.includes(f.chapter)&&
+    f.passage.includes(h.character)&&h.expected.includes(f.prior)&&
+    (h.chapter!==f.chapter||overlaps(h.proposal,f.passage))))
+  return [...cast,...separate.map(({earlier,chapter,paragraph,prior,passage,reason})=>({
+    kind:paragraph?'source':'continuity',from:chapter,to:chapter,chapter,earlier,
+    ...paragraph?{paragraph}:{},expected:prior,proposal:passage,reason}))]
 }

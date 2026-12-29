@@ -1,8 +1,31 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {validateArtifact} from '../src/contracts.js'
+import {validateArtifact,missingChoice,resolvePlanningEvidence,planningParameters,artifactSchemas,retainEvidence,restoreEvidence} from '../src/contracts.js'
 import {rolePrompt} from '../src/roles.js'
+test('choice only · a selected direction or an ordinary partial delivery never asks for more alternatives',()=>{
+ const contract={optionCount:2,deliverables:[{kind:'choice'}]}
+ const artifact={alternatives:[{id:'a',premise:'去看桥',beats:['过桥']}]}
+ for(const plan of [{contract,previous:{selected:'a'}},{contract,authorAnswer:'走作者自己的路线'},
+   {contract:{...contract,deliverables:[{kind:'options'}]}},{contract:{...contract,optionCount:1}}])
+   assert.equal(missingChoice({plan},artifact),undefined)
+})
 const source={chapters:[{number:1,document_id:100,paragraphs:['城门已经关闭。她以为守卫仍在桥上。']}]}
+test('retained planning references bind task, origin, checks and exact excerpts without retaining prose',()=>{
+ const input={...source,fingerprint:'fixed',plan:{contract:{checks:['她看到了什么']}}}
+ const task={id:'a',owner:'o',child:'c',source_id:'s'}
+ const row={quote:'她以为',chapter:1,check:1,paragraph:1}
+ for(const rows of [[],[row,row],[row,{...row,quote:'并不存在'}],[{...row,approved:true}]])
+   assert.equal(retainEvidence(task,input,rows),undefined)
+ task.savedEvidence=retainEvidence(task,input,[row])
+ assert.ok(!JSON.stringify(task.savedEvidence).includes(row.quote))
+ assert.deepEqual(restoreEvidence(task,input,{}),{evidence:[row]})
+ for(const evidence of [[],null,[{...row,quote:'守卫'}]])
+   assert.deepEqual(restoreEvidence(task,input,{evidence}),{evidence})
+ for(const field of ['id','owner','child','source_id'])
+   assert.throws(()=>restoreEvidence({...task,[field]:'different'},input,{}),/不符/)
+ for(const changed of [{fingerprint:'changed'},{plan:{contract:{checks:['不同问题']}}},{chapters:[]}])
+   assert.throws(()=>restoreEvidence(task,{...input,...changed},{}),/不符/)
+})
 const report={summary:'知情范围不一',findings:[{kind:'observation',category:'knowledge',claim:'她相信守卫在桥上',evidence:[{chapter:1,paragraph:1,quote:'她以为守卫仍在桥上'}]}],unknowns:['守卫真实位置']}
 test('analysis requires real scoped evidence and separates observation from inference',()=>{
  assert.deepEqual(validateArtifact('analysis',report,source),report)
@@ -61,4 +84,30 @@ test('draft evidence cannot be supplied as a chapter, an unrelated task, a mixed
   assert.throws(()=>validate({...e,...patch}))
  }
  assert.throws(()=>validate(e,new Map()),/候选/)
+})
+
+test('chapter addresses resolve against the assigned snapshot only, without changing strict artifact validation',()=>{
+ const frozen={...source,plan:{contract:{optionCount:1,checks:['城门的状态']}}}
+ const anchor={check:1,chapter:1,paragraph:1}
+ const input={summary:'规划',alternatives:[{id:'a',title:'渡河',premise:'城门关闭',beats:['在河岸会合'],tradeoffs:['绕路']}],
+   constraints:[],open_questions:[],evidence:[anchor]}
+ const original=structuredClone(input)
+ const validate=(entry,scope=frozen)=>validateArtifact('planning',resolvePlanningEvidence({...input,evidence:[entry]},scope),scope)
+ assert.throws(()=>validateArtifact('planning',input,frozen))
+ assert.deepEqual(validate(anchor).evidence,[{...anchor,quote:source.chapters[0].paragraphs[0]}])
+ assert.deepEqual(input,original)
+ const explicit={...anchor,quote:'城门已经关闭。'}
+ assert.deepEqual(validate(explicit).evidence,[explicit])
+ for(const patch of [{chapter:2},{chapter:'1'},{paragraph:0},{paragraph:2},{paragraph:'1'},{paragraph:1.5},{quote:'城门已经关闭，'},{quote:null},{quote:''},{unexpected:1}])
+   assert.throws(()=>validate({...anchor,...patch}))
+ const long={...frozen,chapters:[{number:1,paragraphs:['日'.repeat(501)]}]}
+ assert.throws(()=>validate(anchor,long))
+ assert.equal(validate({...anchor,quote:'日日'},long).evidence[0].quote,'日日')
+ for(const correction of [undefined,{checks:[1]}]){
+   const item=planningParameters(frozen,1,correction).properties.evidence.items
+   assert.deepEqual(item.required,['check','chapter','paragraph'])
+   assert.ok(!item.properties.quote)
+   assert.equal(planningParameters(long,1,correction).properties.evidence.items.properties.quote.maxLength,500)
+ }
+ assert.ok(artifactSchemas.planning.properties.evidence.items.required.includes('quote'))
 })

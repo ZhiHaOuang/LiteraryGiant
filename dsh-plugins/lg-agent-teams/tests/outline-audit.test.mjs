@@ -105,7 +105,7 @@ function fixture(){
   const path=join(root,'book')
   createBook(path).db.close()
   const target={...source.outline_target,title:'林澈'}
-  return {path,state:join(root,'team'),outline_target:target,ids:[source.outline_target],brief:'核对林澈的技能。'}
+  return {path,state:join(root,'team'),outline_target:target,ids:[source.outline_target],brief:'核对林澈的技能，更新档案。'}
 }
 
 const observer={id:'shen',title:'沈枝',subject:'林澈',module:'core@2.state'}
@@ -155,7 +155,7 @@ test('an explicit clear resolves an earlier change request only for the same att
 })
 
 test('native scoped belief proposals receive the simple form and retain their original proof',async()=>{
-  const run=await runOutlineCase({...fixture(),outline_target:observer,ids:[{id:observer.id,module:observer.module}],brief:'核对沈枝对林澈的认知。',
+  const run=await runOutlineCase({...fixture(),outline_target:observer,ids:[{id:observer.id,module:observer.module}],brief:'核对沈枝对林澈的认知，更新档案。档案编号 shen。',
     propose(input){
       assert.ok(input.belief_form)
       return {changes:[fact]}
@@ -177,7 +177,7 @@ test('native scoped belief proposals receive the simple form and retain their or
 
 test('a rejected paraphrase does not conceal a missing direct observation, an inference or an obsolete premise',async()=>{
   const {path}=fixture(),ids=[{id:observer.id,module:observer.module}]
-  const execute=(name,args)=>runOutlineCase({path,ids,state:join(path,'..',name),brief:'核对沈枝对林澈的认知。',outline_target:observer,...args})
+  const execute=(name,args)=>runOutlineCase({path,ids,state:join(path,'..',name),brief:'核对沈枝对林澈的认知，更新档案。档案编号 shen。',outline_target:observer,...args})
   const stale={...fact,key:'pending',topic:'任务进度',conclusion:'林澈尚未关灯。',method:'推断'}
   const evaluation={...fact,key:'view',topic:'做事风格',conclusion:'林澈办事谨慎。',method:'推断'}
   // Deliberately seed a bad snapshot. The fixture models mechanics only.
@@ -309,4 +309,126 @@ test('repair is limited to the same owner, source and unresolved independent rev
   for(const other of [{owner:'b'},{source_id:'z'},{child:'child'}])
     assert.throws(()=>repairTarget({},store,source,{...task,...other}),/同一来源/)
   assert.throws(()=>repairTarget({},store,source,task),/作者判断/)
+})
+
+// One paragraph can support a result without saying who issued the order.
+const belief=(key,topic,conclusion,method='推断')=>({key,facet:'knowledge',sources:[1],
+  structured:{target:'林澈',topic,conclusion,method,stance:'相信'}})
+function judgeClaims(entries,line,prior=[],previous=[]){
+  const evidence=[quote(line)]
+  const changes=[{before:{entries:prior,evidence},after:{entries,evidence}}]
+  const review_items=entries.map(({key},i)=>({key,ref:'r'+(i+1),sources:[1],op:prior.some(e=>e.key===key)?'update':'create'}))
+  const findings=entries.map(({structured:v},i)=>({ref:'f'+(i+1),claim:v.conclusion,method:v.method,stance:v.stance,evidence:evidence[0]}))
+  const data={subject:'林澈',previous,findings}
+  const input={items:review_items.map(({ref})=>({ref,decision:'approved',reason:'原句可核对'})),
+    coverage:entries.map(({key},i)=>({ref:findings[i].ref,key,reason:'原句可核对'}))}
+  return {check:reconcileScan(data,{changes,review_items}),result:assessReview(data,{changes,review_items},null,input)}
+}
+
+test('the outcome cannot settle an order, other judgments from the same place still pass',()=>{
+  const question='林澈是否下令封港'
+  const old=belief('order',question,'林澈下令封港')
+  const previous=[{key:'order',action:'change',reason:'港口仍然开放'}]
+  for(const claim of ['林澈没有封港','林澈没有下令封港']){
+    const {check,result}=judgeClaims([belief('order',question,claim),belief('presence','林澈在哪里','林澈在港口')],
+      '林澈站在港口，码头仍然开放。',[old],previous)
+    assert.deepEqual(check.blocked,['r1'])
+    assert.deepEqual(result.items.map(x=>x.decision),['rejected','approved'])
+    assert.match(result.items[0].reason,/下令|指令/)
+    assert.deepEqual(result.gaps.previous,previous)
+    assert.deepEqual(result.gaps.findings.map(x=>x.claim),[claim])
+    assert.deepEqual(result.coverage.map(c=>c.key),['','presence'])
+  }
+  const {result}=judgeClaims([belief('order',question,'林澈没有下令封港','转述')],
+    '林澈说：“我未曾下令封港。”',[old],previous)
+  assert.equal(result.items[0].decision,'approved')
+  assert.equal(result.gaps,undefined)
+})
+
+test('a conditional statement must not become unconditional, unrelated lines stay independent',()=>{
+  const premise='林澈未违约时可登船'
+  const claims=['林澈可登船',premise,'林澈已拿到船票'].map((x,i)=>belief('b'+i,'林澈的行程',x,'转述'))
+  const {check,result}=judgeClaims(claims,'林澈已拿到船票。只要没有违约，他就可登船。')
+  assert.deepEqual(check.blocked,['r1'])
+  assert.deepEqual(judgeClaims([belief('b','林澈是否有责','林澈没有责任','转述')],
+    '只要没有违约，他就不承担责任。').check.blocked,['r1'])
+  assert.deepEqual(result.items.map(x=>x.decision),['rejected','approved','approved'])
+  assert.match(result.gaps.findings[0].reason,/条件/)
+  assert.equal(judgeClaims([claims[0]],'只有一张船票。林澈可登船。').result.gaps,undefined)
+  assert.equal(judgeClaims([claims[0]],'林澈可登船。只要有票，孩子也可登船。').result.gaps,undefined)
+})
+
+test('a new finding about a directive cannot be covered by a retained result or labeled its restatement',()=>{
+  const old=belief('b','林澈是否关灯','林澈已关灯','亲见')
+  const item={entries:[old],evidence:[quote()]}
+  const diff={changes:[{before:item,after:item}],review_items:[]}
+  const f={ref:'f1',claim:'林澈下令关灯',stance:'相信',method:'亲见',evidence:quote('林澈下令关灯')}
+  const previous=[{key:'b',action:'keep',reason:'独立成立'}]
+  for(const restates of [false,true]){
+    const finding={...f,...restates&&{method:'推断'}}
+    const data={subject:'林澈',previous,findings:[]}
+    const carry={findings:[finding],restatements:[{key:'b',finding}]}
+    const r=assessReview(data,diff,carry,{items:[],coverage:[{ref:'f1',reason:'同段发生',...restates?{key:'',restates:'b'}:{key:'b'}}]})
+    assert.equal(r.coverage[0].key,'')
+    assert.equal(r.gaps.findings[0].claim,f.claim)
+  }
+})
+
+test('names, objects, occupations and permission do not themselves assert an order or condition',()=>{
+  for(const line of ['林澈放下令牌','林澈看见传令兵','林澈握着发令枪','林澈留在发令台','林澈拿到指令集','林澈奉命放行']){
+    assert.equal(judgeClaims([belief('b','林澈的行动',line)],line).result.gaps,undefined,line)
+  }
+  for(const line of ['林澈暂时可过桥','林澈此时可过桥']){
+    assert.deepEqual(judgeClaims([belief('b','林澈能否过桥',line,'转述')],'只有取得许可才可过桥。').check.blocked,['r1'])
+  }
+  assert.deepEqual(judgeClaims([belief('b','林澈能否过桥','林澈可过桥','转述')],'只有一人来了，林澈可过桥。').check.blocked,[])
+  assert.deepEqual(judgeClaims([belief('b','林澈能否过桥','林澈获许可后可过桥','转述')],'只有取得许可才可过桥。').check.blocked,[])
+})
+
+test('literal belief variants share one comparison only with the same stance, source and method',()=>{
+  const evidence=quote('林澈已经被放行。')
+  const base={claim:'林澈已经被放行。',stance:'相信',method:'亲见',evidence}
+  const compared=(delta,subject='林澈')=>reconcileScan({subject,previous:[],findings:[{...base,...delta}]},
+    {changes:[],review_items:[]},{findings:[base]}).findings.length
+  assert.equal(compared({claim:'林澈已被放行'}),1)
+  assert.equal(compared({claim:'林澈已经被放行'}),1)
+  for(const change of [{claim:'林澈已被放行？'},{claim:'林澈已被同伴放行'},{claim:'林澈已被放行',method:'推断'},
+    {claim:'林澈已被放行',stance:'怀疑'},{claim:'林澈已被放行',evidence:{...evidence,paragraph:2}},
+    {claim:'林澈已被放行',evidence:{...evidence,quote:'林澈已经被放行'}}])assert.equal(compared(change),2)
+  assert.equal(compared({claim:'林澈已被放行'},null),2)
+  assert.equal(base.claim,'林澈已经被放行。')
+})
+
+test('a known order cannot be retired solely because its intended effect was prevented',()=>{
+  const previous=[{ref:'p1',key:'order',action:'retire',reason:'港口仍开着'}]
+  const order=belief('order','林澈是否下令封港','林澈下令封港','未知')
+  const arrival=belief('arrival','林澈在哪里','林澈在码头','亲见')
+  const before={entries:[order],evidence:[quote('沈枝听港务官说，林澈下令封港。')]}
+  const review_items=[{ref:'r1',op:'retire',key:'order',sources:[2]},{ref:'r2',op:'create',key:'arrival',sources:[1]}]
+  const scan={subject:'林澈',previous,findings:[]}
+  const judge=(challenge,old=before)=>{
+    const after={entries:[arrival],evidence:[quote('林澈站在码头。'),quote(challenge)]}
+    const diff={changes:[{before:old,after}],review_items}
+    const input={items:review_items.map(({ref})=>({ref,decision:'approved',reason:'可核对'})),coverage:[]}
+    return [reconcileScan(scan,diff),assessReview(scan,diff,null,input)]
+  }
+  const [compare,blocked]=judge('实际上港口仍开着，并未封闭。')
+  assert.deepEqual(compare.blocked,['r1'])
+  assert.match(compare.scope.r1,/指令/)
+  assert.deepEqual(blocked.items.map(r=>r.decision),['rejected','approved'])
+  assert.deepEqual(blocked.gaps.previous,previous)
+  for(const line of ['林澈从来没有下令封港。','沈枝听见了澄清，先前的手令是伪造的。']){
+    const [checked,allowed]=judge(line)
+    assert.deepEqual(checked.blocked,[])
+    assert.equal(allowed.items[0].decision,'approved')
+    assert.equal(allowed.gaps,undefined)
+  }
+  const split={entries:[{...order,sources:[1,2]}],evidence:[...before.evidence,quote('他从码头听到消息。')],
+    entryMeta:[{key:'order',fields:{conclusion:[1],method:[2]}}]}
+  assert.deepEqual(judge('结果港口仍开着。',split)[0].blocked,['r1'])
+  split.entryMeta[0].fields={conclusion:[2],method:[1]}
+  assert.deepEqual(judge('结果港口仍开着。',split)[0].blocked,[])
+  // No implied permission or blanket refusal on a different type of claim.
+  const [other]=judge('他已平安上岸。',{entries:[belief('order','林澈是否遇难','林澈已经遇难')],evidence:[quote('林澈坠海。')]})
+  assert.deepEqual(other.blocked,[])
 })

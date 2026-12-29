@@ -9,11 +9,19 @@ function sentence(text,at){
   return left+text.slice(at).split(/[。！？；\n]/u)[0]
 }
 
+// A full stop inside a quotation can separate the reporting verb from
+// the excerpt and put the closing mark in the next sentence.
+const speech=/(?:说|称|道|表示|回答|声辩|争辩|喊|写)[：:]?[“「『"][^”」』"\n]*$/u
+export function inSpeech(text,quote){
+  const at=text.indexOf(quote)
+  return at>=0&&!/^[”」』]/u.test(quote)&&speech.test(text.slice(0,at))
+}
+
 export function reportedOnly(text,quote){
   const start=text.indexOf(quote)
   if(start<0)return true
   const context=sentence(text,start)
-  return testimony.test(context)||/[“「『"].+[”」』"]/u.test(context)&&
+  return testimony.test(context)||speech.test(context)||inSpeech(text,quote)||/[“「『"].+[”」』"]/u.test(context)&&
     /(?:说|称|道|回答|声辩|争辩|喊|写)[：:“「『"]|[”」』"].{0,8}(?:说|称|道)/u.test(context)
 }
 

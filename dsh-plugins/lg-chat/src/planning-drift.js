@@ -56,11 +56,31 @@ export function planAnchors(candidate){
 
 const norm=s=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'')
 const caution=/(?:没有|并非|取消|放弃|否认|推迟|延后|挪到|拒绝|改到|未|不)/u
+// A writing note can follow the event on the same line. Preserve speech
+// verbatim and keep offsets in UTF-16, also for a non-BMP character.
+const memo=/(?:^|(?<=[。！？!?」』”’"]))[ \t　]*(?:(?:写作提醒|写作提示|写作要求|作者备注|作者批注|执笔提醒|写法|备忘)[：:]|【(?:写作提醒|写作提示|写作要求|作者备注|作者批注|执笔提醒|写法|备忘)】)[^\n]*/gmu
+function withoutWritingNotes(text){
+  const masked=text.replace(/“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|"[^"]*"/gu,
+    s=>s.slice(0,-1).replace(/[^\n]/g,'·')+s.at(-1))
+  for(const match of [...masked.matchAll(memo)].reverse()){
+    text=text.slice(0,match.index)+text.slice(match.index+match[0].length)
+  }
+  return text
+}
 export function eventBody(note){
   // A quote from the original proposal in a source note is not enactment.
   const marked=[...note.matchAll(/【(?:章内事件|核心事件|主要事件|本章内容|梗概|草案事件|章末去向|章末钩子)】\s*([^【]+)/gu)]
   const body=marked.length?marked.map(m=>m[1]).join('\n'):note.replace(/【(?:依据|来源|原案|原方案|待核实|边界|复核|备注)】[^【]*/gu,'')
-  return body.replace(/(?:^|\n)\s*(?:原方案|原计划|依据|来源|备注)[：:][^\n]*/gu,'')
+  return withoutWritingNotes(body.replace(/(?:^|\n)\s*(?:原方案|原计划|依据|来源|备注)[：:][^\n]*/gu,''))
+}
+// Use the full event around a unique quote. An omitted actor, negation
+// or a second occurrence makes a prior decision unsafe to transfer.
+export function quotedEvent(note,quote){
+  const text=eventBody(note),phrase=quote.trim().replace(/[。；;！？]+$/u,'')
+  const at=text.indexOf(phrase)
+  if(!phrase||at<0||at!==text.lastIndexOf(phrase))return
+  const boundary=/[。；;！？\n]/u
+  return (text.slice(0,at).split(boundary).at(-1)+phrase+text.slice(at+phrase.length).split(boundary)[0]).trim()
 }
 const eventText=note=>norm(eventBody(note).replace(/宣(?:告|布)(?:向|与|对)[^，；。\n]{1,16}?开战/gu,'宣战'))
 function matches(text,term){

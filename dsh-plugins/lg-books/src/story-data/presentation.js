@@ -1,5 +1,7 @@
 import {characterPortraits,compareSource} from './presentation-fields.js'
 import {references} from './validate.js'
+import {beliefHeading} from './reference-fields.js'
+import {progressionKey} from './temporal.js'
 import catalog from './catalog.json' with {type:'json'}
 
 const entityKinds=['character','group','place','object','concept']
@@ -51,7 +53,27 @@ export function sourceLocations(documents,chapters){
  }))
 }
 
-export function presentStoryRecords(records,locations){
+// Back-links are derived from explicit edges inside this read scope. They
+// neither order siblings nor make a later candidate supersede an older fact.
+export function storyDirectory(records,title=r=>r.title){
+ const directory=Object.fromEntries(records.map(r=>[r.id,{title:title(r),type:r.type}]))
+ const tracks=new Map()
+ for(const r of records){
+  if(!['candidate','confirmed'].includes(r.approval)||r.freshness!=='current'||r.related_changed.length)continue
+  const key=progressionKey(r)
+  if(key)tracks.set(r.id,key)
+ }
+ for(const r of records){
+  const prior=r.payload.previous_record
+  if(!prior||prior===r.id||!tracks.has(prior)||tracks.get(r.id)!==tracks.get(prior))continue
+  const previous=directory[prior]
+  previous.successors??=[]
+  previous.successors.push({id:r.id,approval:r.approval})
+ }
+ return directory
+}
+
+export function presentStoryRecords(records,locations,bounded=false){
  const counts=new Map(),names=new Map(records.filter(r=>r.type==='entity').map(r=>[r.id,r.payload.name]))
  const roles=characterRoles(records)
  const revelations=new Map()
@@ -79,6 +101,7 @@ export function presentStoryRecords(records,locations){
   // Generic chapter headings describe a category; use the existing judgment as the title.
   const generic=/^(?:本章|本节|章节|本场景|全书|本书|第[\d一二三四五六七八九十百零〇]+章)/u.test(title)
   if(record.type==='analysis'||generic)title=short(record.summary)||title
+  if(bounded&&record.type==='knowledge')title=beliefHeading(p,subject)
   if(record.type==='portrait'&&subject&&!title.includes(subject))title=`${subject} · ${title}`
   return {...record,display:{title,category:catalog[record.type].label,facet,source,
    source_chapters:[...new Set(sources.map(s=>s.chapter))],
@@ -128,12 +151,21 @@ export function sortStoryRecords(records,sort='recommended',type=''){
  })
 }
 
+// Legacy state filters describe older clients' coarse grouping only. A statement
+// can coexist with a later correction. Neither proves what the reader knows.
+const visibilityFilters=['revealed','unrevealed','unmarked','unlinked','narration','statement','hint','correction','reveal']
+export function matchesVisibility(visibility,filter){
+ if(!visibility)return false
+ if(filter==='unlinked')return visibility.revelations.length===0
+ return visibility.state===filter||visibility.revelations.some(item=>item.presentation===filter)
+}
+
 export function validatePresentationOptions(options){
  if(options.participant!==undefined && (typeof options.participant!=='string'||!options.participant||
-    !['knowledge','portrait','state','relation'].includes(options.type)))throw Error('人物栏目需要资料类型和人物标识')
+    !['knowledge','portrait','state','relation','event'].includes(options.type)))throw Error('人物栏目需要资料类型和人物标识')
  if(options.dimension&&(!['summary','rhythm','emotion','style','theme','logic'].includes(options.dimension)||options.type!=='analysis'))throw Error('分析维度无效')
  if(options.thread_kind&&(!['conflict','mystery','foreshadowing','relationship','goal'].includes(options.thread_kind)||options.type!=='thread'))throw Error('线索类别无效')
- if(options.reader_visibility&&(!['revealed','unrevealed','unmarked'].includes(options.reader_visibility)||options.type!=='world_rule'))throw Error('读者揭露筛选无效')
+ if(options.reader_visibility&&(!visibilityFilters.includes(options.reader_visibility)||options.type!=='world_rule'))throw Error('读者揭露筛选无效')
  if(options.sort&&!['recommended','importance','source','name','references'].includes(options.sort))throw Error('未知资料排序方式')
  if(options.sort==='importance'&&options.type!=='entity')throw Error('重要程度排序仅用于实体')
  if(options.sort==='references'&&options.type!=='entity')throw Error('关联数量排序仅用于实体')

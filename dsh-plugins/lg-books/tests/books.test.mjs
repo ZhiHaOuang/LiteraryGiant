@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { readBook, describeBook, containedFile } from '../src/read.js'
 import { renameBook } from '../src/book-title.js'
+import { readManuscript } from '../src/manuscript.js'
 import { wordCount } from '../src/summary.js'
 import { createBook } from './fixture.mjs'
 
@@ -35,6 +36,69 @@ test('reads actual legacy schema, excludes candidates and avoids chapter/scene d
 test('candidate-only active prose is not counted as manuscript', () => {
   const {root,db,document}=setup();document(9,'chapter','候选章','这不是正式正文','candidate');db.close()
   assert.equal(readBook(root).chapters.length,3)
+})
+test('document and version must both be readable before counting words or showing an overview',()=>{
+  const {root,db,document}=setup()
+  writeFileSync(join(root,'ReferenceLibrary/bible/book-overview.json'),'{"text":""}')
+  document(12,'chapter','候选章','未登记的章节','candidate')
+  document(13,'scene','候选场','未登记的场景','candidate',3)
+  db.exec("UPDATE document_versions SET state='draft' WHERE id IN (12,13)")
+  db.exec("UPDATE document_versions SET state='candidate' WHERE id=7")
+  db.close()
+  const view=readBook(root)
+  assert.deepEqual(view.chapters.map(c=>c.id),[1,3,5])
+  assert.equal(view.words,wordCount('林澈关上灯。海风停了。潮水上涨，她没有回头。'))
+  assert.ok(!view.overview)
+  assert.deepEqual(view.outlines,[])
+})
+
+test('an unavailable chapter edition reserves the position and cannot fall back to an obsolete scene',()=>{
+  const {root,db}=setup()
+  db.exec("UPDATE document_versions SET state='candidate' WHERE id=1")
+  db.close()
+  const view=readBook(root)
+  assert.deepEqual(view.chapters.map(c=>c.id),[1,3,5])
+  assert.equal(view.chapters[0].words,0)
+  assert.equal(view.chapters[0].version,null)
+  assert.equal(view.chapters[0].source,'unavailable')
+  assert.equal(view.words,wordCount('潮水上涨，她没有回头。'))
+  assert.throws(()=>readManuscript(root,1),/当前正文版本/)
+})
+test('unreadable current prose reports a state error without exposing it or hiding explicit candidate history', () => {
+  const {root,db}=setup()
+  const original=readManuscript(root,1)
+  const candidate=original.versions.find(v=>v.state==='candidate')
+  assert.equal(readManuscript(root,1,candidate.id).selected.content,'候选文本不能计入正式正文')
+  for (const table of ['documents','document_versions']) {
+    const set=db.prepare(`UPDATE ${table} SET state=? WHERE id=1`)
+    for (const state of ['candidate','archived','rejected','unknown']) {
+      set.run(state)
+      assert.throws(()=>readManuscript(root,1),error=>/当前正文版本.*状态/.test(error.message) && !error.message.includes('关上灯'))
+      assert.throws(()=>readManuscript(root,2),/当前正文版本.*状态/)
+    }
+    for (const state of ['draft','final','accepted']) {
+      set.run(state)
+      assert.equal(readManuscript(root,1).document.content,original.document.content)
+    }
+  }
+  db.exec('UPDATE documents SET active_version_id=4 WHERE id=1')
+  db.close()
+  assert.throws(()=>readManuscript(root,1),/请选择具有当前正文版本/)
+  assert.throws(()=>readManuscript(root,6),/请选择具有当前正文版本/)
+})
+test('revoking a scene invalidates a chapter snapshot without reading the blocked text', () => {
+  const {root,db}=setup()
+  const original=readManuscript(root,1)
+  db.exec("UPDATE document_versions SET state='rejected' WHERE id=2")
+  const blocked=readManuscript(root,1)
+  assert.notEqual(blocked.token,original.token)
+  assert.equal(blocked.document.content,original.document.content)
+  assert.throws(()=>readManuscript(root,2),/当前正文版本.*状态/)
+  db.exec("UPDATE document_versions SET content='已撤回的未公开内容' WHERE id=2")
+  assert.equal(readManuscript(root,1).token,blocked.token)
+  db.exec('UPDATE documents SET active_version_id=NULL WHERE id=2')
+  db.close()
+  assert.throws(()=>readManuscript(root,1),/整章快照不完整/)
 })
 test('refuses a database belonging to another project', () => {
   const {root,db}=setup();db.prepare("UPDATE project_meta SET value='other' WHERE key='project_id'").run();db.close()

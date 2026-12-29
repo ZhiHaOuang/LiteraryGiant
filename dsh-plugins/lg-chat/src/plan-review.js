@@ -1,9 +1,11 @@
 import {createHash,randomUUID} from 'node:crypto'
-import {anchorLabel,comparePlan,requiresOrder,driftLabel,touchesDraft} from './planning-drift.js'
+import {anchorLabel,comparePlan,requiresOrder,driftLabel,touchesDraft,eventBody,quotedEvent} from './planning-drift.js'
+import {crossChapterChecks,hasKnowledgeChannel} from './cross-chapter-logic.js'
+import {settledAttributions} from './chapter-audit.js'
 import {refreshPlot} from './plot-synopsis.js'
 import {repairNumbers} from './planning-batches.js'
 import {applyReviews,beginReview} from './event-review.js'
-import {continuityFindings} from './story-continuity.js'
+import {continuityFindings,sameConflict} from './story-continuity.js'
 import {savedWork,restoreWork} from './planning-handoff.js'
 import {assessPlanning} from './planning-outcome.js'
 import {renderChapterReply} from './chapter-work.js'
@@ -47,6 +49,14 @@ function confirmedMoves(work,declarations,accepted){
   return moves
 }
 
+// A short quote can omit the actor or a preceding negation. Pin the
+// surrounding sentence as well, without tying approval to unrelated scenes.
+function quoteContext(scoped,chapter,quote){
+  const card=scoped.find(c=>c.number===chapter)
+  if(!card)return null
+  return wording(quotedEvent(card.note,quote)??eventBody(card.note))
+}
+
 // A version represents the decision, not how many other chapters have
 // arrived. Keep dates, negations and the actual replacement. An outline can
 // become a card without changing the question. For unresolved comparisons
@@ -58,7 +68,7 @@ function decisionVersion(f,scoped,source){
   }
   if(f.kind==='source'||f.kind==='continuity'){
     return hash([f.kind,f.kind==='source'?source:null,f.earlier,f.paragraph,f.chapter,f.character,
-      wording(f.expected),wording(f.proposal)])
+      wording(f.expected),wording(f.proposal),quoteContext(scoped,f.earlier,f.expected),quoteContext(scoped,f.chapter,f.proposal)])
   }
   return hash([f,f.outline?null:scoped.map(c=>[c.number,c.title,c.note])])
 }
@@ -103,10 +113,22 @@ export function draftComparison(work,board,final=false){
   result.findings.push(...cross)
   if(cross.length)result.crossChecks=cross.length
   const findings=[]
+  let settled
+  const typed=new Set([...work.audit?.issues??[],...work.audit?.resolved??[]].filter(i=>i.attribution).map(i=>i.version))
   for(const f of result.findings){
     const scoped=cards.filter(c=>c.number===f.earlier||c.number===f.chapter||c.number>=f.from&&c.number<=f.to)
-    const version=decisionVersion(f,scoped,work.candidate?.source?.fingerprint)
-    if(accepted.has(version))continue
+    const source=work.candidate?.source?.fingerprint
+    const version=decisionVersion(f,scoped,source)
+    if(accepted.has(version)&&!typed.has(version))continue
+    // A re-quote may reuse a vote only if the exact original decision
+    // still matches the current two events, including their subjects.
+    if((f.kind==='source'||f.kind==='continuity')&&work.decisions?.some(d=>d.answer===accept&&
+      d.changes?.some((v,i)=>v.kind===f.kind&&v.character===f.character&&sameConflict(v,f,scoped)&&
+        !typed.has(d.versions?.[i])&&d.versions?.[i]===decisionVersion(v,scoped,source))))continue
+    if(f.kind==='continuity'&&typed.size){
+      settled??=settledAttributions(work,board)
+      if(settled(f))continue
+    }
     const chapter=scoped.find(c=>c.number===f.chapter)??scoped[0]
     const proposal=f.proposal??(f.kind==='check'&&scoped.length>1?scoped.map(c=>'第 '+c.number+' 章 · '+c.title).join('，'):chapter?.note)
     findings.push({...f,version,...proposal?{proposal}:{}})
@@ -114,11 +136,13 @@ export function draftComparison(work,board,final=false){
   return applyReviews({...result,findings},work.assessments)
 }
 
+const draftRows=work=>work.staged?.rows??(work.pending?.board??work.edit?.board)?.beats.flatMap(b=>b.chapters)??[]
+
 // Only project the affected, already drafted cards into the review panel.
 // Show no private checkpoints, undrafted chapters or unrelated passages.
 export function reviewView(state){
   if(state?.kind!=='drift')return null
-  const rows=state.rows??state.work.staged?.rows??state.work.pending?.board.beats.flatMap(b=>b.chapters)??[]
+  const rows=state.rows??draftRows(state.work)
   return {id:state.id,...state.focus?{focus:state.focus.number}:{},findings:state.findings.map(f=>{
     const cards=rows.filter(c=>c.number===state.focus?.number||touchesDraft(f,c.number)).map(({number,title,note})=>({number,title,note}))
     return {...f,cards,editNumbers:state.focus?[]:repairNumbers([f],rows),...f.kind==='check'&&!f.verdict&&cards.length?{proposal:undefined}:{}}
@@ -128,6 +152,9 @@ export function reviewView(state){
 function description(f){
   if(f.kind==='source')return (f.character?'涉及第 '+f.affected.join('、')+' 章。':'')+'正文第 '+f.earlier+' 章第 '+f.paragraph+' 段「'+f.expected+'」\n暂拟第 '+f.chapter+' 章「'+f.proposal+'」\n'+f.reason
   if(f.kind==='continuity')return '第 '+f.earlier+' 章「'+f.expected+'」\n第 '+f.chapter+' 章「'+f.proposal+'」\n'+f.reason
+  if(f.order==='before'&&f.before&&f.before.chapter>f.chapter)
+    return anchorLabel(f)+'原定「'+f.expected+'」\n应先发生 · 第 '+f.before.chapter+' 章「'+f.before.passage+
+      '」\n应后发生 · 第 '+f.chapter+' 章「'+f.proposal+'」\n'+f.reason
   return anchorLabel(f)+'原定「'+f.expected+'」\n'+driftLabel(f)+(f.proposal?'。草案写作「'+f.proposal+'」':'')
 }
 
@@ -136,8 +163,8 @@ function description(f){
 export function suspendDraft(store,id,work,before,comparison,callId){
   // Unrelated chapters get their own decision. A move is one decision
   // spanning both locations. A future outline has no cards to rewrite.
-  const rows=work.staged?.rows??work.pending?.board.beats.flatMap(b=>b.chapters)??[]
-  const scopeKey=f=>repairNumbers([f],rows).join(',')
+  const rows=draftRows(work)
+  const scopeKey=f=>f.kind==='source'||f.kind==='continuity'?f.version:repairNumbers([f],rows).join(',')
   const first=scopeKey(comparison.findings[0])
   const findings=comparison.findings.filter(f=>scopeKey(f)===first)
   const remaining=comparison.findings.filter(f=>scopeKey(f)!==first)
@@ -176,9 +203,21 @@ export function suspendDraft(store,id,work,before,comparison,callId){
 export function reviewFocusedEdit(store,id,work,before,draft,callId,chapters=[],receipt,history=[]){
   const cards=board=>board.beats.flatMap(b=>b.chapters)
   const number=work.focus.number,rows=cards(draft)
-  const identity=f=>hash([f.earlier,f.paragraph,f.chapter,f.reason,f.proposal,f.affected?.includes(number)])
-  const prior=new Set(continuityFindings(cards(before.board),[],chapters,history).map(identity))
-  const findings=continuityFindings(rows,[],chapters,history).filter(f=>!prior.has(identity(f))).map(f=>({...f,version:identity(f)}))
+  const identity=(f,scope)=>hash([decisionVersion(f,scope,receipt?.source?.fingerprint),f.affected?.includes(number)])
+  const old=cards(before.board)
+  // Removing a witness between two unchanged cards can break a later
+  // deduction. Re-evaluate both snapshots, including soft two-source checks.
+  // With unchanged endpoints only losing the last valid channel reopens a
+  // question. A different receipt, an unrelated edit or a pre-existing gap
+  // does not, and this guard never excuses a new conclusion.
+  const lost=p=>p.kind==='attribution'&&number<=p.chapter&&hasKnowledgeChannel(p,old)&&!hasKnowledgeChannel(p,rows)
+  const inspect=(cards,previous=false)=>[
+    ...continuityFindings(cards,[],chapters,history),
+    ...crossChapterChecks(cards).filter(p=>p.earlier&&!(previous&&lost(p))).map(({earlier,chapter,prior,passage,reason})=>({
+      kind:'continuity',earlier,chapter,from:chapter,to:chapter,expected:prior,proposal:passage,reason}))
+  ]
+  const prior=new Set(inspect(old,true).map(f=>identity(f,old)))
+  const findings=inspect(rows).map(f=>({...f,version:identity(f,rows)})).filter(f=>!prior.has(f.version))
   if(!findings.length)return
   const {title,note}=rows.find(c=>c.number===number)
   const task={id:'drift:'+randomUUID(),title:'第 '+number+' 章的新改动会影响前后衔接，是否保留？',
@@ -200,7 +239,7 @@ function resolveFocusedEdit(store,id,before,state,answer,turn,step){
   const {number,title,note}=state.focus
   const board={...before.board,tasks:before.board.tasks.map(t=>t.id===state.id?{...t,status:'done'}:t)}
   if(answer===accept)board.beats=board.beats.map(b=>refreshPlot(b,b.chapters.map(c=>c.number===number?{...c,title,note}:c)))
-  const next=store.update(id,before.revision,board,'author',state.receipt)
+  const next=store.update(id,before.revision,board,'author',state.receipt,'focused')
   const summary='第 '+number+' 章 · '+(answer===accept?'已按选择更新章卡':'保留原安排，未更改任何章卡')
   store.record(id,{key:'drift-answer:'+next.revision,role:'coordinator',source:'board',at:new Date().toISOString(),
     status:'done',revision:next.revision,summary})
@@ -225,8 +264,8 @@ export function continueDraft(store,teams,agent,answer,turn,step,messageId){
   work.decisions=[...work.decisions??[],choice]
   const board={...before.board,tasks:before.board.tasks.map(t=>t.id===task.id?{...t,status:'done'}:t)}
   if(answer[3]===keep){
-    const pending=work.pending?.board
-    const rows=work.staged?.rows??pending?.beats.flatMap(b=>b.chapters)??[]
+    const pending=work.pending?.board??work.edit?.board
+    const rows=draftRows(work)
     const numbers=repairNumbers(state.findings,rows)
     if(work.outline&&state.findings.some(f=>f.outline)){
       work.outline=work.outline.map(s=>{
@@ -264,7 +303,14 @@ export function continueDraft(store,teams,agent,answer,turn,step,messageId){
       remaining=null
     }
   }
-  if(answer[3]===accept&&remaining?.findings.length){
+  // One quote can be accepted and another rejected on the same card.
+  // Collect those decisions before replacing that card, not afterwards when
+  // stageEdits has already invalidated the old quotations.
+  if(work.edit&&remaining?.findings.length){
+    const rows=draftRows(work)
+    remaining={...remaining,findings:remaining.findings.filter(f=>repairNumbers([f],rows).join(',')===work.edit.numbers.join(','))}
+  }
+  if((answer[3]===accept||work.edit)&&remaining?.findings.length){
     suspendDraft(store,agent.id,work,next,remaining,null)
     work.waitingNotice=work.reply.pause
     return work

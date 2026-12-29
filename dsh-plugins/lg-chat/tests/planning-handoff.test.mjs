@@ -8,7 +8,9 @@ import {panelProgress,projectReminders,teamActivity,turnMembers,workFeed,publicE
 import {plotStatus} from '../src/plot-status.js'
 import {reportChapterStep,requireWriteStep,renderChapterReply} from '../src/chapter-work.js'
 import {assessPlanning,coverageCorrection} from '../src/planning-outcome.js'
-import {receivePlan,decisionBoard,branchOptions,waitingSteps,planningLink,resumePlanning,singleCardBoard} from '../src/planning-handoff.js'
+import {allowPlanningCall,planningGuard,checkUpdateFields} from '../src/planning-tools.js'
+import {updateSchema} from '../src/board.js'
+import {receivePlan,planningIntegration,choiceBeforeCards,savedWork,restoreWork,decisionBoard,branchOptions,waitingSteps,planningLink,resumePlanning,singleCardBoard} from '../src/planning-handoff.js'
 
 function assignment(){
  const deliverables=['evidence','options','choice','outline','cards'].map((kind,i)=>({kind,title:['核对桥头','比较两个方向','交作者决定','组织转折','写入章卡'][i]}))
@@ -55,6 +57,30 @@ test('a receipt immediately updates evidence and options without granting a writ
  board.tasks[0].status='done'
  assert.equal(panelProgress(snapshot).status,'missing')
  assert.equal(panelProgress(snapshot).pendingCount,0)
+})
+
+test('Main prepares the choice until the corresponding author action exists',()=>{
+ const work=assignment(),handoff=receivePlan(work),before=emptyBoard()
+ const snapshot={board:before,activity:[handoff]}
+ const report=structuredClone(handoff)
+ const p=panelProgress(snapshot,{running:true})
+ assert.equal(p.status,'running')
+ assert.equal(p.active.title,'Main 整理候选与取舍')
+ assert.equal(p.pendingCount,0)
+ assert.equal(p.waiting,false)
+ assert.equal(p.steps.some(s=>s.title==='交作者决定'&&s.status==='running'),false)
+ assert.equal(plotStatus(snapshot,null,{running:true}).step.title,p.active.title)
+ assert.deepEqual(p.steps.slice(0,2).map(s=>s.status),['missing','done'])
+ assert.equal(p.report.outcome.received,2)
+ assert.deepEqual(handoff,report)
+ assert.equal(work.plan[2].title,'交作者决定')
+ const board=decisionBoard(work,before,{title:'走哪条线？',note:'两种侧重'},'dir')
+ const projection=assessPlanning(work,waitingSteps(work),before,board)
+ const saved={...projection,role:'coordinator',plannedChoices:[{id:'dir',title:'走哪条线？'}]}
+ const ready=panelProgress({board,activity:[handoff,saved]},{running:true})
+ assert.equal(ready.active.title,'交作者决定')
+ assert.equal(ready.active.status,'waiting')
+ assert.equal(ready.pendingCount,1)
 })
 
 test('native question suspends the same live step and reminders, resume and interruption are visible across both views',()=>{
@@ -262,4 +288,57 @@ test('source screening and Main review are separate and missing evidence always 
  w.candidate.basis.checks[0].issue='未引第 98 章末段落'
  assert.equal(project().outcome.supported,0)
  assert.match(renderChapterReply({revision:1,board:emptyBoard()},emptyBoard(),null,project().outcome),/待核实 · 守卫在哪.*未引第 98 章末/)
+})
+
+test('a promised choice must work before other deliverables; do not expose a writable board',()=>{
+ const work=assignment()
+ work.delivery='continue'
+ work.planning.brief='规划接下来十章，等我选定再试写片段'
+ work.candidate.basis={checks:[{question:'守卫在哪',citations:[]}],chapters:[]}
+ receivePlan(work)
+ const tools=['lg_chat_progress','lg_chat_read','lg_chat_update','ask_user_question']
+   .map(name=>({name,parameters:name==='lg_chat_update'?updateSchema:{}}))
+ const config={sessionId:'same',tools,reasoningEffort:'max'}
+ const author={id:'earlier',role:'user',source:{kind:'user'},content:[{type:'text',text:'别让守卫知道暗号。'}]}
+ const request=planningIntegration(config,[author,{role:'assistant',content:'拒收的旧稿'}],work,new Set(tools.map(t=>t.name)))
+ assert.ok(choiceBeforeCards(work))
+ assert.deepEqual(request.tools.map(t=>t.name),['lg_chat_update'])
+ const schema=request.tools[0].parameters
+ assert.deepEqual(Object.keys(schema.properties),['revision','decision'])
+ assert.ok(schema.properties.decision.properties.evidenceReview)
+ assert.equal(request.reasoningEffort,'max')
+ assert.ok(allowPlanningCall(work,request))
+ assert.ok(planningGuard(work,'lg_chat_read'))
+ assert.throws(()=>checkUpdateFields(work,{revision:0,board:emptyBoard(),decision:{}}))
+ assert.ok(!JSON.stringify(request.messages).includes('拒收的旧稿'))
+ assert.deepEqual(request.messages[0],author)
+ const board=decisionBoard(work,emptyBoard(),{title:'从哪里走？',note:'等候或追赶'},'id')
+ const link=planningLink(work,[{id:'id',title:'从哪里走？'}],board)
+ assert.equal(link.assignment.delivery,'continue')
+ assert.equal(link.assignment.brief,work.planning.brief)
+ assert.equal(link.answers[0].options.length,2)
+ const restored=restoreWork({id:'retry',work:savedWork(work,{retry:true})},2,1,'retry')
+ assert.ok(choiceBeforeCards(restored))
+ work.authorAnswer='沿河找人'
+ assert.ok(!choiceBeforeCards(work))
+ work.authorAnswer=null
+ work.contract.deliverables=work.contract.deliverables.filter(s=>s.kind!=='choice')
+ assert.deepEqual(branchOptions(work),[])
+})
+
+test('unproductive integration cannot rotate tools or fresh pending ids forever',()=>{
+ const tools=[{name:'lg_chat_update',parameters:updateSchema},{name:'lg_chat_read'}]
+ const work=assignment(),request={tools,purpose:'lg-chat-plan-integration'}
+ for(let i=0;i<5;i++){
+   work.step++
+   assert.equal(allowPlanningCall(work,{...request,tools:[...tools].reverse()}),i<3)
+ }
+ // A genuine transition to verification gets a new allowance, not each retry id.
+ for(let i=0;i<4;i++){
+   work.pending={id:'candidate-'+i,changed:[{number:8,note:'同一份稿'}]}
+   assert.equal(allowPlanningCall(work,request),i<3)
+ }
+ const retry=restoreWork({id:'new',work:savedWork(work,{retry:true})},1,1,'again')
+ assert.ok(allowPlanningCall(retry,request))
+ assert.ok(allowPlanningCall({},{tools:[{name:'unrelated'}]}))
 })

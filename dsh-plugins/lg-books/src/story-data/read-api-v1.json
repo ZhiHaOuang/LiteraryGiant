@@ -268,6 +268,19 @@
               "type": "integer",
               "minimum": 0
             },
+            "character_name_review": {
+              "type": "object",
+              "description": "仅作者有效资料目录。原文修订后仍待复核的人物称呼，与当前可见姓名或别名重合时只列当前可见编号。",
+              "required": ["visible_matches"],
+              "additionalProperties": false,
+              "properties": {
+                "visible_matches": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {"type": "string"}
+                }
+              }
+            },
             "possible_duplicates": {
               "type": "array",
               "items": {

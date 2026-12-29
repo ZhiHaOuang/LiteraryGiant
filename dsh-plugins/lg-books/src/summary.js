@@ -5,19 +5,26 @@ export function wordCount(text) {
   return han.length + words.length
 }
 
+const inactive = new Set(['candidate', 'rejected', 'archived'])
+export const isCurrentDocument = row => !inactive.has(row.state) && !inactive.has(row.version_state)
+
 export function projectSummary(documents) {
-  const active = documents.filter(row => !['candidate', 'rejected', 'archived'].includes(row.version_state))
+  const active = documents.filter(isCurrentDocument)
   const sceneGroups = new Map()
   for (const scene of active.filter(row => row.kind === 'scene')) {
     if (!sceneGroups.has(scene.parent_id)) sceneGroups.set(scene.parent_id, [])
     sceneGroups.get(scene.parent_id).push(scene)
   }
-  const chapters = active.filter(row => row.kind === 'chapter').map(row => {
+  // A visible chapter with an unavailable edition still occupies a slot.
+  // Never substitute its child scenes for a withheld chapter manuscript.
+  const chapters = documents.filter(row => row.kind === 'chapter' && !inactive.has(row.state)).map(row => {
+    const available = isCurrentDocument(row)
     const scenes = sceneGroups.get(row.id) ?? []
     // A chapter with its own prose is authoritative; otherwise its scene parts supply prose.
-    const parts = row.content?.trim() ? [row] : scenes
+    const parts = !available ? [] : row.content?.trim() ? [row] : scenes
     return { id: row.id, slug: row.slug, title: row.title, sequence: row.sequence,
-      version: row.version_number, state: row.state, source: parts === scenes ? 'scenes' : 'chapter',
+      version: available ? row.version_number : null, state: row.state,
+      source: !available ? 'unavailable' : parts === scenes ? 'scenes' : 'chapter',
       words: parts.reduce((sum, part) => sum + wordCount(part.content ?? ''), 0),
       acceptedWords: parts.filter(part => ['accepted', 'final'].includes(part.state))
         .reduce((sum, part) => sum + wordCount(part.content ?? ''), 0),

@@ -34,12 +34,21 @@ function foldUsage(state,events,from,through,inherited){
     }
     if(event.type==='step/start')state.step={turn:data.turn,step:data.step,time:event.time}
     if(event.type==='step/end')state.step=null
-    if(i>=inherited&&event.type==='assistant/message'&&Number.isFinite(event.time)){
+    // A terminal usage chunk survives an invalid tool payload in assistant/attempt.
+    const attempt=event.type==='assistant/attempt'
+    const messageEvent=event.type==='assistant/message'
+    const end=(messageEvent||attempt)&&Array.isArray(data.stream)?lastAssistantStreamChunk(data.stream,'finish'):undefined
+    // Exclude only the explicit host-only envelope. An unmetered provider reply
+    // or an old record without this marker remains an unknown request.
+    const receipt=messageEvent&&!data.usage&&!data.interrupted&&end?.reason?.kind==='stop'&&
+      end.lgOrigin==='chapter-receipt'&&!lastAssistantStreamChunk(data.stream,'usage')
+    if(i>=inherited&&(messageEvent||attempt)&&!receipt&&Number.isFinite(event.time)){
       const step=state.step?.turn===data.turn&&state.step?.step===data.step?state.step:null
       const start=Number.isFinite(step?.time)&&step.time<=event.time?step.time:event.time
-      const source=data.message?.source,usage=data.usage
+      const source=data.message?.source
+      const usage=attempt&&Array.isArray(data.stream)?lastAssistantStreamChunk(data.stream,'usage')?.usage:data.usage
       const first=Array.isArray(data.stream)?assistantStreamFirstTokenTime(data.stream):undefined
-      const finish=Array.isArray(data.stream)?lastAssistantStreamChunk(data.stream,'finish')?.reason?.kind:undefined
+      const finish=end?.reason?.kind
       const outputChars={}
       for(const block of data.message?.content??[]){
         const kind=block.type==='tool-call'?'toolarg':block.type
@@ -56,7 +65,7 @@ function foldUsage(state,events,from,through,inherited){
         telemetry.stages={ttft:first-start}
       }
       state.rows.push({seq:event.seq,started:new Date(start).toISOString(),finished:new Date(event.time).toISOString(),
-        elapsedMs:step?event.time-start:null,purpose:'agent-step',status:finish&&!['stop','tool-calls'].includes(finish)?'failed':'completed',telemetry,provider:source?.provider,model:source?.model,
+        elapsedMs:step?event.time-start:null,purpose:'agent-step',status:attempt||data.interrupted||finish&&!['stop','tool-calls'].includes(finish)?'failed':'completed',telemetry,provider:source?.provider,model:source?.model,
         usage:count(usage?.inputTokens)&&count(usage?.outputTokens)?Object.fromEntries(
           ['inputTokens','outputTokens','cacheReadTokens','cacheWriteTokens','reasoningTokens'].filter(k=>count(usage[k])).map(k=>[k,usage[k]])):null})
     }
@@ -116,7 +125,12 @@ export function createBookUsageReader(){
 const tokenKeys=['inputTokens','outputTokens','cacheReadTokens','cacheWriteTokens']
 const equalUsage=(a,b)=>a&&b&&tokenKeys.every(k=>(a[k]??0)===(b[k]??0))
 const stepKey=c=>count(c?.turn)&&count(c?.step)?c.turn+'/'+c.step:null
-const forwarded=new Set(['lg-team-chapter-review','lg-chat-opening-plan','lg-chat-chapter-step','lg-chat-step-receipt'])
+// Only add paid streams forwarded to a native assistant/message. Never
+// reconcile unrelated auxiliary calls (e.g. a simultaneous title request).
+const forwarded=new Set([
+  'lg-team-chapter-review','lg-chat-opening-plan','lg-chat-chapter-step','lg-chat-step-receipt',
+  'lg-chat-event-review','lg-chat-plot-selection','lg-chat-card-edit','lg-chat-plan-integration','lg-team-refinement'
+])
 
 function insert(map,key,value){
   if(!map.has(key))map.set(key,[])
@@ -166,6 +180,9 @@ export function mergeSessionUsage(stored,native){
     let match,nearest=Infinity,step,receipt
     for(const e of candidates){
       if(used.has(e.row.id))continue
+      // A failed attempt with an unknown bill is not the next successful reply.
+      if(e.row.status==='failed'&&sample.status==='completed')continue
+      if(sample.status==='failed'&&e.row.status==='completed'&&!equalUsage(e.row.usage,sample.usage))continue
       if(e.row.purpose==='lg-chat-chapter-step')step=e
       if(e.row.purpose==='lg-chat-step-receipt')receipt=e
       if(e.row.usage&&sample.usage&&!equalUsage(e.row.usage,sample.usage))continue

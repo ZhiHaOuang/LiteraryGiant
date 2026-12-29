@@ -97,8 +97,8 @@ export async function runRoutedMember(ctx,agent,{prepare,assignment},signal,rout
     finally{signal.removeEventListener('abort',cancel)}
   }
   const result=await invoke('lg_team_result',{task_id:task.id})
-  if(result.status!=='completed'||!result.artifact)throw Error(result.error||(assignment.role==='analysis'?'分析成员未交回有效报告':kind+'成员未交回有效候选'))
   if(result.source_stale)throw Error(kind+'期间正文或资料版本已变化，需要按新版重新'+kind)
+  if(result.status!=='completed'||!result.artifact)throw Error(result.error||(assignment.role==='analysis'?'分析成员未交回有效报告':kind+'成员未交回有效候选'))
   if(assignment.role==='analysis'&&!assignment.outline_action&&route.kind!=='trial'){
     // Routed Main cannot open more tools. Return verbatim context around each
     // verified quote, not the whole book or prose supplied by the member.

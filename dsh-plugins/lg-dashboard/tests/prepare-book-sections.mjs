@@ -45,6 +45,8 @@ const ruleSummary={section:'world',module:'core@1.summary',basis:'text',expected
 const summaries=Array.from({length:13},(_,i)=>({...ruleSummary,id:'tide-'+String(i+1).padStart(2,'0'),title:'潮汐观测 '+(i+1)}))
 summaries.at(-1).links=['keeper']
 summaries.push({...ruleSummary,id:'keeper',section:'people',title:'守灯人',text:'林澈是守灯人。',evidence:clone('person:lin').evidence})
+summaries.push({...ruleSummary,id:'injury',section:'plot',title:'伤后的去向',basis:'inference',
+ text:'受伤可能打乱守灯人的计划。',evidence:clone('event:injury').evidence,links:['keeper']})
 const {token}=outline.propose(root,{schema:'lg.outline.change.v1',book_id:batch.book_id,beat:'合成环境摘要',changes:summaries},'fixture-writer')
 outline.review(root,token,{decision:'approved',reason:'合成排版测试'},'fixture-reviewer')
 outline.commit(root,token)

@@ -26,8 +26,13 @@ export function panelProgress(snapshot,{running=false,pending=false,stale=false}
   const status=stale?'unknown':waiting?'waiting':ended&&['failed','paused'].includes(ended.status)?ended.status:
     ['missing','partial','failed'].includes(result)?result:result==='done'?'idle':running?'running':
     work.steps.some(s=>s.status==='running')?'paused':'idle'
-  const steps=work.steps.map(s=>{
+  const steps=work.steps.map((s,i)=>{
     if(s.status==='waiting'&&!waiting&&outcome?.status==='waiting')return {...s,status:'partial'}
+    // The scheduler is already on the choice step while Main is preparing
+    // the question. The author's label belongs to the actionable receipt.
+    if(s.status==='running'&&outcome?.kinds?.[i]==='choice'&&!waiting&&!outcome.pending){
+      s={...s,preparingChoice:true,title:outcome.hasResult?'Main 整理候选与取舍':'Main 准备候选方向'}
+    }
     if(s.status!=='running'||status==='running')return s
     return {...s,status:status==='done'||status==='idle'?'paused':status}
   })

@@ -1,3 +1,4 @@
+export const projectionVersion='cards-v1'
 export const chapterNoteLimit=2000
 export const chapterNoteSchema={type:'string',maxLength:chapterNoteLimit,description:'本章场景、因果与承接条件。尽量精炼，最多 '+chapterNoteLimit+' 字符。'}
 export const kinds=['analysis','planning','writing','review','foreshadowing','style','author_review','preparation']
@@ -66,10 +67,14 @@ function plotFields(row){
     if(!Array.isArray(ids)||ids.length>8||ids.some(id=>typeof id!=='string'||!id.trim()||id.length>160)||new Set(ids).size!==ids.length)throw Error('文学资料关联无效或超出每类 8 条')
     storyRefs[kind]=ids
   }
-  return {goal:text(row.goal??'',240,'情节目标'),goalProposal,storyRefs}
+  const selected=row.synopsisOrigin===projectionVersion&&Array.isArray(row.synopsisLines)&&
+    row.synopsisLines.length>=2&&row.synopsisLines.length<=7&&row.synopsisLines.every(Number.isSafeInteger)
+  return {goal:text(row.goal??'',240,'情节目标'),goalProposal,storyRefs,
+    ...selected?{synopsisLines:[...row.synopsisLines]}:{},
+    ...[projectionVersion,'author'].includes(row.synopsisOrigin)?{synopsisOrigin:row.synopsisOrigin}:{}}
 }
 // Fields added to v2 remain optional for existing callers; omission is not deletion.
-export function withPlotFields(previous,input){
+export function withPlotFields(previous,input,allowOrigin=false){
   if(!Array.isArray(input?.beats))return input
   const tasks=Array.isArray(input.tasks)?input.tasks.map(task=>{
     const old=previous.tasks?.find(t=>t.id===task?.id)
@@ -78,8 +83,10 @@ export function withPlotFields(previous,input){
   }):input.tasks
   return {...input,tasks,beats:input.beats.map(beat=>{
     const old=previous.beats.find(b=>b.id===beat?.id)
-    if(!old)return beat
-    return {goal:old.goal,goalProposal:old.goalProposal,storyRefs:old.storyRefs,...beat}
+    if(!beat||typeof beat!=='object')return beat
+    const origin=allowOrigin?beat.synopsisOrigin??old?.synopsisOrigin:old?.synopsisOrigin
+    const indices=allowOrigin?beat.synopsisLines:old?.synopsisLines
+    return {...old?{goal:old.goal,goalProposal:old.goalProposal,storyRefs:old.storyRefs}:{},...beat,synopsisOrigin:origin,synopsisLines:indices}
   })}
 }
 export function protectGoals(previous,next,actor){

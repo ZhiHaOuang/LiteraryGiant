@@ -1,3 +1,4 @@
+.lgd-outline-main .lgd-summary-citations{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:11px;line-height:1.55;overflow-wrap:anywhere}
 .lgd-data-head{display:flex;gap:12px;align-items:center;justify-content:space-between}.lgd-data-head p{flex:1}.lgd-data-head button{flex:none}
 .lgd-data-overview{display:flex;gap:20px;flex-wrap:wrap;font-size:11px;color:var(--dsw-alias-label-secondary);padding:6px 0 12px}.lgd-data-overview b{font-size:15px;color:var(--dsw-alias-label-primary);margin:0 3px;font-variant-numeric:tabular-nums}
 .lgd-data-tabs{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:12px}.lgd-data-tabs button{display:flex;gap:7px;align-items:center}.lgd-data-tabs button[aria-pressed=true]{background:var(--lgd-track);font-weight:600}.lgd-data-tabs button span{color:var(--dsw-alias-label-secondary);font-size:10px}
@@ -18,7 +19,16 @@
 .lgd-identity-assignment{margin:8px 0;padding-left:10px;border-left:2px solid var(--lgd-accent)}
 @container lg-dashboard (max-width:480px) { .lgd-data-order .lgd-muted { flex-basis:100%; } .lgd-story-data .lgd-pager { flex-wrap:wrap; } }
 
-.lgd-time-controls{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin:12px 0}.lgd-time-controls label{display:flex;flex-direction:column;gap:5px;font-size:11px;min-width:0;flex:1}.lgd-time-controls select{width:100%;max-width:100%;min-width:0}.lgd-time-group{margin:14px 0;border-top:1px solid var(--dsw-alias-border-l3);padding-top:8px}.lgd-time-group h4,.lgd-time-conflicts h4{font-size:12px;margin:0 0 8px}.lgd-time-record{margin:6px 0;padding:7px 10px;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;overflow-wrap:anywhere}.lgd-time-record>summary{display:flex;gap:10px;justify-content:space-between;align-items:center;cursor:pointer;font-size:12px}.lgd-time-record>summary strong{font-weight:550}.lgd-time-record p{font-size:12px;line-height:1.6}.lgd-time-record blockquote{border-left:2px solid var(--dsw-alias-border-l3);padding-left:10px;margin:10px 0}.lgd-time-record small{color:var(--dsw-alias-label-secondary);font-size:10px}.lgd-time-conflicts{margin:12px 0;padding:10px;border:1px solid var(--dsw-alias-border-l3);border-radius:8px}.lgd-time-conflicts p,.lgd-time-relations li{font-size:12px;line-height:1.6}.lgd-time-relations ul{padding-left:20px}.lgd-time-relations>summary{font-size:12px;cursor:pointer}.lgd-story-data-shell>.lgd-data-tabs{margin:0 0 10px}
+.lgd-time-controls{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin:12px 0}.lgd-time-controls label{display:flex;flex-direction:column;gap:5px;font-size:11px;min-width:0;flex:1}.lgd-time-controls select{width:100%;max-width:100%;min-width:0}.lgd-time-controls.lgd-reading-limit{align-items:center;margin:6px 0;gap:6px 10px}
+.lgd-reading-limit label{flex:none;flex-direction:row;align-items:center;max-width:100%}
+.lgd-reading-limit select{width:auto;flex:1}
+.lgd-reading-limit .lgd-muted{font-size:11px}
+@container lg-dashboard (max-width:480px){
+ .lgd-time-controls.lgd-reading-limit{align-items:stretch;flex-direction:row}
+ .lgd-time-controls.lgd-reading-limit label{flex:1 1 130px}
+ .lgd-time-controls.lgd-reading-limit .lgd-muted{flex-basis:100%}
+}
+.lgd-time-group{margin:14px 0;border-top:1px solid var(--dsw-alias-border-l3);padding-top:8px}.lgd-time-group h4,.lgd-time-conflicts h4{font-size:12px;margin:0 0 8px}.lgd-time-record{margin:6px 0;padding:7px 10px;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;overflow-wrap:anywhere}.lgd-time-record>summary{display:flex;gap:10px;justify-content:space-between;align-items:center;cursor:pointer;font-size:12px}.lgd-time-record>summary strong{font-weight:550}.lgd-time-record p{font-size:12px;line-height:1.6}.lgd-time-record blockquote{border-left:2px solid var(--dsw-alias-border-l3);padding-left:10px;margin:10px 0}.lgd-time-record small{color:var(--dsw-alias-label-secondary);font-size:10px}.lgd-time-conflicts{margin:12px 0;padding:10px;border:1px solid var(--dsw-alias-border-l3);border-radius:8px}.lgd-time-conflicts p,.lgd-time-relations li{font-size:12px;line-height:1.6}.lgd-time-relations ul{padding-left:20px}.lgd-time-relations>summary{font-size:12px;cursor:pointer}.lgd-story-data-shell>.lgd-data-tabs{margin:0 0 10px}
 @container lg-dashboard (max-width:480px){.lgd-time-controls{align-items:stretch;flex-direction:column}.lgd-time-controls label{width:100%;flex:auto}.lgd-time-record>summary{align-items:start}.lgd-time-record>summary .lgd-badge{flex:none}}
 
 /* Three equal entrances; compact siblings stay above the selected full-width card. */
@@ -86,9 +96,16 @@ body[data-dsh-claude-motion=reduced] .lgd-sliding-tabs button { transition:none;
 .lgd-page .lgd-section-tabs { flex:none; flex-wrap:nowrap; white-space:nowrap; }
 .lgd-page .lgd-section-tabs[hidden],.lgd-page .lgd-compact-tabs:not(.lgd-filter-select) { display:none; }
 .lgd-page .lgd-section-controls select { min-width:0; font-size:11px; height:24px; padding-block:0; }
-@container lgd-card (max-width:720px) {
- .lgd-page .lgd-story-module[data-section=plot] .lgd-section-controls:has(select:nth-of-type(2)) .lgd-section-tabs:last-of-type { display:none; }
- .lgd-page .lgd-story-module[data-section=plot] .lgd-section-controls select:nth-of-type(2) { display:block; }
+.lgd-page .lgd-section-controls select.lgd-material-limit { margin-inline-start:auto; width:auto; flex:none; max-width:40%; }
+@container lgd-card (max-width:980px) {
+ .lgd-page .lgd-story-module[data-section=plot] .lgd-section-controls:has(select.lgd-compact-tabs:nth-of-type(2)) .lgd-section-tabs:last-of-type { display:none; }
+ .lgd-page .lgd-story-module[data-section=plot] .lgd-section-controls select.lgd-compact-tabs:nth-of-type(2) { display:block; }
+}
+@container lgd-card (max-width:750px) {
+ .lgd-page .lgd-story-module[data-section=world] .lgd-section-controls .lgd-section-tabs { display:none; }
+ .lgd-page .lgd-story-module[data-section=world] .lgd-section-controls select.lgd-compact-tabs { display:block; flex:1; }
+ .lgd-page .lgd-story-module[data-section=plot] .lgd-section-controls .lgd-section-tabs { display:none; }
+ .lgd-page .lgd-story-module[data-section=plot] .lgd-section-controls select.lgd-compact-tabs { display:block; flex:1; }
 }
 @container lgd-card (max-width:565px) {
  .lgd-page .lgd-section-controls .lgd-section-tabs { display:none; }

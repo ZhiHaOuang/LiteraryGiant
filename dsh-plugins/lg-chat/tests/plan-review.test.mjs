@@ -681,7 +681,8 @@ function portOrder(early,declared=false){
   assert.equal(sent.checks[0].order,'before')
   assert.deepEqual(sent.cards.map(c=>c.number),[11,12,13])
   const item={index:1,chapter:early?13:11,passage:arrival,before:{chapter:early?11:13,passage:exit},
-    verdict:'same',reason:'两件事都写到了'}
+    verdict:'same',reason:'两件事都写到了',
+    between:[{chapter:12,passage:'城中响起鼓声',status:'independent',reason:'鼓声不依赖任一事件。'}]}
   w.step++
   const finish=patch=>completeReview(w,{reviewId,revision:7,judgments:[{...item,...patch}]})
   return {w,board,finish,item}
@@ -712,7 +713,7 @@ test('ordered event checks require independent grounded quotes from the applicab
   w.staged.rows[0].note='守卫决定明日再放人。'
   assert.ok(draftComparison(w,board,true).findings.length)
   assert.equal(portOrder(false).finish({verdict:'changed'}).findings[0].verdict,'changed')
-  assert.equal(portOrder(true).finish({verdict:'unclear',before:undefined}).findings[0].verdict,'unclear')
+  assert.equal(portOrder(true).finish({verdict:'unclear',before:undefined,between:undefined}).findings[0].verdict,'unclear')
 })
 
 function portTransfer(approved=true){
@@ -767,6 +768,22 @@ test('a confirmed move becomes a scoped evidence check, including after a checkp
   assert.equal(store.read(agent.id).board.tasks.length,1)
   board.beats[1].chapters[0].note='守卫拒绝放行药师。'
   assert.ok(draftComparison(resumed,board,true).findings.length)
+})
+
+test('a confirmed schedule outlives a separate edit, never a changed or ambiguous declaration',()=>{
+  const inspect=(note,approved=true)=>{
+    const {w}=portTransfer(approved)
+    w.edit={numbers:[11]}
+    stageEdits(w,emptyBoard(),[{number:11,note}])
+    const restored=restoreWork({work:JSON.parse(JSON.stringify(savedWork(w)))},3,1,'edit')
+    return draftComparison(restored,reachPort(restored)).findings
+  }
+  const unrelated='守卫放走船夫。雨水沿檐角滴下。'
+  for(const issue of [inspect(unrelated,false),inspect('守卫没有放走船夫。'),inspect('没人看见守卫放走船夫。'),
+      inspect('守卫放走船夫。没人看见守卫放走船夫。')]){
+    assert.ok(issue.some(f=>f.kind==='declared'&&f.chapter===17))
+  }
+  assert.deepEqual(inspect(unrelated).map(f=>[f.kind,f.from,f.to,!!f.schedule]),[['check',17,19,true]])
 })
 
 test('the same quote cannot authorise a second destination or a cancellation',()=>{
@@ -848,7 +865,8 @@ test('the moved promise keeps its independent order rule and checks every destin
   w.step++
   const entry={chapter:17,index:1,passage:'守卫陪着药师来到关口',reason:'顺序问题',verdict:'same'}
   assert.throws(()=>completeReview(w,{...req,judgments:[entry]}),/两处/)
-  const checked=completeReview(w,{...req,judgments:[{...entry,before:{chapter:19,passage:'船夫接过通行证'}}]})
+  const checked=completeReview(w,{...req,judgments:[{...entry,before:{chapter:19,passage:'船夫接过通行证'},
+    between:[{chapter:18,passage:w.staged.rows.find(c=>c.number===18).note,status:'independent',reason:'本章未交接通行证。'}]}]})
   assert.equal(checked.findings[0].verdict,'unclear')
 })
 
@@ -904,4 +922,48 @@ test('an explicitly supplied numbered alternative is anchored to the live questi
   assert.equal(resolve(answer,{planningLink:link}).optionId,undefined)
   item.note='问题已更新'
   assert.equal(resolve(answer),undefined)
+})
+
+test('literal append binds original title, complete note, line break and author wording',()=>{
+ const board=draft(prepare(),11),card=board.beats[0].chapters[1]
+ const literal='提示：雨过以后。\n\n先听风声，再写渡船。'
+ const brief='只调整第12章的章卡，保留原章名和全部原句，在说明末尾另起一行添加「'+literal+'」其他章节和情节分组保持不变。'
+ const apply=(text,note,title=card.title)=>stageEdits({focus:{number:12,brief:text},edit:{board,numbers:[12]}},board,
+   [{number:12,note,title}]).draft.beats[0].chapters[1]
+ const expected=card.note+'\n'+literal
+ for(const [note,title] of [[expected,'另一个章名'],['改过原话。\n'+literal],[card.note+literal],
+    [expected.replace('渡船','渔船')],[expected+'\n解释。'],[expected.replace('\n\n','\n')],[expected+' ']]){
+   assert.throws(()=>apply(brief,note,title),/第 12 章.*原章名.*原句.*逐字/)
+ }
+ assert.deepEqual(apply(brief,expected),{...card,note:expected})
+ const alt=brief.replace('和全部原句','与原句').replace('另起一行添加「','换行原样追加：“').replace('」','”')
+ assert.throws(()=>apply(alt,card.note+'\n改写。'),/逐字/)
+ assert.equal(apply(alt,expected).note,expected)
+})
+
+test('quoted card concepts, examples and alternatives are not literal instructions',()=>{
+ const board=draft(prepare(),11),card=board.beats[0].chapters[1]
+ const base='只改第12章的章卡，保留原章名和原句，在说明末尾另起一行添加'
+ for(const brief of [base+'一句写作提醒。',base+'一条表达「听雨」意思的提醒。',base+'「听雨」或「看船」，任选其一。',
+    '不要求逐字。'+base+'「听雨」。',base+'「听雨」不必逐字，其他不变。',base+'「听雨」，不必逐字照抄。',base+'「听雨」这个意思即可。',base+'「听雨」「看船」。',
+    '只修改第12章的章卡，原句可以重写，末尾另起一行添加「听雨」。']){
+   const note=card.note+'\n船夫听见篷顶雨声。'
+   const result=stageEdits({focus:{number:12,brief},edit:{board,numbers:[12]}},board,[{number:12,note}])
+   assert.equal(result.draft.beats[0].chapters[1].note,note,brief)
+ }
+})
+
+test('literal append still pauses for a contradiction with the pinned text',t=>{
+ const store=createBoardStore(join(mkdtempSync(join(tmpdir(),'lg-append-')),'draft.sqlite3'))
+ t.after(()=>store.close())
+ const board=draft(prepare(),11),before=store.update(agent.id,0,board,'agent')
+ const focus={number:13,brief:'只改第13章的章卡，保留原章名和原句，在说明末尾另起一行添加「'+instant+'」。'}
+ const work={step:1,focus,edit:{numbers:[13],board}}
+ const note=board.beats[0].chapters[2].note+'\n'+instant
+ const edited=stageEdits({...work},board,[{number:13,note}]).draft
+ const result=reviewFocusedEdit(store,agent.id,work,before,edited,'append',manuscript)
+ assert.equal(result.waiting,true)
+ const state=store.read(agent.id)
+ assert.equal(state.board.tasks[0].status,'waiting')
+ assert.deepEqual(state.board.beats,before.board.beats)
 })

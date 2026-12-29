@@ -52,6 +52,40 @@ test('only committed story changes advance the book watch, including WAL and Mai
  assert.ok((await reader.read()).done)
  await watchStory(book,new AbortController().signal).body.cancel()
 })
+test('fresh watch follows immediate Main edits across WAL creation and reuse',{timeout:5000},async t=>{
+ const {book}=fixture(),db=new DatabaseSync(join(book,'.literarygiant/story.sqlite3'))
+ t.after(()=>db.close())
+ db.exec('PRAGMA journal_mode=WAL')
+ const stop=new AbortController()
+ t.after(()=>stop.abort())
+ const reader=watchStory(book,stop.signal).body.pipeThrough(new TextDecoderStream()).getReader()
+ const next=async()=>JSON.parse((await reader.read()).value)
+ let previous=await next()
+ // A client may write again directly after receiving a version. No unrelated
+ // SQL or pauses to give a newly attached file watcher time to start.
+ for(const sql of [
+  "CREATE TABLE lg_outline_heads(id TEXT,module TEXT,revision INTEGER); INSERT INTO lg_outline_heads VALUES ('p','state',1)",
+  'UPDATE lg_outline_heads SET revision=2',
+  'PRAGMA wal_checkpoint(RESTART); UPDATE lg_outline_heads SET revision=3',
+  'UPDATE lg_outline_heads SET revision=4',
+  'UPDATE lg_outline_heads SET revision=5'
+ ]){
+  db.exec(sql)
+  const stamp=await next()
+  assert.equal(stamp.data_revision,previous.data_revision)
+  assert.notEqual(stamp.outline_revision,previous.outline_revision)
+  previous=stamp
+ }
+ stop.abort()
+ assert.ok((await reader.read()).done)
+})
+test('fresh watch can be aborted or cancelled before the first version',async()=>{
+ const {book}=fixture(),stop=new AbortController()
+ const reader=watchStory(book,stop.signal).body.getReader()
+ stop.abort()
+ assert.ok((await reader.read()).done)
+ await watchStory(book,new AbortController().signal).body.cancel()
+})
 test('confirmed-only and reading cutoff stay distinct from complete author snapshot',()=>{
  const {book}=fixture(),full=readStoryOverview(book),confirmed=readStoryOverview(book,{confirmed_only:true,through_chapter:1})
  assert.equal(confirmed.total,0);assert.equal(confirmed.coverage.total_chapters,1);assert.ok(full.total>0)
@@ -127,4 +161,85 @@ test('active book cards count and paginate only valid heads while retaining appr
  const last=readStoryPage(book,{active_only:true,offset:full.total-1,limit:1})
  assert.equal(last.records[0].id,full.records.at(-1).id)
  assert.equal(readStoryOverview(book,{active_only:true}).total,full.total)
+})
+
+test('active author overview warns only on visible names overlapping revised character evidence',()=>{
+ const {book,batch}=fixture(),active={active_only:true}
+ const original=readStoryPage(book,{id:'person:yuan'}).records[0]
+ const record=structuredClone(batch.records.find(r=>r.record.id===original.id).record)
+ record.payload.aliases=['守灯人','旧称不能公开']
+ const run={...batch.run,id:'supplement:alias'}
+ importStoryData(book,{...batch,run,operation:run.id,records:[{record,expected_revision:original.revision}]})
+ const read=options=>readStoryOverview(book,{...active,...options})
+ assert.equal(read().quality.character_name_review,undefined)
+ const db=new DatabaseSync(join(book,'.literarygiant/story.sqlite3'))
+ db.prepare("INSERT INTO document_versions(document_id,version_number,state,content,reason,created_at) VALUES (3,9,'accepted','旧船离港。','正文修订','2026-12-27')").run()
+ db.prepare('UPDATE documents SET active_version_id=(SELECT max(id) FROM document_versions) WHERE id=3').run()
+ db.close()
+ const overview=read()
+ assert.ok(validate(overview),JSON.stringify(validate.errors))
+ assert.deepEqual(overview.quality.character_name_review,{visible_matches:['person:lin']})
+ assert.deepEqual(overview.quality.possible_duplicates,[])
+ assert.doesNotMatch(JSON.stringify(overview),/旧称不能公开|person:yuan/)
+ assert.equal(read({through_chapter:1}).quality.character_name_review,undefined)
+ assert.equal(read({confirmed_only:true}).quality.character_name_review,undefined)
+ assert.equal(readStoryOverview(book).quality.character_name_review,undefined)
+ const current=readStoryPage(book,{id:record.id}).records[0]
+ decideStoryRecord(book,{id:record.id,book_id:'test-book',expected_revision:current.revision,operation:'reject:alias',
+  approval:'rejected',author:'测试作者',reason:'称呼缺少依据'})
+ assert.equal(read().quality.character_name_review,undefined)
+})
+
+test('a withheld chapter version keeps its number but invalidates the current overview',t=>{
+ const {book}=fixture(),db=new DatabaseSync(join(book,'.literarygiant/story.sqlite3'))
+ t.after(()=>db.close())
+ const overview=()=>readStoryOverview(book,{active_only:true})
+ const before=overview()
+ db.prepare("UPDATE document_versions SET state='rejected' WHERE id=1").run()
+ const after=overview()
+ assert.notEqual(after.data_revision,before.data_revision)
+ assert.equal(validate(after),true)
+ assert.deepEqual(after.coverage.chapters.map(c=>c.id),[1,3,5])
+ assert.equal(after.coverage.chapters[0].record_count,0)
+ assert.ok(after.total<before.total)
+ assert.equal(readStoryPage(book,{id:'person:lin'}).records[0].freshness,'unavailable')
+ db.prepare("UPDATE document_versions SET state='accepted' WHERE id=1").run()
+ assert.deepEqual(overview(),before)
+})
+
+test('author overview remains complete beyond 500 events but a full chronology stays bounded',()=>{
+ const {book,batch}=fixture()
+ const seed=batch.records.find(x=>x.record.id==='event:healing').record
+ const records=Array.from({length:500},(_,i)=>({record:{...seed,id:'isolated:'+i,links:[]}}))
+ importStoryData(book,{...batch,operation:'many-events',records})
+ const early=readStoryOverview(book,{through_chapter:2,active_only:true})
+ assert.equal(early.capabilities.timeline_limit,undefined)
+ const current=readStoryOverview(book,{active_only:true})
+ assert.ok(validate(current),JSON.stringify(validate.errors))
+ assert.equal(current.capabilities.timeline_limit,'events')
+ assert.equal(current.counts.event,502)
+ assert.equal(current.coverage.total_chapters,3)
+ assert.equal(current.quality.unplaced_events.length,500)
+ assert.ok(current.quality.unplaced_events.includes('isolated:499'))
+ assert.equal(current.quality.unplaced_events.includes('event:injury'),false)
+ assert.equal(current.entities.some(e=>e.name==='林澈'),true)
+ assert.equal(readStoryPage(book,{active_only:true,type:'event',offset:500}).data_revision,current.data_revision)
+ assert.throws(()=>collectStoryView(book),/500 个事件/)
+ assert.throws(()=>readStoryTimeline(book,{include_candidates:true}),/500 个事件/)
+})
+
+test('over-limit placement flags agree with the timeline for hidden, anchored and explicit edges',async()=>{
+ const {eventOverview,timelineView}=await import('../src/story-data/temporal.js')
+ const event=(id,story_time={},links=[])=>({id,type:'event',story_time,links})
+ const anchor=(id,point='start')=>({offset:{anchor_event:id,anchor_point:point,min:1,max:1,unit:'day'}})
+ const rows=[event('fixed',{coordinate:{axis:'A',unit:'day',start_min:1,start_max:1,end_min:2,end_max:2}}),
+  event('anchored',anchor('fixed')),event('unknown'),event('inconclusive',anchor('unknown')),
+  event('later',anchor('missing','end')),event('before'),event('after'),
+  {id:'clue',type:'thread',story_time:{after_event:'before',before_event:'after'}},
+  event('same',{},[{relation:'simultaneous',target:'together'}]),event('together'),
+  event('overlap',{},[{relation:'overlaps',target:'during'}]),event('during'),
+  event('floating'),event('future',anchor('floating','end'))]
+ const full=timelineView(rows)
+ assert.deepEqual(full.unplaced,['inconclusive','later','unknown'])
+ assert.deepEqual(eventOverview(rows,5001),{unplaced:full.unplaced,limit:'records'})
 })

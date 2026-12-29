@@ -1,6 +1,17 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {validateStoryResponse,STORY_READ_API,shouldRestartStoryPage,withCharacterPortraits} from '../src/story-read.js'
+import {linkedRecordKey,validateStoryResponse,STORY_READ_API,shouldRestartStoryPage,withCharacterPortraits} from '../src/story-read.js'
+test('an opened detail survives repagination only in the same book, reader and chapter scope',()=>{
+ const source={api_version:STORY_READ_API,book_id:'book',data_revision:'one',offset:0,limit:10}
+ const args=['path','9','world','p1','scene:id']
+ const key=linkedRecordKey(source,...args)
+ assert.equal(linkedRecordKey({...source,offset:12,limit:3,records:[]},...args),key)
+ for(const change of [{api_version:'other'},{book_id:'other'},{data_revision:'two'}])
+  assert.notEqual(linkedRecordKey({...source,...change},...args),key)
+ for(let i=0;i<args.length;i++)
+  assert.notEqual(linkedRecordKey(source,...args.map((v,n)=>n===i?'other':v)),key)
+})
+
 test('dashboard refuses incompatible/incomplete reads instead of displaying empty data',()=>{
  const value={api_version:STORY_READ_API,data_revision:'a'.repeat(64),book_id:'test-book',records:[],chapters:[],entities:[],runs:[],catalog:{},counts:{},directory:{},total:0,offset:0,limit:8}
  assert.equal(validateStoryResponse('story-data',value),value)

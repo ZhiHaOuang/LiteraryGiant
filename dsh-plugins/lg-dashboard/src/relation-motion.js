@@ -126,9 +126,10 @@ export function useRelationMotion(id){
   followLinks(plot,current,tracks,animate)
   for(const node of plot.querySelectorAll(fading))
    animate(node,[{opacity:0},{opacity:1}],200,node.tagName==='svg'?66:135)
-  // The previous person's name changes the space to the left of the title.
+  // The title fills the row again when the back button disappears. Fade it
+  // in there: moving that full-width box right would scroll the book canvas.
   const title=card.querySelector('.lgd-dossier-title')
-  const dx=previous.titleX-title.getBoundingClientRect().left
+  const dx=Math.min(0,previous.titleX-title.getBoundingClientRect().left)
   animate(title,[{opacity:.4,transform:'translateX('+dx+'px)'},{opacity:1,transform:'none'}],260)
   animate(card.querySelector('.lgd-dossier-head>.lgd-dossier-back'),[{opacity:0},{opacity:1}],160,dx<-10?120:0)
   for(const node of card.querySelectorAll('.lgd-dossier-body>.lg-protocol-browser,.lgd-relation-reading'))

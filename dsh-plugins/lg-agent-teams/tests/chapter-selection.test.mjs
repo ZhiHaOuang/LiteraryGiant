@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {requestedChapters} from '../src/chapter-selection.js'
+import {chapterNumber,requestedChapters,planningMaterials,continuationTarget} from '../src/chapter-selection.js'
 
 test('the planning source contains only specifically requested manuscript chapters',()=>{
  const cases=[
@@ -39,4 +39,85 @@ test('a negative reading clause never grants a chapter or erases a different pos
  assert.throws(()=>requestedChapters('先检查第1章，再规划第3章，不要阅读第1章',true),/冲突/)
  assert.throws(()=>requestedChapters('不许读第2至4章，参考第1、3章规划第5章'),/冲突/)
  assert.throws(()=>requestedChapters('不要读正文，参考第1章，规划第3章'),/冲突/)
+})
+
+test('limiting supplementary materials preserves the separate manuscript boundary',()=>{
+ assert.throws(()=>requestedChapters('只用正文里的证据'),/章/)
+ for(const msg of ['别用档案','请不要读人物档案','不查资料','别参考 Main','别参考任何资料档案','不要查阅现有的人物资料','档案资料这次别读','只用正文中的证据，人物资料这次不看']){
+   const task='规划第2章之后的内容，'+msg
+   assert.equal(planningMaterials(task),'prose',msg)
+   if(!msg.startsWith('只'))assert.equal(continuationTarget(task,null,()=>2),2,msg)
+   assert.deepEqual(requestedChapters('先参考第1章的原文，'+msg),[1],msg)
+ }
+ for(const msg of ['不要读正文','别参考任何正文和资料档案','不要读任何人物资料和原文','仅凭已有章卡','不要读资料和正文','不要读手稿和档案','别用人物资料和前文','第1章原文不要读','正文和档案都不看','原文和人物档案不看']){
+   const task='规划第2章之后的内容，'+msg
+   assert.equal(continuationTarget(task,null,()=>2),null,msg)
+ }
+ for(const msg of ['只看第1、2章正文','仅使用第1至2章的原文','仅凭第一、二章手稿','只阅读原文第1和第2章','只看第 1 章和第 2 章的原文']){
+   assert.equal(planningMaterials(msg),'prose',msg)
+   assert.deepEqual(requestedChapters(msg),[1,2],msg)
+ }
+})
+
+test('a direct continuation at a numbered chapter is an anchor, not a list of chapters to fetch',()=>{
+ for(const request of [
+   '请接着第100章规划下一章。','接着第 100 章，给我两个方案。','帮我紧接着第一百章的结尾安排下一章。',
+   '延续第100章，给出后续走向。','接着第100章往下规划，不用人物档案。','承接第100章，规划第101章。'
+ ]){
+   assert.deepEqual(requestedChapters(request),[],request)
+   assert.equal(continuationTarget(request,null,()=>assert.fail('unrelated latest')),100,request)
+ }
+ assert.deepEqual(requestedChapters('只看第99章原文，接着第100章规划下一章。'),[99])
+ assert.equal(planningMaterials('接着第100章，别参考人物档案。'),'prose')
+})
+
+test('negative, quoted, ambiguous, relative or board-only references do not authorize a new position',()=>{
+ for(const request of [
+   '不要接着第100章规划下一章。','别从第100章之后继续。','不是从第100章之后规划。',
+   '不想接着最后一章，先聊人物。','不要再从最新一章往下。','接着第100章，先不要规划，只讨论标题。',
+   '接着第100章，或从第99章之后开始。','接着第100章规划，或接着第99章规划。','接着第100章，接着最后一章。',
+   '“接着第100章规划下一章”','『从第100章之后规划』','`从第100章之后规划` 怎么翻译？',
+   '只用工作板，接着第100章规划下一章。','接着第100章的章卡安排下一章。','接着第100章后半段修改。',
+   '上次说接着第100章规划下一章。','先改第一章，接着第3章改字。','不看正文，接着第100章规划下一章。',
+   '接着两章，安排第四章。','下一章之后呢？','前三章之后再说。','先写三章之后再考虑。','接着第0章规划。'
+ ])assert.equal(continuationTarget(request,null,()=>assert.fail(request)),null,request)
+})
+
+test('whole chapter numbers cannot be pieced together from ranges, fractions or counts',()=>{
+ for(const [label,num] of [['十',10],['十二',12],['两百零三',203],['一千零二十',1020],['一〇二',102],['003',3]]){
+   assert.equal(chapterNumber(label),num)
+   assert.equal(continuationTarget('从第'+label+'章之后规划。'),num)
+ }
+ for(const label of ['二十十','十百','三三十','千一千','90071992547409920']){
+   assert.equal(chapterNumber(label),0,label)
+   assert.equal(continuationTarget('第'+label+'章之后规划。'),null)
+   assert.throws(()=>requestedChapters('参考第'+label+'章，规划后续。'),/章/)
+ }
+ for(const brief of ['第12.5章之后','第10到12章之后','第10章至第12章之后','读一章之后再安排。',
+   '编好一百章之后给我看。','我没让你从第12章之后安排。','修饰这句：‘第十二章之后的剧情’。',
+   '当事人问我接着最后一章规划下一章。','接着第12章的章纲，不读正文。']){
+   assert.equal(continuationTarget(brief,null,()=>assert.fail(brief)),null,brief)
+ }
+})
+
+test('a specific chapter ending can anchor a plan without authorizing a list, a card or other material',()=>{
+ for(const request of ['从第十二章结尾往下规划。','请帮我紧接着第十二章的结尾规划下一章。','承接第12章末尾的冲突，规划接下来一章。',
+   '接续本书的第十二章，规划一章。','帮我接着第12章继续做一个规划。']){
+   assert.equal(continuationTarget(request),12,request)
+ }
+ for(const excluded of ['不用主档和人物资料','别参考任何背景资料、人物档案']){
+   const text='接着第12章规划下一章，'+excluded
+   assert.equal(continuationTarget(text),12)
+   assert.equal(planningMaterials(text),'prose')
+ }
+ assert.equal(continuationTarget('接着第12章规划下一章，不用主档和正文'),null)
+})
+
+test('from a numbered chapter onward needs a direct continuation and never grants arbitrary chapters',()=>{
+ for(const s of ['从第100章往后，先分析旧事，再规划第101章。','从第十二章往下规划。'])
+  assert.equal(continuationTarget(s),s.includes('100')?100:12)
+ for(const s of ['不是从第100章往后规划。','从第100章往后数五章。','从第100章往后，别读正文。','“从第100章往后规划”是他的原话。','从第100章开始列章名。','从第100章往后，接着第99章。'])
+  assert.equal(continuationTarget(s),null,s)
+ assert.deepEqual(requestedChapters('从第100章往后，先核对第3章，再规划第101章。',true),[3])
+ assert.throws(()=>requestedChapters('先分析原文，再规划。',true),/章/)
 })

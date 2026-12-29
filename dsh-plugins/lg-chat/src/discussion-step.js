@@ -57,6 +57,9 @@ export async function* executeDiscussionStep(llm,request,onChunk){
     if(initialUsage)for(const chunk of receipt.chunks.filter(c=>c.type==='usage')){
       const combined={}
       for(const key of Object.keys(chunk.usage))if(Number.isFinite(initialUsage[key])&&Number.isFinite(chunk.usage[key]))combined[key]=initialUsage[key]+chunk.usage[key]
+      // Either of the two disjoint calls may omit a zero cache counter.
+      for(const key of ['cacheReadTokens','cacheWriteTokens'])if(initialUsage[key]!=null||chunk.usage[key]!=null)
+        combined[key]=(initialUsage[key]??0)+(chunk.usage[key]??0)
       const index=receipt.chunks.indexOf(chunk)
       receipt.chunks[index]={...chunk,usage:combined}
     }

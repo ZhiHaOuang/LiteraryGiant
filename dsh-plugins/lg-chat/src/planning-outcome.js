@@ -18,17 +18,24 @@ export function coverageCorrection(summary,prepared){
 
 export function recordPreparation(store,id,messageId,p){
   const {coverage:c,priorPlan}=p
-  const summary=[p.outOfRange?'第 '+p.after+' 章超出作品':p.anchorAvailable?'从第 '+p.after+' 章续接':'第 '+p.after+' 章缺正文',
+  // The source index also lists an out-of-book boundary as unavailable.
+  // That sentinel is not an empty manuscript slot.
+  const missing=p.missing.filter(n=>n<p.after||n===p.after&&!p.outOfRange)
+  const anchor=p.outOfRange?'超出作品':missing.includes(p.after)?'缺正文':
+    p.omitted.includes(p.after)?'本轮未读':'未取得正文'
+  const summary=[p.anchorAvailable?'从第 '+p.after+' 章续接':'第 '+p.after+' 章'+anchor,
     p.latest?'最近有效第 '+p.latest+' 章':'未取得近期正文'].join(' · ')
   const detail=[
     p.recent.length?'本次读取第 '+p.recent.join('、')+' 章':'未读取正文',
-    p.missing.length?'缺第 '+p.missing.join('、')+' 章':'',
+    missing.length?'缺第 '+missing.join('、')+' 章':'',
     p.omitted.length?'篇幅超出本次预算，未读第 '+p.omitted.join('、')+' 章':'',
     p.charactersToCheck?.length?'出场需核对 · '+p.charactersToCheck.join('、'):'',
-    c.stateThrough?'人物状态资料只到第 '+c.stateThrough+' 章':'暂无有效人物状态资料',
-    c.threadThrough?'线索记录截至第 '+c.threadThrough+' 章，选取 '+c.threads+' / '+c.availableThreads+' 条':'暂无有效的未决线索记录',
-    c.threadThrough?'其中标注的伏笔共 '+(c.openClues??0)+' 条未结、'+(c.possibleClues??0)+' 条待核实':'',
-    priorPlan?'已有第 '+priorPlan.from+'–'+priorPlan.to+' 章规划提案，未采纳':'未找到对应的分章提案'
+    ...p.manuscriptOnly?['仅取正文，本轮未查人物、线索与分章提案。']:[
+      c.stateThrough?'人物状态资料只到第 '+c.stateThrough+' 章':'暂无有效人物状态资料',
+      c.threadThrough?'线索记录截至第 '+c.threadThrough+' 章，选取 '+c.threads+' / '+c.availableThreads+' 条':'暂无有效的未决线索记录',
+      c.threadThrough?'其中标注的伏笔共 '+(c.openClues??0)+' 条未结、'+(c.possibleClues??0)+' 条待核实':'',
+      priorPlan?'已有第 '+priorPlan.from+'–'+priorPlan.to+' 章规划提案，未采纳':'未找到对应的分章提案'
+    ]
   ].filter(Boolean).join('\n')
   store.record(id,{key:'context:'+messageId,at:new Date().toISOString(),role:'coordinator',source:'context',
     position:{after:p.after,latest:p.latest,anchorAvailable:p.anchorAvailable},

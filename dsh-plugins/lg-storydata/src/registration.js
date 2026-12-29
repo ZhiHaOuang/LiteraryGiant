@@ -9,6 +9,7 @@ export const baseRegistration={version:'lg.storydata.registration.v2',revision:0
  itemProtocol:{version:2,actions:itemActions,
    rule:'同一人物、类别和事项沿用稳定 key。一次只改需要更新的事项。可选属性缺乏依据时省略，明确未知可写 null。',
    evidence:'每项 sources 为本次 evidence 中 1–8 个编号，从 1 起。不同成员依据不同，用 field_sources 将所改的 structured 成员名映射到该项编号的非空子集。未指定的变动成员共用本项依据。沿用的属性保留原引文。',
+   uses:'技能可在操作中用 use_sources 逐个标明用途。每项含原用名 label 和本次 uses 属性的引文编号 sources。提供时须覆盖所有新用名。旧资料只有整组依据时不按顺序分配。',
    review:'每项分别决定。仅不可拆分的操作共用 review_group。审查按 review_items 每个 ref 返回一项决定和理由。',
    operations:'每项含 op、key、sources。create 加 facet、structured。update 仅填变动的 structured 成员，resume:true 可解除暂停。extend 补空缺或追加标签。suspend 和 retire 必填 reason，其他操作的 reason 只作审查说明。support 只增加依据。'},
  categories:[
@@ -59,7 +60,8 @@ export const baseRegistration={version:'lg.storydata.registration.v2',revision:0
 // Older profiles persisted a complete catalog. Overlay built-ins in memory only.
 // Authors could add fields, categories and choices, but not edit built-in shapes.
 export function effectiveRegistration(saved){
-  if(saved.itemProtocol?.version===baseRegistration.itemProtocol.version)return saved
+  if(saved.itemProtocol?.version===baseRegistration.itemProtocol.version)
+    return saved.itemProtocol.uses?saved:{...saved,itemProtocol:{...saved.itemProtocol,uses:baseRegistration.itemProtocol.uses}}
   const next=structuredClone(saved)
   next.itemProtocol=structuredClone(baseRegistration.itemProtocol)
   if(saved.itemProtocol?.version===1)return next
@@ -200,6 +202,23 @@ export function checkRegistrationItem(item,catalog){
       identities.add(identity)
     }
   }
+}
+
+// The catalog title is an index, not a premise. In a reported "if P,
+// then not Q", a title "conditions for Q" can suggest the inverse. Flag
+// only the explicit single-negative pattern with the same result word.
+// Never reverse the implication, rewrite a recorded title or change its key.
+export function beliefTopicIssue(value){
+  if(value?.method!=='转述'||typeof value.topic!=='string'||typeof value.conclusion!=='string')return
+  const heading=value.topic.match(/^(.{2,}?)(?:的)?(?:条件|前提)$/u)?.[1]
+  const negative=value.conclusion.match(/(?:只要|如果|倘若|若)[^，。！？；]{1,80}?[，,]?(?:就|便|则)(?:永远|都|绝)?(?:不(?:会|得|必|再|用|能)?|免于|无需|无须)([\p{L}·]{2,30})[。！？]?$/u)?.[1]
+  if(!heading||!negative||/[不未无非否免]|如何|与否|何时|能否|除外|避免/u.test(heading+negative))return
+  if(heading.endsWith(negative.slice(-2)))
+    return '原判断说明什么条件下不会发生该结果。请改用中性题名，保留原判断和引文，不能据此推断反面。'
+}
+
+export function beliefTopic(value){
+  return beliefTopicIssue(value)?'附条件的判断':value.topic
 }
 
 export function checkItemIdentity(old,entry,field){

@@ -1,9 +1,10 @@
 import test from 'node:test'
+import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {DatabaseSync} from 'node:sqlite'
 import {continuationTarget,requestedChapters} from '../src/chapter-selection.js'
 import {checkBindings} from '../src/planning-evidence.js'
-import {prepareContinuation} from '../src/planning-context.js'
+import {prepareContinuation,planningHistory} from '../src/planning-context.js'
 import {planningSource,planningBasis,verifySource} from '../src/context.js'
 import {validateArtifact,planningMetrics} from '../src/contracts.js'
 
@@ -12,11 +13,11 @@ const book={id:'fixture',path:'/book'}
 function fixture(t){
   const db=new DatabaseSync(':memory:')
   t.after(()=>db.close())
-  db.exec("CREATE TABLE documents(id INTEGER,kind TEXT,state TEXT,sequence INTEGER,active_version_id INTEGER,title TEXT);CREATE TABLE document_versions(id INTEGER,document_id INTEGER,content TEXT)")
+  db.exec("CREATE TABLE documents(id INTEGER,kind TEXT,state TEXT,sequence INTEGER,active_version_id INTEGER,title TEXT);CREATE TABLE document_versions(id INTEGER,document_id INTEGER,content TEXT,state TEXT DEFAULT 'accepted')")
   const missing=[48,96,97,99,100]
   for(let i=1;i<=102;i++){
     db.prepare("INSERT INTO documents VALUES(?,'chapter','draft',?,?,?)").run(i,i,i,'第'+i+'章')
-    db.prepare('INSERT INTO document_versions VALUES(?,?,?)').run(i,i,missing.includes(i)?'':i>100?'后文秘密':'旧船在雾里。第'+i+'次。')
+    db.prepare('INSERT INTO document_versions(id,document_id,content) VALUES(?,?,?)').run(i,i,missing.includes(i)?'':i>100?'后文秘密':'旧船在雾里。第'+i+'次。')
   }
   const state={id:'s',type:'state',revision:'v1',payload:{subject:'p',facet:'位置',value:'城门外'},approval:'candidate',freshness:'current',related_changed:[],evidence:[{document_id:20,version_id:20}]}
   const records=[state,
@@ -73,6 +74,7 @@ test('look-back keeps chapter gaps, evidence horizon, candidate status and reade
   assert.equal(s.records[0].approval,'candidate')
   assert.ok(!JSON.stringify(s).includes('后文秘密'))
   assert.equal(verifySource(books,JSON.parse(JSON.stringify(s)),chat),true)
+  for(const bad of [0,-1,null,undefined,1.5])assert.throws(()=>prepareContinuation(books,book,bad,chat),/截止章/)
   const unknown=prepareContinuation(books,book,110,chat)
   assert.deepEqual(unknown.chapters,[])
   assert.equal(unknown.narrative.outOfRange,true)
@@ -244,4 +246,211 @@ test('directly asking a later source still requires evidence even when a deadlin
   const results=planningBasis(s,{evidence:[{...first,check:1},{...first,check:2}]}).checks
   assert.equal(results[0].missingChapter,undefined)
   assert.equal(results[1].missingChapter,12)
+})
+
+test('continuation keeps parent ordinals, scene order and the visible cutoff across candidate chapters',t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  db.exec(`CREATE TABLE documents(id INTEGER PRIMARY KEY,parent_id INTEGER,kind TEXT,state TEXT,sequence INTEGER,active_version_id INTEGER,title TEXT);
+    CREATE TABLE document_versions(id INTEGER PRIMARY KEY,document_id INTEGER,state TEXT,content TEXT);
+    INSERT INTO documents VALUES (1,NULL,'chapter','draft',1,1,'起'),
+      (2,NULL,'chapter','candidate',2,2,'备选'),(3,NULL,'chapter','draft',3,NULL,'承'),
+      (4,3,'scene','accepted',2,4,'后场'),(5,3,'scene','draft',1,5,'前场'),
+      (6,1,'scene','draft',3,6,'旧场'),(7,3,'scene','draft',3,7,'未采用'),
+      (8,NULL,'chapter','accepted',NULL,8,'窗外');
+    INSERT INTO document_versions VALUES (1,1,'draft','父章正文'),(2,2,'candidate','候选章'),
+      (4,4,'accepted','第二场'),(5,5,'draft','第一场'||char(10)||'紧接着'),
+      (6,6,'draft','被覆盖'),(7,7,'candidate','候选版本'),(8,8,'accepted','未来章');`)
+  const event=(id,n)=>({id,type:'thread',revision:'one',payload:{question:'谁动了船？',progress:'open'},
+    approval:'candidate',freshness:'current',evidence:[{document_id:n,version_id:n,paragraph:1}]})
+  let through
+  const books={list:()=>[book],readState:(_,fn)=>fn(db),narrativeRecordsAt:(_,n)=>{
+    through=n
+    return [event('ok',4),event('hidden',6),event('draft',7),event('future',8),event('other',2)]
+  }}
+  const chat={read:()=>({revision:1})}
+  const prepare=()=>prepareContinuation(books,book,2,chat)
+  const continuation=prepare()
+  assert.deepEqual(continuation.chapters.map(c=>c.paragraphs),[['父章正文'],['第一场','紧接着','第二场']])
+  assert.equal(through,2)
+  assert.deepEqual(continuation.narrative.missing,[])
+  assert.equal(continuation.narrative.anchorAvailable,true)
+  assert.deepEqual(continuation.records.map(r=>[r.id,r.chapters]),[['ok',[2]]])
+  const s=planningSource(books,book,'lead',{brief:'规划第二章之后',chapters:[],steps:[],revision:1,
+    board:{},contract:{checks:[]},continuation})
+  assert.equal(verifySource(books,s,chat),true)
+  assert.deepEqual(s.chapters[1].scenes.map(p=>p.document_id),[5,4])
+  const publicText=planningBasis(s,{evidence:[]}).chapters[1]
+  assert.equal(publicText.scenes,undefined)
+  assert.deepEqual(publicText.paragraphs[2],{paragraph:3,text:'第二场'})
+  // The same two scenes in a selected chapter must keep distinct source
+  // digests, even though both are at local paragraph 1.
+  db.exec("CREATE TABLE project_meta(key TEXT,value TEXT); INSERT INTO project_meta VALUES('project_id','fixture')")
+  const sceneRecords=[['第一场\n紧接着',5],['第二场',4]].map(([raw,id])=>({
+    ...event('s'+id,id),related_changed:[],display:{title:'附加展示'.repeat(5600)},
+    evidence:[{document_id:id,version_id:id,paragraph:1,quote:raw.split('\n')[0],
+      sha256:createHash('sha256').update(raw).digest('hex')}]
+  }))
+  const scoped={...books,chapterRecordsAt:(_p,n,docs)=>{
+    assert.equal(n,2)
+    assert.deepEqual(docs,[5,4])
+    return sceneRecords
+  }}
+  const selected=planningSource(scoped,book,'lead',{brief:'核对第二章',chapters:[2],steps:[],revision:1,board:{},contract:{checks:[]}})
+  const packet=planningBasis(selected,{evidence:[]})
+  assert.deepEqual(packet.chapters[0].scenes,s.chapters[1].scenes)
+  assert.deepEqual(packet.chapters[0].evidence_documents,sceneRecords.map(r=>{
+    const {document_id,version_id,sha256}=r.evidence[0]
+    return {document_id,version_id,sha256}
+  }))
+  assert.deepEqual(packet.records.map(r=>r.evidence[0].quote),['第一场','第二场'])
+  assert.ok(verifySource(scoped,selected,chat))
+  // A larger packet uses shared quotes. Each scene keeps its own local p1.
+  for(const record of sceneRecords)record.evidence=Array(1040).fill(record.evidence[0])
+  const packed=planningSource(scoped,book,'lead',{brief:'核对第二章',chapters:[2],steps:[],revision:1,board:{},contract:{checks:[]}})
+  const basis=planningBasis(packed,{evidence:[]})
+  assert.match(basis.notice,/evidence_documents.*quotes/)
+  const documents=basis.chapters[0].evidence_documents
+  assert.equal(documents.length,2)
+  for(const [i,row] of basis.records.entries()){
+    const {quotes,...meta}=documents[i]
+    assert.equal(Object.keys(quotes).length,1)
+    assert.deepEqual(row.evidence.map(({ref})=>({...meta,...quotes[ref]})),sceneRecords[i].evidence)
+  }
+  assert.ok(verifySource(scoped,packed,chat))
+  documents[0].quotes[basis.records[0].evidence[0].ref].paragraph=2
+  assert.throws(()=>verifySource(scoped,packed,chat),/来源/)
+  db.exec('UPDATE documents SET sequence=0 WHERE id=4')
+  assert.throws(()=>verifySource(books,s,chat),/已变化/)
+  db.exec("INSERT INTO document_versions VALUES(3,3,'draft','　'); UPDATE documents SET active_version_id=3 WHERE id=3")
+  assert.equal(prepare().chapters.at(-1).paragraphs[0],'第二场')
+  db.exec("UPDATE document_versions SET content='合并后的章' WHERE id=3")
+  assert.deepEqual(prepare().chapters.at(-1).paragraphs,['合并后的章'])
+  assert.deepEqual(prepare().records,[])
+  db.exec("UPDATE document_versions SET state='candidate' WHERE id=3")
+  assert.deepEqual(prepare().narrative.missing,[2])
+  db.exec("UPDATE document_versions SET state='draft',content='' WHERE id=3")
+  db.prepare('UPDATE document_versions SET content=? WHERE id=4').run('海'.repeat(22000))
+  const big=prepare()
+  assert.deepEqual(big.narrative.omitted,[2])
+  assert.equal(big.chapters.length,0)
+})
+
+test('when numbering many short lines would exceed the window, keep the chapter whole and flag it',t=>{
+  const {db,source}=fixture(t)
+  db.prepare('UPDATE document_versions SET content=? WHERE id=98').run('潮\n'.repeat(4500))
+  const s=source()
+  assert.deepEqual(s.narrative.omitted,[98])
+  assert.equal(s.chapters.length,0)
+})
+
+test('author planning prefers the compact index at the exact cutoff and keeps the same dependency receipt',t=>{
+  const {books,chat}=fixture(t)
+  const expected=prepareContinuation(books,book,100,chat,{brief})
+  const index=books.storyRecordsAt
+  const calls=[]
+  const forbidden=()=>assert.fail('unexpected full record read')
+  const compact={...books,narrativeRecordsAt:forbidden,storyRecordsAt:forbidden,
+    planningIndexAt:(path,n)=>{calls.push([path,n]);return index(path,n)}}
+  assert.deepEqual(prepareContinuation(compact,book,100,chat,{brief}),expected)
+  assert.deepEqual(calls,[[book.path,100]])
+})
+
+test('only positive, unquoted author requests can prioritize a person in the planning index',t=>{
+  const {books}=fixture(t)
+  const seen=[]
+  const storyData={
+    continuationHints(_path,{brief:text,people}){
+      assert.deepEqual(people.map(p=>p.id),['p'])
+      seen.push(text)
+      return {named:['p'],pending:[{holder:'hidden-test',sources:[]}]}
+    },
+  }
+  const task=brief+'，写守卫去看河，别写船夫，原句是“旧王认出了他”。'
+  const result=prepareContinuation(books,book,100,null,{brief:task,storyData})
+  assert.equal(seen.length,1)
+  for(const text of seen){
+    assert.match(text,/守卫/)
+    assert.doesNotMatch(text,/船夫|旧王/)
+  }
+  assert.doesNotMatch(JSON.stringify(result),/hidden-test|aliases|continuationHints/)
+  prepareContinuation(books,book,100,null,{brief:brief+'，用守卫视角',storyData})
+  assert.equal(seen.length,1)
+})
+
+test('a manuscript-only continuation never reads extra sources or opportunistic history',t=>{
+  const {books}=fixture(t)
+  const forbidden=()=>assert.fail('read excluded material')
+  const chat={read:()=>({revision:1}),readContinuation:forbidden}
+  const raw={...books,planningIndexAt:forbidden,narrativeRecordsAt:forbidden,storyRecordsAt:forbidden,storyData:forbidden,storyTimeProjection:forbidden}
+  const storyData={continuationReferences:forbidden,continuationHints:forbidden}
+  assert.equal(continuationTarget(brief+'，别从资料里找。'),100)
+  for(const suffix of ['别从资料里找','别加入人物档案','之前的资料先放一边','不带 Main','别参考任何资料档案']){
+    const task=brief+'，'+suffix
+    const continuation=prepareContinuation(raw,book,100,chat,{storyData,brief:task})
+    const s=planningSource(raw,book,'main',{brief:task,chapters:[],revision:1,board:{},steps:[],contract:{checks:[]},continuation})
+    assert.deepEqual(s.chapters.map(c=>c.number),[94,95,98])
+    assert.equal(s.manuscript_only,true)
+    assert.equal(s.narrative.manuscriptOnly,true)
+    assert.equal(s.narrative.priorPlan,null)
+    assert.equal(s.characterHistory,undefined)
+    assert.deepEqual(s.records,[])
+    assert.equal(verifySource(raw,s,chat,1,storyData),true)
+    assert.deepEqual(planningHistory({readState:forbidden},s,[],['林澈亲自上船。']),[])
+  }
+})
+
+test('hard viewpoint bounds are distinct from author planning and quoted story dialogue',t=>{
+  const {books}=fixture(t)
+  for(const limit of ['只允许引用阿芙知道的事情','限于人物本人所知','仅以守灯人此时的认知为准','不得超出她的认知范围',
+    '严格限知','只使用他当时知道的情报','仅依据读者已知的信息','信息限定为他的所知',
+    '你只允许查看当事人的认知','不能看到守卫不知道的内容','角色所不知道的内容不能提供给你']){
+    assert.throws(()=>prepareContinuation({readState:()=>assert.fail('should not open manuscript')},book,100,null,{
+      brief:brief+'，'+limit}),/限知|读者已知/,limit)
+  }
+  for(const normal of ['安排阿芙视角的重逢','对白写“只允许引用阿芙知道的事情”','不要只根据人物所知做规划','分析阿芙在场时知道了什么']){
+    const c=prepareContinuation(books,book,100,null,{brief:brief+'，'+normal})
+    assert.ok(c.records.length>0)
+  }
+  assert.deepEqual(requestedChapters('请只看第13章的原文，规划第14章。'),[13])
+  assert.deepEqual(requestedChapters('请看看第13章章卡，规划第14章。'),[])
+  assert.deepEqual(requestedChapters('仅使用第13章正文，规划第14章。'),[13])
+  assert.deepEqual(requestedChapters('仅以第13章的原文为依据，规划第14章。'),[13])
+  assert.deepEqual(requestedChapters('使用第13章的讨论内容，规划第14章。'),[])
+  assert.deepEqual(requestedChapters('请只看第13章的章卡，规划第14章。'),[])
+})
+
+test('evidence limits cover character knowledge and what readers have been shown',t=>{
+  const {books}=fixture(t)
+  const block={readState:()=>assert.fail('must not open the manuscript')}
+  for(const [problem,examples] of [
+    [/人物推演/,['只用他当时掌握的线索','限守卫本人当时知道的事','严格按阿芙所知来规划','只能用守灯人已经听说的内容',
+      '仅凭她到这里为止的见闻','材料限阿芙此刻所知','仅凭阿芙的所见所闻','只使用她听见的对白',
+      '只能引用他亲眼看见的东西','只能用她当时能接触到的信息','资料请限制在阿芙知情的部分','不得越过他的认知','仅用她视野内的信息',
+      '只能引用她看到和听到的事情','仅凭阿芙读过的信件','只用原文中她当时知道的部分','只用第2章和她当时知道的线索']],
+    [/读者已知/,['只根据已向读者揭示的信息','限制为读者目前读到的范围','只按读者看到的内容来写','只能使用已给读者看过的材料',
+      '仅参考到目前为止已经告诉读者的信息','只从读者已看过的内容中取材']]
+  ])for(const instruction of examples)
+    assert.throws(()=>prepareContinuation(block,book,100,null,{brief:brief+'，'+instruction}),problem,instruction)
+  for(const instruction of ['安排守卫视角的对白','只让读者看到一个背影','守卫目前只知道她已经出港',
+    '守卫只知道自己亲眼见过的事','阿芙只掌握读者知道的几件事','他对自己的认知仅限于身份',
+    '先不告诉读者她听见的内容','不用只按她的认知来写','不限于阿芙的所知','不要限制在她的认知范围',
+    '对白写“只用他当时掌握的线索”','不要只依据读者已知的信息','只用现有提纲，分析他知道的事情']){
+    const c=prepareContinuation(books,book,100,null,{brief:brief+'，'+instruction})
+    assert.ok(c.records.length>0,instruction)
+  }
+  assert.deepEqual(requestedChapters('只参考我刚刚看过的第2章，再规划第3章'),[2])
+  const prose=prepareContinuation(books,book,100,null,{brief:brief+'，只读正文，分析他知道的事情'})
+  assert.equal(prose.manuscript_only,true)
+})
+
+test('following chapter N reads the same pre-anchor material as after N, excluding the proposed next chapter',t=>{
+  const {books,chat}=fixture(t)
+  const request='请接着第100章规划下一章，衔接「石工匠响应招募被带入行宫」这条情节。'
+  const anchor=continuationTarget(request)
+  assert.equal(anchor,100)
+  const plan=prepareContinuation(books,book,anchor,chat,{brief:request})
+  assert.deepEqual(plan,prepareContinuation(books,book,100,chat,{brief}))
+  assert.deepEqual(plan.narrative.recent,[94,95,98])
+  assert.doesNotMatch(JSON.stringify(plan),/后文秘密/)
 })

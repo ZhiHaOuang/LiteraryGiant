@@ -12,6 +12,12 @@ const record=r=>object(r)&&typeof r.id==='string'&&typeof r.type==='string'&&typ
  &&['candidate','confirmed','rejected','withdrawn'].includes(r.approval)&&['current','stale','invalid','unavailable'].includes(r.freshness)
  &&(r.type!=='entity'||typeof r.payload.name==='string'&&typeof r.payload.entity_kind==='string')
 const records=(v,keys)=>arrays(v,keys)&&keys.every(key=>v[key].every(record))
+// Page number, query and grid width can change behind an open detail.
+// All identity and reading boundaries, including the source edition, bind it.
+export function linkedRecordKey(source,path,through,section,personField,id){
+ return JSON.stringify([source?.api_version,source?.book_id,source?.data_revision,path,through,section,personField,id])
+}
+
 // A new source revision invalidates the position of every subsequent page.
 export function shouldRestartStoryPage(previous,value,key,page){
  return page>0&&previous?.key===key&&['book_id','api_version','data_revision'].some(k=>previous[k]!==value[k])

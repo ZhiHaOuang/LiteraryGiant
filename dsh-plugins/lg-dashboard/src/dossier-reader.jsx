@@ -32,7 +32,7 @@ export function DossierBack({label,onBack,children}){
  </button>
 }
 
-export function DossierTabs({label,bands,areas,active,onSelect,resetKey,toolbar,scroll=false,children}){
+export function DossierTabs({label,bands,areas,active,onSelect,resetKey,toolbar,scrollLabel,children}){
  const groupId=useId(),contentId=useId(),last=useRef({})
  const options=areas.filter(item=>item.band===active.band)
  function selectBand(band){
@@ -49,7 +49,7 @@ export function DossierTabs({label,bands,areas,active,onSelect,resetKey,toolbar,
   <div className="lg-protocol-example" id={contentId} data-toolbar={toolbar?true:undefined}>
    {toolbar}
    <StorySlide immediate route={active.id} order={areas.indexOf(active)}>
-    {scroll?<div key={resetKey} className="lgd-source-scroll" role="region" aria-label={active.label+'提取记录'} tabIndex={0}>{children}</div>:
+    {scrollLabel?<div key={resetKey} className="lgd-source-scroll" role="region" aria-label={scrollLabel} tabIndex={0}>{children}</div>:
      <DossierReader key={resetKey} label={active.label}>{children}</DossierReader>}
    </StorySlide>
   </div>
@@ -63,20 +63,31 @@ export function DossierReader({label,children}){
  const [index,setIndex]=useState(0),[count,setCount]=useState(1)
  useLayoutEffect(()=>{
   const box=windowRef.current,flow=flowRef.current
-  let frame,width=0
+  let frame,anchor,width=0
   function measure(){
    // Columns retain fractional widths. Rounding per page drifts on long notes.
    const nextWidth=box.getBoundingClientRect().width
    if(!nextWidth)return
    const pages=Math.max(1,Math.ceil((box.scrollWidth-1)/nextWidth))
-   const page=Math.min(target.current,pages-1)
+   const focused=anchor&&anchor===flow.ownerDocument.activeElement&&flow.contains(anchor)
+   const rect=focused&&anchor.getClientRects()[0]
+   anchor=null
+   const location=rect?Math.floor((rect.left-box.getBoundingClientRect().left+box.scrollLeft+1)/nextWidth):target.current
+   const page=Math.max(0,Math.min(location,pages-1))
    // Reflow and a shortened record may change the destination. Unrelated
    // content mutations must not cancel an in-progress native scroll.
-   if(width!==nextWidth||page!==target.current)box.scrollLeft=page*nextWidth
+   if(rect||width!==nextWidth||page!==target.current)box.scrollLeft=page*nextWidth
    width=nextWidth;target.current=page
    setIndex(page);setCount(pages)
   }
-  function schedule(){cancelAnimationFrame(frame);frame=requestAnimationFrame(measure)}
+  function schedule(records){
+   // Opening a disclosure can move its summary to a new column after
+   // focusin. Follow only that interaction, never unrelated updates.
+   const focus=flow.ownerDocument.activeElement
+   if(focus?.matches('details > summary')&&Array.isArray(records)&&
+     records.some(change=>change.target===focus.parentElement))anchor=focus
+   cancelAnimationFrame(frame);frame=requestAnimationFrame(measure)
+  }
   const resize=new ResizeObserver(measure),changes=new MutationObserver(schedule)
   resize.observe(box);changes.observe(flow,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['open','hidden','aria-busy']})
   flow.addEventListener('load',schedule,true);measure()
@@ -92,7 +103,9 @@ export function DossierReader({label,children}){
   const {left,width}=box.getBoundingClientRect()
   if(!rect||!width)return
   const page=Math.floor((rect.left-left+box.scrollLeft+1)/width)
-  if(page>=0&&page<count&&Math.abs(box.scrollLeft-page*width)>1)show(page,true)
+  // Native focus can scroll a hidden column into view before focusin.
+  // Keep the pager in sync even if the browser already moved the window.
+  if(page>=0&&page<count&&(page!==target.current||Math.abs(box.scrollLeft-page*width)>1))show(page,true)
  }
  return <div className="lgd-dossier-reader">
   <div ref={windowRef} className="lgd-dossier-window" onFocusCapture={reveal}><div ref={flowRef} className="lgd-dossier-flow">{children}</div></div>

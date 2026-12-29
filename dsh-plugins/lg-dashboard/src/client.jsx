@@ -147,8 +147,9 @@ function Dashboard({ t,getEditor,initialBook,initialChapter,initialDiscover,shel
           <div className="lgd-chapter-list">{chapterRows.map(chapter=><div className={'lgd-chapter '+(expanded===chapter.id?'lgd-chapter-open':'')} key={chapter.id}>
             <button className="lgd-chapter-head" aria-expanded={expanded===chapter.id} onClick={()=>setExpanded(expanded===chapter.id?null:chapter.id)} title={chapter.title}>
               <span className="lgd-chevron" aria-hidden="true">{expanded===chapter.id?'⌄':'›'}</span><i className="lgd-dot" style={{background:chapter.acceptedWords?palette[0]:chapter.words?palette[1]:'var(--lgd-track)'}}/><strong>{chapter.title}</strong>
-              {chapter.pendingVersions>0&&<span className="lgd-pending-badge">{chapter.pendingVersions} {t('pendingShort')}</span>}<span className="lgd-row-meta">{number(chapter.words)}</span><span className="lgd-badge">{state(chapter.state)}</span></button>
-            {expanded===chapter.id&&<div className="lgd-chapter-body"><div className="lgd-chips"><span>{t('acceptedWords')} <b>{number(chapter.acceptedWords)}</b></span><span>{t('version')} <b>{chapter.version??'—'}</b></span></div>
+              {chapter.pendingVersions>0&&<span className="lgd-pending-badge">{chapter.pendingVersions} {t('pendingShort')}</span>}<span className="lgd-row-meta">{chapter.source==='unavailable'?'—':number(chapter.words)}</span><span className="lgd-badge">{state(chapter.state)}</span></button>
+            {expanded===chapter.id&&<div className="lgd-chapter-body"><div className="lgd-chips"><span>{t('acceptedWords')} <b>{chapter.source==='unavailable'?'—':number(chapter.acceptedWords)}</b></span><span>{t('version')} <b>{chapter.version??'—'}</b></span></div>
+              {chapter.source==='unavailable'&&<small>{t('textUnavailable')}</small>}
               {chapter.source==='scenes'&&<small>{t('fromScenes')}</small>}
               <PendingVersions path={data.path} chapter={chapter.id} t={t} getEditor={getEditor}/></div>}
           </div>)}

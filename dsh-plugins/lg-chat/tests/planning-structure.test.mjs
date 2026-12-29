@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {emptyBoard,updateSchema} from '../src/board.js'
-import {planningContract} from '../src/planning-contract.js'
+import {authoredSelection,bindOpening,planningContract} from '../src/planning-contract.js'
 import {stageBatch,stageEdits,validateOutline,batchRequest} from '../src/planning-batches.js'
 import {planAnchors,comparePlan} from '../src/planning-drift.js'
 import {assessPlanning} from '../src/planning-outcome.js'
@@ -142,6 +142,45 @@ test('clicking a numbered proposal preserves its span unless the author specifie
   assert.deepEqual(plan('规划后续'),cards)
 })
 
+test('a longer selected plan supersedes the old whole range on public labels and member steps',()=>{
+  const selection=authoredSelection('选用方案《潮汐》\n前提：封渡口。\n第11—18章 渡船先行。\n第19—23章 复查通行证。',10)
+  const checks=['核实第11—20章是否出现该人']
+  const planning={optionCount:1,prepared:{after:10,selection},
+    resume:{optionId:selection.id,assignment:{brief:'规划第十章之后的内容',cards,checks}}}
+  const args={summary:'分批拟卡第11—20章',titles:[checks[0],'细化11—20章的分段与转折','写入第十一至二十章章节卡'],
+    contract:{optionCount:1,selection:'refine',cardRange:{from:11,to:23},checks,stepKinds:['evidence','outline','cards']}}
+  const original=structuredClone({planning,args})
+  const result=bindOpening(args,planning)
+  assert.equal(result.summary,'分批拟卡第11—23章')
+  assert.deepEqual(result.titles,[checks[0],'细化第11—23章的分段与转折','写入第11—23章章节卡'])
+  const next=planningContract(planning,result.titles,result.contract)
+  assert.deepEqual(next.cards,{from:11,to:23,total:13})
+  assert.deepEqual(next.checks,checks)
+  assert.deepEqual(next.deliverables.map(d=>d.title),result.titles)
+  assert.deepEqual({planning,args},original)
+})
+
+test('the previous scope may still be a real scene, a local batch or quoted text',()=>{
+  const selection={id:'b',beats:['第11—20章：送信','第21—23章：渡河']}
+  const planning={optionCount:1,prepared:{after:10,selection},
+    resume:{optionId:'b',assignment:{brief:'规划后续',cards,checks:[]}}}
+  const contract={optionCount:1,stepKinds:['outline','cards'],checks:[],cardRange:{from:11,to:23}}
+  for(const label of ['写入第11—18章章卡','首批写入第11—20章章卡','细化第11—20章的告别场景',
+    '分段安排第11—20章章卡，再写第21—23章','第11—20章章卡先交，其他稍后','重点核对第11—20章章卡',
+    '先完成第11—20章的章卡','“旧案，写入第11—20章章卡”','第11—20章的章卡不能透露叔父身份',
+    '分段规划第11—20章和第21—23章','原话“写入第11—20章章卡”','第11—20章商议船费，随后分批拟卡']){
+    const args={summary:label,titles:[label,'写入第11—23章章卡'],contract}
+    const result=bindOpening(args,planning)
+    assert.equal(result.summary,label)
+    assert.deepEqual(result.titles,args.titles)
+  }
+  for(const label of ['第11—20章分批拟卡','写入第11—20章全部章节卡','列出第11—20章的总体安排']){
+    const result=bindOpening({summary:label,titles:['分段',label],contract},planning)
+    assert.equal(result.summary,label.replace('11—20','11—23'))
+    assert.equal(result.titles.at(-1),result.summary)
+  }
+})
+
 test('match assignments by actor and object, not by list order, and preserve disagreement over the same topic',()=>{
   const same=(expected,note)=>comparePlan([{from:11,to:11,expected}],board([note])).findings.length===0
   const jobs='秋生、陈雨、阿齐分别负责绘制海图、保鲜干粮、模仿船长的说话声'
@@ -186,4 +225,19 @@ test('opposite actions and reversed transfers outrank word overlap, without nega
   ])assert.equal(differences(expected,actual)[0]?.explicit,true,actual)
   assert.deepEqual(differences('守卫公开密信','守卫不再犹豫，守卫公开密信。'),[])
   assert.equal(differences('秋生、陈雨分别负责绘制海图、保存干粮','陈雨妥善存放食物，秋生重绘航线图。')[0].explicit,undefined)
+})
+
+test('member source checks cover summaries and gaps without editing original evidence',()=>{
+  const prepared={recent:[5,6,8],missing:[7,9,10]}
+  const inputs=['摘要|第7—10章缺正文，渡船动向不明','情节|S1|门外|守卫去追人',
+    '待核|2|第7至10章缺失，渡船可能未回','依据|1|5|1|老赵说第8章缺失','交稿']
+  assert.throws(()=>validateOutline(sections,cards,'',prepared,inputs),err=>{
+    assert.deepEqual(err.coverageProposals,[{line:1,adjusted:'摘要|第7、9、10章缺正文，渡船动向不明'},
+      {line:3,adjusted:'待核|2|第7、9、10章缺失，渡船可能未回'}])
+    return true
+  })
+  for(const line of ['摘要|第8章缺失','待核|2|第4—10章缺正文']){
+    assert.throws(()=>validateOutline(sections,cards,'',prepared,[line]),e=>!e.coverageProposals&&/已读取/.test(e.message))
+  }
+  assert.deepEqual(validateOutline(sections,cards,'',prepared,['待核|第7、9、10章缺失','依据|1|5|1|第8章缺失']),sections)
 })

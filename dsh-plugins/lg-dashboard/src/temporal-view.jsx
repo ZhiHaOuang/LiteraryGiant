@@ -6,7 +6,7 @@ import {StoryPages,plotRequest} from './story-preload.js'
 import {MaterialCollection} from './material-collection.jsx'
 import {useCollectionLayout} from './use-collection-layout.js'
 import {StoryRecord} from './story-record.jsx'
-import {RecordNavigator} from './story-browser.jsx'
+import {RecordNavigator,StoryBrowser} from './story-browser.jsx'
 import {timelineItems} from './story-sections-data.js'
 import {pageSlice,temporalOptions} from './temporal-view-model.js'
 
@@ -42,28 +42,31 @@ function EventCards({rows,directory,view,sort,onOpen,position,setPosition}){
   <Pager {...slice} label="情节事件分页" onPage={page=>setOffset(page*size)}/>
  </div>
 }
-function ExperienceEvents({rows,value,path,onReference,subject}){
+function ExperienceEvents({rows,value,path,onReference,subject,page}){
  const [chapter,setChapter]=useState('all'),[index,setIndex]=useState(0)
  const chaptersOf=r=>r.display?.source_chapters?.length?r.display.source_chapters.map(String):[String(r.display?.source?.chapter??'unknown')]
  const chapterLabel=id=>id==='unknown'?'未定位章节':'第 '+id+' 章'
- const chapters=[...new Set(rows.flatMap(({record})=>chaptersOf(record)))].sort((a,b)=>a==='unknown'?1:b==='unknown'?-1:Number(a)-Number(b))
- const selectedChapter=chapters.includes(chapter)?chapter:'all'
- const filtered=selectedChapter==='all'?rows:rows.filter(({record})=>chaptersOf(record).includes(selectedChapter))
- const current=Math.min(index,filtered.length-1),{record,group}=filtered[current]
- const edges=value.timeline.relations.filter(e=>e.from===record.id||e.to===record.id)
- const choose=setIndex
- return <section className="lgd-experience-events" aria-label="相关经历事件">
+ const chapters=page?value.event_chapters.map(String):
+  [...new Set(rows.flatMap(({record})=>chaptersOf(record)))].sort((a,b)=>a==='unknown'?1:b==='unknown'?-1:Number(a)-Number(b))
+ const selectedChapter=page?.chapter??(chapters.includes(chapter)?chapter:'all')
+ const filtered=page||selectedChapter==='all'?rows:rows.filter(({record})=>chaptersOf(record).includes(selectedChapter))
+ const offset=page?value.offset:0,total=page?value.total:filtered.length
+ const current=Math.max(offset,Math.min(page?.index??index,offset+filtered.length-1))
+ const {record,group}=filtered[current-offset]
+ const edges=value.timeline?.relations.filter(e=>e.from===record.id||e.to===record.id)??[]
+ const choose=page?.choose??setIndex
+ return <section className="lgd-experience-events" data-paged={page?true:undefined} aria-label="相关经历事件">
   <div className="lgd-event-toolbar">
-   <select aria-label="按来源章节筛选事件" value={selectedChapter} onChange={e=>{setChapter(e.target.value);choose(0)}}>
+   <select aria-label="按来源章节筛选事件" value={selectedChapter} onChange={e=>{if(page)page.filter(e.target.value);else{setChapter(e.target.value);choose(0)}}}>
     <option value="all">全部章节</option>{chapters.map(id=><option key={id} value={id}>{chapterLabel(id)}</option>)}
    </select>
    <nav aria-label="经历事件导航">
-    <button type="button" disabled={current===0} onClick={()=>choose(current-1)}>上一件</button>
-    <small aria-live="polite">{current+1} / {filtered.length}</small>
-    <button type="button" disabled={current+1===filtered.length} onClick={()=>choose(current+1)}>下一件</button>
+    <button type="button" disabled={page?.busy||current===0} onClick={()=>choose(current-1)}>上一件</button>
+    <small aria-live="polite">{current+1} / {total}</small>
+    <button type="button" disabled={page?.busy||current+1===total} onClick={()=>choose(current+1)}>下一件</button>
    </nav>
   </div>
-  <small className="lgd-event-group">{group}</small>
+  {!page&&<small className="lgd-event-group">{group}</small>}
   <StoryRecord key={record.id} personField={subject} record={record} path={path} data={value} onReference={onReference}/>
   {edges.length>0&&<section className="lgd-event-links"><h4>相连事件 · {edges.length}</h4>
    {edges.map(e=>{
@@ -95,7 +98,64 @@ function Character({value,subject,event,path,onReference}){
  </>
 }
 
-export function TemporalView({path,mode,subject,through,view,onView}){
+export function TemporalView({overview:material,...props}){
+ const overview=useContext(StoryPages)?.limited
+ if(material)return material.capabilities?.timeline_limit?
+  <ChapterEvents key={material.data_revision} overview={material} {...props}/>:<TimeQuery {...props}/>
+ if(!overview||props.through)return <TimeQuery {...props}/>
+ return <LongBookEvents key={overview.data_revision} overview={overview} {...props}/>
+}
+
+function ActorEvents({path,subject}){
+ const [chapter,setChapter]=useState('all'),[index,setIndex]=useState(0)
+ const options={type:'event',participant:subject,...chapter!=='all'&&{source_chapter:Number(chapter)}}
+ function show({data,onReference,goToOffset,busy}){
+  const choose=next=>{
+   setIndex(next)
+   if(next<data.offset||next>=data.offset+data.records.length)goToOffset(next)
+  }
+  const rows=data.records.map(record=>({record,group:'章节顺序'}))
+  return <ExperienceEvents path={path} subject={subject} onReference={onReference} rows={rows} value={data}
+   page={{chapter,index,choose,busy,filter:next=>{setIndex(0);setChapter(next)}}}/>
+ }
+ return <StoryBrowser key={chapter} path={path} personField={subject} options={options} renderPage={show}
+  empty="此范围尚无参与的事件。"/>
+}
+
+// Large books can still be read by chapter. A source filter only narrows
+// the selected range and must not open a later event or an unrestricted page.
+function ChapterEvents({overview,path,view,onView,through}){
+ const [source,setSource]=useState('')
+ return <>
+  <div className="lgd-time-controls lgd-reading-limit">
+   <label>来源章<select aria-label="按来源章节筛选情节" value={source} onChange={e=>setSource(e.target.value)}>
+    <option value="">范围内全部章节</option>
+    {overview.coverage.chapters.map((chapter,i)=><option key={chapter.id} value={i+1}>第 {i+1} 章</option>)}
+   </select></label>
+   <span className="lgd-muted">当前范围按章节浏览。缩小截止章可查看已知时序。</span>
+  </div>
+  <StoryBrowser key={source} path={path} section="plot" view={view} onView={onView} through={through}
+   options={{type:'event',...source&&{source_chapter:Number(source)}}}/>
+ </>
+}
+
+function LongBookEvents({overview,...props}){
+ const [through,setThrough]=useState('')
+ const {mode,path,subject}=props
+ const choose=mode==='character'
+ return <>
+  <div className="lgd-time-controls lgd-reading-limit">
+   <label>查看时序<select aria-label="时序阅读截止章" value={through} onChange={e=>setThrough(e.target.value)}>
+    <option value="">{choose?'选择截止章':'全书 · 章节顺序'}</option>
+    {overview.chapters.map((chapter,i)=><option key={chapter.id} value={i+1}>截至第 {i+1} 章</option>)}
+   </select></label>
+   {!through&&<span className="lgd-muted">{choose?'全书超出时序范围。请先选择截止章，再选择参照事件。':'全书按正文分章浏览。选择截止章可查看已知时序。'}</span>}
+  </div>
+  {through?<TimeQuery key={through} {...props} through={through}/>:choose?null:<ActorEvents key={subject} path={path} subject={subject}/>}
+ </>
+}
+
+function TimeQuery({path,mode,subject,through,view,onView}){
  const previews=useContext(StoryPages)
  const landing=mode==='time'&&view&&!subject&&!through?previews:null
  const [data,setData]=useState(()=>landing?.peek(plotRequest(path))),[error,setError]=useState(''),[busy,setBusy]=useState(!data)

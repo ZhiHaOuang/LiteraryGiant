@@ -13,9 +13,10 @@ const topics={
 }
 export const present=value=>value!=null&&value!==''&&(!Array.isArray(value)||value.length>0)
 
-export function materialSections(record,hasTags){
+export function materialSections(record,hasTags,bounded=false){
  const [label,more,extra]=topics[record.type]??['基本资料','',[]]
- const fields=Object.keys(record.payload).filter(k=>present(record.payload[k]))
+ const hideTopic=bounded&&record.type==='knowledge'
+ const fields=Object.keys(record.payload).filter(k=>!(hideTopic&&k==='topic')&&present(record.payload[k]))
  const other=fields.filter(k=>extra.includes(k))
  const areas=[{id:'overview',label,band:'main',fields:fields.filter(k=>!extra.includes(k))}]
  if(other.length)areas.push({id:'specific',label:more,band:'main',fields:other})

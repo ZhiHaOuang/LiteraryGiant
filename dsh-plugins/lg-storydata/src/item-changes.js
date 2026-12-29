@@ -39,6 +39,38 @@ function mergeValue(value,patch,append){
   throw Error('补充不能覆盖已有属性，请使用更新')
 }
 
+// Whole-list citations are still authoritative for earlier packets. Only
+// attribute them to a specific use if that list had just one label.
+export function skillUses(entry,meta){
+  if(entry?.facet!=='skill'||!Array.isArray(entry.structured?.uses))return []
+  const values=entry.structured.uses,refs=meta?.fields?.uses
+  if(!refs?.length)return []
+  if(!meta.useSources)return values.length===1?[{label:values[0],sources:refs}]:[]
+  return meta.useSources.filter(row=>values.includes(row.label)&&row.sources.length&&row.sources.every(n=>refs.includes(n)))
+}
+
+const mapUses=(rows,remap)=>rows.map(({label,sources})=>({label,sources:sources.map(remap)}))
+
+function resolveUses(entry,prior,info,action,fields){
+  const labels=entry.structured?.uses
+  if(entry.facet!=='skill'||!Array.isArray(labels))return
+  const old=skillUses(prior,info)
+  const supplied=action.use_sources??[]
+  const was=prior?.structured?.uses??[]
+  // Never silently replace a retained label's proof during an append.
+  if(supplied.length){
+    if(labels.some(v=>!was.includes(v)&&!supplied.some(r=>r.label===v)))
+      throw Error('新增用途须逐个给出引文')
+    if((action.op==='extend'||same(labels,was))&&supplied.some(r=>was.includes(r.label)))
+      throw Error('保留的用途不能借补充替换原引文')
+  }
+  const rows=labels.flatMap(label=>{
+    const row=supplied.find(r=>r.label===label)??old.find(r=>r.label===label)
+    return row&&row.sources.every(n=>fields.uses?.includes(n))?[row]:[]
+  })
+  return rows.length?rows:undefined
+}
+
 function mapOperation(input,remap){
   const result={...input,sources:input.sources.map(remap)}
   if(input.field_sources){
@@ -48,11 +80,19 @@ function mapOperation(input,remap){
       return [key,refs.map(remap)]
     }))
   }
+  if(input.use_sources){
+    const labels=input.structured?.uses,allowed=input.field_sources?.uses??input.sources
+    if(!Array.isArray(labels)||!['create','extend','update'].includes(input.op)||
+       new Set(input.use_sources.map(r=>r.label)).size!==input.use_sources.length||
+       input.use_sources.some(r=>!labels.includes(r.label)||r.sources.some(n=>!allowed.includes(n))))
+      throw Error('逐用途引文须指向本次 uses 内的唯一标签和对应属性的引文编号')
+    result.use_sources=mapUses(input.use_sources,remap)
+  }
   return result
 }
 
 function applyOne(previous,action,group){
-  const {op,key,sources,field_sources,review_group,facet,structured,reason,resume,...meta}=action
+  const {op,key,sources,field_sources,use_sources,review_group,facet,structured,reason,resume,...meta}=action
   const changes=Object.keys(meta).length||structured!==undefined
   if((op==='create')!==Boolean(facet)||(['retire','suspend'].includes(op)&&!reason)
       ||(resume&&op!=='update')||(!['create','update','extend'].includes(op)&&changes)
@@ -111,7 +151,10 @@ function compactEvidence(result){
     return index.get(n)
   }
   for(const entry of result.entries)entry.sources=entry.sources.map(remap)
-  for(const {fields} of result.entryMeta)for(const k of Object.keys(fields))fields[k]=fields[k].map(remap)
+  for(const meta of result.entryMeta){
+    for(const k of Object.keys(meta.fields))meta.fields[k]=meta.fields[k].map(remap)
+    if(meta.useSources)meta.useSources=mapUses(meta.useSources,remap)
+  }
   result.operations=result.operations.map(action=>mapOperation(action,remap))
   result.evidence=evidence
 }
@@ -128,7 +171,10 @@ function trackFullSnapshot(item,before){
     const info={key:entry.key,revision}
     if(unchanged&&prior?.fields){
       const map=n=>entry.sources.find(i=>same(before.evidence[n-1],item.evidence[i-1]))
-      if(entry.sources.length===old.sources.length&&old.sources.every(map))info.fields=priorFields(old,prior,map)
+      if(entry.sources.length===old.sources.length&&old.sources.every(map)){
+        info.fields=priorFields(old,prior,map)
+        if(prior.useSources)info.useSources=mapUses(prior.useSources,map)
+      }
     }
     return info
   })
@@ -144,12 +190,15 @@ export function resolveItems(item,before,catalog){
   for(const entry of before?.entries??[]){
     const old=before.entryMeta?.find(m=>m.key===entry.key)
     entries.set(entry.key,{...entry,sources:entry.sources.map(previous)})
-    meta.set(entry.key,{key:entry.key,revision:old?.revision??item.expected_revision,fields:priorFields(entry,old,previous)})
+    meta.set(entry.key,{key:entry.key,revision:old?.revision??item.expected_revision,fields:priorFields(entry,old,previous),
+      ...old?.useSources&&{useSources:mapUses(old.useSources,previous)}})
   }
   for(const input of item.operations){
     const {key,op}=input
     if(seen.has(key))throw Error('同一批次每个事项只能变更一次')
     seen.add(key)
+    if(input.use_sources&&(group.id!=='ability'||(input.facet??entries.get(key)?.facet)!=='skill'))
+      throw Error('逐用途引文只适用于技能')
     const action=mapOperation(input,incoming)
     const prior=entries.get(key),next=applyOne(prior,action,group.id)
     if(!next){
@@ -168,7 +217,8 @@ export function resolveItems(item,before,catalog){
       const sources=unique(Object.values(fields).flat())
       if(op==='support'&&sources.length===prior.sources.length)continue
       entries.set(key,{...next,sources})
-      meta.set(key,{key,fields,revision:op==='support'?meta.get(key).revision:item.expected_revision+1})
+      const useSources=resolveUses(next,prior,meta.get(key),action,fields)
+      meta.set(key,{key,fields,...useSources&&{useSources},revision:op==='support'?meta.get(key).revision:item.expected_revision+1})
     }
     operations.push(action)
   }

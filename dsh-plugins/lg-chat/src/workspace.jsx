@@ -57,6 +57,9 @@ function DraftReview({review,task,busy,onReply}){
        {f.character&&<div>{f.reason}</div>}
        <div>{f.kind==='source'?'正文第 '+f.earlier+' 章第 '+f.paragraph+' 段':f.earlier?chapterLabel(f.earlier):'原定'+anchorLabel(f)}　{f.expected}</div>
        {f.proposal&&<div>{f.outline?'情节梗概':f.chapter?chapterLabel(f.chapter,true):'当前草案'}　{f.proposal}</div>}
+       {f.before&&<div>应先发生 · {chapterLabel(f.before.chapter)}　{f.before.passage}</div>}
+       {f.between?.filter(x=>x.status==='conflict'||x.status==='dependent'&&f.before?.chapter>f.chapter).map(x=>
+         <div key={x.chapter}>关联{chapterLabel(x.chapter)}　{x.passage}<br/>{x.reason}</div>)}
        {!!f.editNumbers?.length&&<small>保留原安排时只修正第 {f.editNumbers.join('、')} 章</small>}
        {!!f.cards?.length&&<details className="lgc-drift-cards">
          <summary>查看相关暂稿 · {f.cards.length} 张</summary>
@@ -122,7 +125,7 @@ export function ChatWorkspace(props){
    runs.unshift({id:'trial:'+trial.id,title:'审阅第 '+trial.chapter+' 章试稿',note:'',status:'waiting',needsReply:true,
      openTrial:()=>{setTab('chat');requestAnimationFrame(()=>trialDialog.current?.showModal())}})
  }
- if(retry)runs.unshift({id:retry.id,title:retry.recheck?'规划修正待复核':retry.reopen?'Main 计划未提交':retry.member?'规划交稿需修正':snapshot.draft?.action??'章卡尚未完成',answer:retry.answer,note:'',
+ if(retry)runs.unshift({id:retry.id,title:retry.recheck?'规划修正待复核':retry.reopen?'Main 计划未提交':retry.member?'规划交稿需修正':snapshot.draft?.action??'章卡尚未完成',answer:retry.reopen?(retry.reason??'重提计划'):retry.answer,note:'',
    status:'failed',recheck:retry.recheck,reopen:retry.reopen,repair:retry.member,continueCard:retry.command})
  const reviewRun=reviewTask&&runs.find(r=>r.id===reviewTask.id)
  if(reviewRun)reviewRun.pinned=true

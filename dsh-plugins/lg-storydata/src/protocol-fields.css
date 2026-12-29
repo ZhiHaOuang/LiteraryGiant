@@ -164,3 +164,38 @@
   .lg-data .lg-protocol-heading button {margin-left:auto}
 }
 
+:is(.lg-main-quotes,.lg-summary-links) {min-width:0;font-size:12px;line-height:1.55;margin-block-start:4px;overflow-wrap:anywhere}
+.lg-retired-beliefs {margin-block-start:8px;padding-top:6px;border-top:1px solid var(--line)}
+.lg-retired-beliefs article {margin-block:7px}
+.lg-retired-beliefs article+article {padding-top:7px;border-top:1px solid var(--line)}
+.lg-retired-beliefs small {font-size:11px;color:var(--muted)}
+:is(.lg-main-quotes,.lg-summary-links) summary {width:fit-content;max-width:100%;cursor:pointer;font-size:11px;color:var(--muted)}
+:is(.lg-main-quotes,.lg-summary-links) summary:hover,:is(.lg-main-quotes,.lg-summary-links) details[open]>summary {color:inherit}
+.lg-main-quotes blockquote {margin:6px 0;padding:0 4px 1px 9px;border-inline-start:2px solid var(--line);white-space:pre-wrap}
+.lg-main-quotes cite {display:block;font-size:11px;font-style:normal;color:var(--muted);margin-block-end:2px}
+.lg-main-quotes blockquote [role=group]>small {display:inline-block;max-width:100%;color:var(--muted)}
+.lg-main-quotes .lg-quote-nav {display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px}
+.lg-main-quotes button {font-size:11px;line-height:1.5;padding:1px 6px}
+.lg-main-quotes button:disabled {opacity:.55;cursor:default}
+.lgd-dossier :is(.lg-main-quotes,.lg-summary-links) .lgd-dossier-passage {border:0;padding:0;margin:0;background:transparent}
+.lgd-dossier :is(.lg-main-quotes,.lg-summary-links) .lgd-dossier-passage>summary {padding:0;font-size:11px;font-weight:400}
+.lg-passage-records {font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.lg-passage-records>div {padding-block:5px;border-block-start:1px solid var(--line)}
+.lg-passage-records>div>div {display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px;justify-content:space-between}
+.lg-passage-records small {font-size:11px;color:var(--muted)}
+.lg-passage-records>small {display:block;margin-block:4px}
+.lg-belief-edition {display:block;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.lgd-current-belief .lg-quote-trigger {
+  display:inline-flex;align-items:center;gap:4px;margin-inline-start:auto;max-width:100%;
+  border:none;box-shadow:none;background:none;padding:1px 0;color:var(--muted);cursor:pointer
+}
+.lgd-current-belief .lg-quote-trigger::before {content:"";border:4px solid transparent;border-left-color:currentColor}
+.lgd-current-belief .lg-quote-trigger[aria-expanded=true]::before {transform:rotate(90deg) translateX(2px)}
+:is(.lg-main-quotes,.lg-summary-links) summary:focus-visible,.lgd-current-belief .lg-quote-trigger:focus-visible {outline:2px solid currentColor;outline-offset:2px;border-radius:2px}
+.lg-summary-change {margin-block:4px 6px;font-size:12px;line-height:1.6}
+.lg-summary-change small {display:block;font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.lg-summary-change :is(ins,del) {border-radius:3px;color:inherit;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.lg-summary-change ins {background:color-mix(in srgb,#41bd92 20%,transparent);text-decoration:none}
+.lg-summary-change del {background:color-mix(in srgb,var(--lgd-accent,#d97757) 16%,transparent);text-decoration-color:currentColor}
+.lgd-current-belief .lg-quote-trigger:hover .lgd-proof-chapters {color:inherit;text-decoration:underline;text-underline-offset:2px}
+

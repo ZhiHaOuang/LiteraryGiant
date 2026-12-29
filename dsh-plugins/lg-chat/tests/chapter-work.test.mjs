@@ -93,3 +93,13 @@ test('main publishes the saved card in native chat, rereads a concurrent author 
  const written=call('lg_chat_update',{revision:previous.revision,verification})
  assert.equal(written.board.beats[0].chapters[0].note,'信留在抽屉。他问渡船何时靠岸。')
 })
+
+test('plain line breaks in a changed card and its plot do not add another paragraph',()=>{
+ const chapter={id:'u',number:3,title:'车站',note:'火车停下。\n写作提醒：留白，不直说。',status:'planned'}
+ const beat={id:'b',title:'返乡',note:'归乡。\n重逢。',chapters:[chapter]}
+ const before=emptyBoard(),board={...before,beats:[beat]}
+ const text=renderChapterReply({revision:8,board},before)
+ assert.ok(text.includes('归乡。  \n重逢。'))
+ assert.ok(text.includes('火车停下。  \n写作提醒：留白，不直说。'))
+ assert.equal(chapter.note,'火车停下。\n写作提醒：留白，不直说。')
+})

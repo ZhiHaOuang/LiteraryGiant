@@ -9,10 +9,24 @@
 
 **Book Records** 优先选中可读的在写作品，归档书单独标记。切换作品会重置搜索、章节、筛选与页码。书架统计中的 Characters、Plots、Environment 按作品和分类分别统计有内容的 Main 档案 ID。同一人物登记十个字段，计一个人物档案和十条 Main 记录。
 
-- **Words per Chapter** 按 Books 的当前正文顺序绘制，均值包含空章。每页最多 12 章，全书共用纵轴刻度。章节已有正文时采用该正文，空章采用所属场景，未采纳版本不计入。选中柱子可查看版本、状态、待处理版本数及关联记录。切换到 Records 可逐章对比引用数量并保留当前页和选中章节。点击关联记录可直接查看该章的提取资料。
+- **Words per Chapter** 按 Books 的当前正文顺序绘制，没有正文的章节保留在横轴。存在空章时，Avg. with text 只用有正文的章数计算，整本没有正文时显示横线。每页最多 12 章，全书共用纵轴刻度。章节已有正文时采用该正文，空章采用所属场景，未采纳版本不计入。选中柱子可查看版本、状态、待处理版本数及关联记录。Words、Main、Extracted 在同一页切换时保留选中章。后两项分别统计现行 Main 事项、提取记录的引用数，点击可定位到该章的对应条目。旧版接口未提供 Main 章号时保留 Words 和 Records。
 - **Book Storage** 复用书架同一次测量的 `byBook`，列出文件数、非零分类、占比和字节数。没有测量结果时明确标记不可用。Storage Growth 只有一个观察位置时，Total 视图同时列出各书当前用量，点击书名可跳转到该书。
-- **Book Status** 区分已写章节、被资料引用的章节、正文候选、正式事实、事实提案、待回收线索及未解决审读问题。正文或所属场景被当前提取记录引用，才算该章被引用。同一条记录多次引用同一章只计一次，跨章记录可在多章出现。有引用不能证明全章已提取或作者已确认。
-- **Story Records** 每页 8 条。Main 在页内按档案归组，可按资料域、模块、字段筛选及搜索标题和字段值。展开 Character fields 可查看本书使用过的字段和每项条数，点击已用字段可筛选。旧版人物字段在 Legacy character fields 中单独统计。未用字段为选填参考。Extracted 按类型、审核状态、来源章节筛选，搜索标题和摘要，点开可查看具体属性。关联名称来自本书当前记录。Source version changed 表示引用版本与当前文档版本不一致，未检查引文内容和依赖链。Record Breakdown 中非零的数量可直接用于筛选。
+- **Book Status** 区分已写章节、被资料引用的章节、正文候选、正式事实、事实提案、待回收线索及未解决审读问题。Main 和提取记录的引用章数独立统计。摘要使用自身引文，结构化事项只使用该项关联的引文，场景归到所属章。同一项多次引用同一章只计一次，跨章条目可在多章出现。已失效链接仍计入引用，Source changed 提示需复核。引用数无法证明全章已核对或作者已确认。
+- **Story Records** 每页 8 条。Main 在页内按档案归组，可按资料域、模块、字段和来源章筛选及搜索标题和字段值。当前依据显示来源章，变动后隐藏旧章号并提示复核。展开 Character fields 可查看本书使用过的字段和每项条数，点击已用字段可筛选。旧版人物字段在 Legacy character fields 中单独统计。未用字段为选填参考。Extracted 按类型、审核状态、来源章节筛选。默认搜索标题、显示名和摘要。输入关键词后勾选 Include fields and linked names 可同时搜别名、描述、已展示的枚举值和仍能按原版本核实的关联名称。命中详情会列出字段。原文引句、内部编号和作者批注不参与。多个词用空格分隔，须在同一条资料内找到。用英文双引号保留连续短语。来源章只筛出有关记录，跨章资料仍可能含其他章节的信息。Source version changed 表示引用版本与当前文档版本不一致，未检查引文内容和依赖链。Record Breakdown 中非零的数量可直接用于筛选。
+- **Extracted → Source status → Shared paragraphs** 筛出与人物认知或能力共用段落的提取记录。只认明确的人物编号、同一文档版本和段号。选择来源章后，共用段落也须在这一章。连续独审且仍在登记的事项会查到旧版依据。点开记录可比较当时的依据，按共引或来源章筛选时，人物、认知、状态等也和事件、场景一样逐段对照。已选来源章时优先显示该章，其他章可展开。未筛选时，单人记录仍可按整条末次引用对照。跨章摘要和所有来源在 Full record 内展开，单看当章原引可选 Cited text · Ch.。来源筛选用于作者核对，标题等仍可能含有其他章节的信息。段号相同只表示值得核对。具体引文、时序、分项依据和审查异议仍在展开时核验。Main ID 筛选另按档案编号比较，两个筛选可以叠加。
+
+### 从证据读回判断
+
+| 页面上的标记 | 可以据此判断什么 | 还要核对什么 |
+| --- | --- | --- |
+| 候选 | 本书有这条提取，关系记录可按人物和章次逐条看 | 用词可能来自提取者。同伴一时失望，不等于伙伴关系解除 |
+| 获知经过 · 推断 → 转述 | 审查结果支持同一项先有推断，后有转述 | 两处都须仍能定位。不能据此排除更早的线索 |
+| 较早线索待核 | 至少一份初读提到了较早的位置 | 这只是待核段号。打开原文判断当时的主语、语气和获知方式 |
+| 独审待核 | 当前仍有待核的独立发现 | 展开对应段，区分当时登记、后来更新和撤下。相同段号不保证两项谈论同一件事 |
+| 已撤下 | 该版本停止使用某个旧判断 | 撤下理由和原依据可分别查看。人物可能已改变态度，也可能只是缺乏依据 |
+| 对照上一版 | 同题的情节或环境摘要有上一个版本 | 比较正文依据和关联的增减。旧依据失效时只提示不可比，不回显失效内容 |
+
+以上均为阅读提示。Main 更新、正文采纳和作者确认故事事实分别处理。若一个角色把传闻当真，需要保留谁在什么情境下相信它。环境规则仍需自己的依据。人物、情节和环境的交叉引用不改变各自的审查状态。
 
 ### 读取接口
 
@@ -21,9 +35,26 @@
 | action | 返回格式 | 查询范围 |
 | --- | --- | --- |
 | `overview` | `lg.storydata.inventory.v1` | 可读书逐书统计。保留不可读书标记 |
-| `chapters` | `lg.storydata.chapters.v1` | 默认只返回字数和章节标识、标题。传 `details: true` 追加状态、字数、版本、章节关联数及全书计数 |
-| `book` | `lg.storydata.inventory.v1` | `section`、`module`、`facet`、`query`、`offset`、`limit`（默认及上限 30）。`pageOnly: true` 省略重复统计和模块目录 |
-| `extracted` | `lg.storydata.extracted.v1` | `type`、`approval`、`chapter`（文档 ID）、`query`、`offset`。每页 8 条，只返回当前修订的显示字段，不返回引文和作者注记 |
+| `chapters` | `lg.storydata.chapters.v1` | 默认只返回字数和章节标识、标题。传 `details: true` 追加状态、字数、版本、章节关联数及全书计数。详情可选 `includeUsage` 和 `includeSections` |
+| `book` | `lg.storydata.inventory.v1` | `id`、`section`、`module`、`facet`、`chapter`、`freshness`、`query`、`offset`、`limit`（默认及上限 30）。`pageOnly: true` 省略重复统计和模块目录。`sourceDetails: true` 用于作者查看详细依据 |
+| `study` | `lg.storydata.study.v1` | 当前书的研读统计，分别给出人物和事件数量 |
+| `earlier` | `lg.storydata.earlier.v1` | 用 `chapter` 文档编号和 `number` 当前章序一起核对。读取在这一章有旧依据的认知或能力事项，`limit` 上限 8，续页取 `next` 作为 `offset` |
+| `references` | `lg.storydata.references.v1` | 按 `id`、`section`（`plot` 或 `world`）、`revision` 核对摘要与同编号提取的关联 |
+| `passageRecords` | `lg.storydata.passage.v1` | 以上三项加关联人物的 `person` 和 `passage.edition` 对应的 `edition`。截止位置由摘要原引决定 |
+| `extractionPassages` | `lg.storydata.extraction-passages.v1` | 用 `id`、`revision` 比较截至该条提取最后一处引文的登记。逐段比较另用 `extractionComparisons` |
+| `reviewPassages` | `lg.storydata.review-passages.v1` | 传人物 `id`、认知 `key`、现版 `revision`、审查返回的 `positions`。查看之前的独审另传 `atRevision`。查看更新或撤下时原样重送，并用返回的 `follow.ref` 作 `follow` |
+| `retiredBeliefs` | `lg.storydata.retired-beliefs.v1` | 全书或用 `id` 与 `revision` 限定人物。每页至多 3 条，续页回传 `edition` 和 `offset` |
+| `summaryChange` | `lg.storydata.summary-change.v1` | 用 `id`、`section` 和当前 `revision` 核对情节或环境摘要的前后两版。上一版原引失效时返回 `previousUnavailable` |
+| `extracted` | `lg.storydata.extracted.v1` | `section`、`type`、`approval`、`chapter`（文档 ID）、`query`、`sourceStatus`（`changed`、`linked`、`unavailable` 或 `shared`）、`mainMatch`、`offset`。每页 8 条，只返回当前修订的显示字段，不返回引文和作者注记 |
+| `extractionQuotes` | `lg.storydata.extraction-quotes.v1` | `id`、`revision` 和可选 `offset`。用 `chapter: {id, number}` 只取所选章节的引文，传章节文档编号和从 1 起的当前章序。每页最多 4 条，先核对整条记录，再按章节取原引 |
+| `extractionComparisons` | `lg.storydata.extraction-comparisons.v1` | `id` 和 `revision` 指定当前事件或场景。仅对人物、认知、状态、侧写、角色和关系记录附加 `scope: "holder"`，按记录本身的主体比较。关系的另一端和认知的对象不能代替主体。位置和截止段由原引决定 |
+| `mainQuotes` | `lg.storydata.main-quotes.v1` | Dashboard 和 Story Data 的作者详情按需读取。传已登记作品的 `path`，选项为 `id`、`section`、`module`、`revision`、可选的 `offset`。人物另须 `key`。每页最多 4 条原引 |
+| `nameSources` | `lg.storydata.name-sources.v1` | Dashboard 和 Book Records 的同名核对。用已审人物的 `id`、`revision` 和认知事项 `key` 取同一称呼的各组提取位置，不返回原文 |
+| `nameQuotes` | `lg.storydata.name-quotes.v1` | 作者主动展开时，按同一事项逐组对照已核验的短引。每页 4 条，翻页回传 `edition` 和 `offset`，逐页复核全部依据。同一段的不同短引分别保留。含称呼只表示字面出现，不确定人物身份。仅别名重合、缺少原引或来源变化时不显示单方结果。两种查询都不接受人名检索，不向模型提供，也不会合并或绑定人物 |
+
+`reviewPassages.positions` 依次为独审发现涉及的 `[章序, 章内段号, 数量, 获知方式分歧数]`，每次最多 8 组。服务端重新核对当时的审查结果、书内版本和原引。事项中断后再使用相同的键，不能沿用旧的追踪结果。
+
+当前人物认知可在 Dashboard 点章段号查看原句。能力、情节和环境摘要可展开“查看原句”，单书页用 Source text。只有经过独立审查并已提交的现行版本可查。按事项和当前正文逐条核对，只返回实际保存的引文。多段按书稿次序排列，同段的不同引文分别标注。技能依赖的原文有变时，默认整项查询拒绝返回。仅在技能名称仍有依据时，作者可点“查看仍有效的原句”（`scope` 为 `verified-members`）。只返回整套依据都有效的属性、单项用途或可从已审追加操作明确还原的用途组。一个段落可支持多个字段，已失效字段不会出现在原句标注中。此查询不加入模型工具、默认列表或规划上下文。
 
 ## 情节与环境的创作目录
 
@@ -55,6 +86,8 @@
 
 
 书级 Main 保存审查过的当前理解。人物、情节、环境使用同一套更新协议，分别用 `people`、`plot`、`world` 筛选。一个人物可以引用一个承诺所在的情节档案，Dashboard 可沿链接打开情节。摘要的依据性质用 `text` 或 `inference` 表示。所有 Main 模块的身份均为 `reviewed_summary`，作者确认事实和采纳正文仍走现有授权接口。
+
+内部方法 `continuationReferences` 仅供当前书尾的作者续接规划使用。它核对实际章位、稿件版本和引文，从已经提交的认知、能力、情节摘要、环境摘要中选取相关条目。来源过期、暂停、旧项待复核、仅计划或声称有的能力均不提供。能力只要有字段依据失效，规划时先略去该项，防止漏掉限制。人物重名和同名对象保留待辨标记。环境有署名与主张两处原引时分别定位。每次最多选 48 个有关模块，轮流从各模块取完整条目，公开参考不超过 4 KiB。该方法不开放为 HTTP 查询或模型工具，不写入档案。
 
 ## 书级协议
 

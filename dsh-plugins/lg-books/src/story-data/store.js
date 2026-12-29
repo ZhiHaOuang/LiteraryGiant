@@ -1,8 +1,10 @@
 import {readFileSync} from 'node:fs'
 import {randomUUID} from 'node:crypto'
 import {openBook} from '../read.js'
-import {VERSION,contractHash,legacyContractHash,supportedContracts,canonical,digest,validateRecord,verifyGraph,verifyEvidence,references,sourceState} from './validate.js'
-import {sourceLocations,presentStoryRecords,sortStoryRecords,validatePresentationOptions} from './presentation.js'
+import {VERSION,contractHash,legacyContractHash,supportedContracts,canonical,digest,validateRecord,verifyGraph,verifyEvidence,references,createSourceReader} from './validate.js'
+import {sourceLocations,storyDirectory,presentStoryRecords,sortStoryRecords,validatePresentationOptions,matchesVisibility} from './presentation.js'
+import {projectTimeBounds} from './temporal.js'
+import {searchablePayload} from './reference-fields.js'
 import catalog from './catalog.json' with {type:'json'}
 
 const ddl=readFileSync(new URL('./schema.sql',import.meta.url),'utf8')
@@ -100,6 +102,25 @@ export function decideStoryRecord(directory,input){
 export const activeStoryRecord = record => ['candidate','confirmed'].includes(record.approval)
  && record.freshness==='current' && !record.related_changed.length
 
+// A simulation needs its participants, scene and trigger at this reading
+// position. A later payoff, a "before" edge or an author's cross-reference
+// is not a prerequisite. Keep the author's record catalogue independent.
+export function characterInputs(records){
+ const cited=records.filter(r=>activeStoryRecord(r)&&r.approval==='confirmed'&&r.evidence.length&&
+   r.evidence.every(e=>e.version_id!=null))
+ const ids=(type,eligible)=>new Set(cited.filter(r=>r.type===type&&eligible(r.payload)).map(r=>r.id))
+ const entities=ids('entity',()=>true)
+ const includes=(set,id)=>id==null||set.has(id)
+ const scenes=ids('scene',p=>includes(entities,p.pov)&&includes(entities,p.location)&&p.participants.every(id=>entities.has(id)))
+ const events=ids('event',p=>includes(entities,p.location)&&includes(scenes,p.scene)&&p.actors.every(id=>entities.has(id)))
+ return cited.filter(r=>{
+  if(r.type==='event')return events.has(r.id)
+  if(r.type==='scene')return scenes.has(r.id)
+  if(r.type==='knowledge')return entities.has(r.payload.holder)&&includes(events,r.payload.trigger_event)
+  return true
+ })
+}
+
 export function readStoryData(directory,options={},snapshot=null){
  const book=snapshot??openBook(directory)
  try{
@@ -113,9 +134,79 @@ export function readStoryData(directory,options={},snapshot=null){
  }finally{if(!snapshot)book.close()}
 }
 
+// A chapter-limited author view can use a person's earlier identity when
+// a candidate names them as a participant. A free-form reference (e.g.
+// commentary about their profile) still requires the exact bound version.
+function knownParticipant(owner,id,local,bound){
+ if(owner.approval!=='candidate'||local?.approval!=='candidate'||!bound.source||
+    (bound.decision&&bound.decision!=='confirmed')||
+    local.freshness!=='current'||!bound.located||
+    (bound.source.created_at>owner.created_at&&bound.source.run_id!==owner.run_id)||
+    !references(owner).some(([key,kind])=>key===id&&kind==='entity'))return false
+ const visible=local.record,captured=bound.record
+ if(visible.type!=='entity'||visible.payload.entity_kind!=='character'||
+    !visible.evidence.length||captured.evidence.length<=visible.evidence.length)return false
+ // Compare the identification, not prose written after the cutoff. The
+ // captured edition must extend every earlier citation without replacing it.
+ const identity=({evidence,schema_version,payload:{description,...payload},...fields})=>canonical({...fields,payload})
+ if(identity(visible)!==identity(captured))return false
+ const proof=new Set(captured.evidence.map(canonical))
+ return visible.evidence.every(e=>proof.has(canonical(e)))
+}
+
+// Some event candidates were reissued with one more citation and a
+// sequencing edge. An older, inactive candidate is never substituted for
+// that edition. Only treat the bound edition as later if the event itself
+// is unchanged and every earlier citation and link was preserved.
+function extendsEvent(prior,head){
+  if(!prior)return true
+  if(prior.approval!=='candidate'||prior.freshness!=='current'||head.approval!=='candidate')return false
+  const content=({schema_version,evidence,links,...rest})=>canonical(rest)
+  if(content(prior.record)!==content(head.record))return false
+  const evidence=new Set(head.record.evidence.map(canonical))
+  if(!prior.record.evidence.every(e=>evidence.has(canonical(e))))return false
+  const links=new Set(prior.record.links.map(canonical))
+  for(const link of head.record.links)
+    if(!links.delete(canonical(link))&&link.relation!=='before')return false
+  return links.size===0
+}
+
+// The author planning index projects the action/outcome, never a link's
+// explanation. A later consequence need not suppress the earlier action.
+// Do not open later prose, undo a decision, or treat a changed, unlocated
+// or already in-range target as a future event.
+function planningEvents(db,rows,chapters,through,positions,selected,headsById){
+  if(!rows.some(r=>r.type==='event'&&r.links.length))return rows
+  const visible=new Set(rows.map(r=>r.id))
+  const later=new Map()
+  const version=db.prepare("SELECT 1 FROM document_versions WHERE id=? AND document_id=? AND state IN ('draft','accepted','final')")
+  function beyond(id){
+    if(later.has(id))return later.get(id)
+    const head=headsById.get(id),r=head?.record
+    const valid=r?.type==='event'&&!visible.has(id)&&['candidate','confirmed'].includes(head.approval)&&
+      r.evidence.some(e=>positions.get(e.document_id)>through)&&extendsEvent(selected.get(id),head)&&
+      r.evidence.every(e=>{
+        const chapter=chapters[positions.get(e.document_id)-1]
+        return chapter?.id===e.document_id&&chapter.active_version_id===e.version_id&&version.get(e.version_id,e.document_id)
+      })
+    later.set(id,valid)
+    return valid
+  }
+  return rows.map(row=>{
+    if(row.type!=='event'||!['text','character_statement'].includes(row.basis)||!row.links.length)return row
+    // Check the original time and scope references before time projection.
+    // A different kind of link to the same target remains a dependency.
+    const required=new Set(references({...row,links:[]}).map(([id])=>id))
+    const links=row.links.filter(({relation,target})=>
+      !['causes','motivates','enables'].includes(relation)||required.has(target)||
+      selected.get(row.id).deps[target]!==headsById.get(target)?.digest||!beyond(target))
+    return links.length===row.links.length?row:{...row,links}
+  })
+}
+
 // Internal read transaction. Aggregate views consume the ordered selection once.
-export function selectStoryRecords(book,options){
-  const chapters=book.db.prepare("SELECT id,title,sequence,active_version_id FROM documents WHERE kind='chapter' AND state NOT IN ('archived','rejected') ORDER BY sequence,id").all()
+export function selectStoryRecords(book,options,evidenceDocuments,{planning=false}={}){
+  const chapters=book.db.prepare("SELECT id,title,sequence,active_version_id FROM documents WHERE kind='chapter' AND state NOT IN ('candidate','archived','rejected') ORDER BY sequence IS NULL,sequence,id").all()
   const empty={contract:VERSION,contract_hash:contractHash,book_id:book.project.project_id,catalog,chapters:['reader','character'].includes(options.audience)?chapters.slice(0,options.through_chapter):chapters,counts:{},records:[],total:0,runs:[]}
   const limit=options.limit??50,offset=options.offset??0
   validatePresentationOptions(options)
@@ -125,48 +216,105 @@ export function selectStoryRecords(book,options){
   if(!Number.isSafeInteger(limit)||limit<1||limit>200||!Number.isSafeInteger(offset)||offset<0)throw Error('分页范围无效')
   if(options.type&&!catalog[options.type])throw Error('未知故事数据类别')
   if(options.through_chapter!==undefined&&(!Number.isSafeInteger(options.through_chapter)||options.through_chapter<1||options.through_chapter>chapters.length))throw Error('阅读位置无效')
+  if(options.source_chapter!==undefined&&(options.type!=='event'||!Number.isSafeInteger(options.source_chapter)||
+    options.source_chapter<1||options.source_chapter>(options.through_chapter??chapters.length)))throw Error('事件来源章不在阅读范围内')
   if(options.audience&&!['author','reader','character'].includes(options.audience))throw Error('未知阅读视图')
   if(options.audience==='character'&&!options.holder)throw Error('人物视图需要持有人')
   if(['character','reader'].includes(options.audience)&&!options.through_chapter)throw Error('受限视图需要正文范围')
   if(!ready(book.db))return empty
   const documents=book.db.prepare('SELECT id,title,kind,parent_id,sequence FROM documents').all()
   const locations=sourceLocations(documents,chapters)
-  const positions=new Map([...locations].map(([id,location])=>[id,location?.chapter])),cache=new Map(),all=heads(book.db),headsById=new Map(all.map(r=>[r.record.id,r]))
-  const state=s=>{const key=canonical(s);if(!cache.has(key))cache.set(key,sourceState(book.db,s));return cache.get(key)}
+  const positions=new Map([...locations].map(([id,location])=>[id,location?.chapter])),all=heads(book.db),headsById=new Map(all.map(r=>[r.record.id,r]))
+  const state=createSourceReader(book.db)
+  const selected=new Map(),laterPeople=new Map()
   let rows=all.map(row=>{
-   const confirmed=row.confirmed_head
+   let confirmed=row.confirmed_head
    if(onlyConfirmed)row=confirmed?book.db.prepare('SELECT * FROM lg_story_data_revisions WHERE id=?').get(confirmed):null
    if(!row)return null
    if(options.through_chapter){
     // Follow the revision chain rather than pretending the latest profile existed in earlier chapters.
-    while(row&&(JSON.parse(row.payload_json).evidence.some(e=>(positions.get(e.document_id)??Infinity)>options.through_chapter)||(onlyConfirmed&&row.approval!=='confirmed')))row=row.previous_id?book.db.prepare('SELECT * FROM lg_story_data_revisions WHERE id=?').get(row.previous_id):null
+    while(row){
+     const record=row.record??JSON.parse(row.payload_json)
+     const outside=record.evidence.some(e=>(positions.get(e.document_id)??Infinity)>options.through_chapter)
+     if(!outside&&(!onlyConfirmed||row.approval==='confirmed'))break
+     if(row.id===confirmed)confirmed=null
+     // Keep only the binding inside this read. No later names, descriptions
+     // or evidence are included in the returned selection.
+     if(!onlyConfirmed&&record.type==='entity'&&record.payload.entity_kind==='character'){
+      if(!laterPeople.has(record.id))laterPeople.set(record.id,new Map())
+      const editions=laterPeople.get(record.id)
+      // Walk newest first. Retain the last author decision and the original
+      // submission separately. A later approval is not a new identity, and
+      // repeating a rejected submission is not an author decision.
+      if(!editions.has(row.digest))editions.set(row.digest,{record,
+       located:record.evidence.every(e=>positions.get(e.document_id)>0)})
+      const binding=editions.get(row.digest)
+      if(row.approval==='candidate')binding.source={created_at:row.created_at,run_id:row.run_id}
+      else binding.decision??=row.approval
+     }
+     row=row.previous_id?book.db.prepare('SELECT * FROM lg_story_data_revisions WHERE id=? AND record_id=?').get(row.previous_id,record.id):null
+    }
    }
    if(!row)return null
    const record=row.record??JSON.parse(row.payload_json),deps=row.dependencies??JSON.parse(row.dependencies_json),states=record.evidence.map(state)
    const freshness=states.includes('invalid')?'invalid':states.includes('unavailable')?'unavailable':states.includes('stale')?'stale':'current'
-   const related_changed=Object.entries(deps).filter(([id,hash])=>!dependencyCurrent(book.db,headsById.get(id),hash)).map(([id])=>id)
-   return {...record,revision:row.id,confirmed_revision:confirmed,approval:row.approval,freshness,related_changed,created_at:row.created_at,run_id:row.run_id}
+   selected.set(record.id,{digest:row.digest,approval:row.approval,deps,record,freshness})
+   return {...record,revision:row.id,confirmed_revision:row.approval==='confirmed'?row.id:confirmed,approval:row.approval,freshness,related_changed:[],created_at:row.created_at,run_id:row.run_id}
   }).filter(Boolean)
+  // Check against the matching edition at the cutoff before consulting the
+  // current head. A later replacement must not rewrite an earlier viewpoint.
+  const supported=(owner,id,hash)=>{
+   const local=selected.get(id)
+   if(local?.approval==='confirmed')return local.digest===hash
+   if(local?.approval==='candidate'&&local.digest===hash)return true
+   const bound=laterPeople.get(id)?.get(hash)
+   if(bound)return knownParticipant(owner,id,local,bound)
+   return dependencyCurrent(book.db,headsById.get(id),hash)
+  }
+  for(const row of rows){
+   const {deps}=selected.get(row.id)
+   row.related_changed=Object.entries(deps).filter(([id,hash])=>!supported(row,id,hash)).map(([id])=>id)
+  }
+  // Check dependencies at the cutoff first. Build labels, counts and
+  // revelation hints only from records wholly inside the selected text.
+  if(evidenceDocuments)rows=rows.filter(r=>r.evidence.length&&r.evidence.every(e=>evidenceDocuments.has(e.document_id)))
   if(options.active_only)rows=rows.filter(activeStoryRecord)
+  if(planning&&options.through_chapter<chapters.length)
+   rows=planningEvents(book.db,rows,chapters,options.through_chapter,positions,selected,headsById)
+  if(options.through_chapter||evidenceDocuments)rows=projectTimeBounds(rows)
   if(options.audience==='reader')rows=rows.filter(r=>r.type==='revelation'&&r.approval==='confirmed'&&r.freshness==='current'&&!r.related_changed.length)
-  if(options.audience==='character')rows=rows.filter(r=>r.type==='knowledge'&&r.payload.holder===options.holder&&r.approval==='confirmed'&&r.freshness==='current'&&!r.related_changed.length)
+  if(options.audience==='character')rows=characterInputs(rows).filter(r=>r.type==='knowledge'&&r.payload.holder===options.holder)
   // These are evidence-bounded histories, not a claim of complete knowledge or automatic story-time resolution.
   const counts={};for(const r of rows)counts[r.type]=(counts[r.type]??0)+1
-  rows=presentStoryRecords(rows,locations)
-  const directory=Object.fromEntries(rows.map(r=>[r.id,{title:r.display.title,type:r.type}]))
+  const bounded=!!(options.through_chapter||evidenceDocuments)
+  rows=presentStoryRecords(rows,locations,bounded)
+  const directory=storyDirectory(rows,r=>r.display.title)
   const entities=sortStoryRecords(rows.filter(r=>r.type==='entity'),'recommended','entity').map(r=>({id:r.id,name:options.active_only?r.payload.name:r.display.title,kind:r.payload.entity_kind,...options.active_only&&{aliases:r.payload.aliases}}))
   if(options.type)rows=rows.filter(r=>r.type===options.type)
   if(options.entity_kind)rows=rows.filter(r=>r.payload.entity_kind===options.entity_kind)
   if(options.dimension)rows=rows.filter(r=>r.payload.dimension===options.dimension)
   if(options.thread_kind)rows=rows.filter(r=>r.payload.thread_kind===options.thread_kind)
-  if(options.reader_visibility)rows=rows.filter(r=>r.display.reader_visibility?.state===options.reader_visibility)
+  if(options.reader_visibility)rows=rows.filter(r=>matchesVisibility(r.display.reader_visibility,options.reader_visibility))
   if(options.id)rows=rows.filter(r=>r.id===options.id)
   if(options.subject)rows=rows.filter(r=>r.id===options.subject||references(r).some(([id])=>id===options.subject))
-  if(options.participant)rows=rows.filter(({type,payload})=>type==='knowledge'?payload.holder===options.participant:
+  if(options.participant)rows=rows.filter(({type,payload})=>type==='event'?payload.actors.includes(options.participant):
+    type==='knowledge'?payload.holder===options.participant:
     payload.subject===options.participant || (type==='relation' && payload.object===options.participant))
-  if(options.query){const q=String(options.query).toLocaleLowerCase().slice(0,200);rows=rows.filter(r=>[r.id,r.title,r.summary,JSON.stringify(r.payload)].join(' ').toLocaleLowerCase().includes(q))}
+  if(options.query){
+   const q=String(options.query).toLocaleLowerCase().slice(0,200)
+   rows=rows.filter(r=>{
+    const payload=bounded?searchablePayload(r,directory):r.payload
+    const labels=bounded&&r.type==='knowledge'?[r.display.title]:[r.title,r.summary]
+    return [r.id,...labels,JSON.stringify(payload)].join(' ').toLocaleLowerCase().includes(q)
+   })
+  }
+  // Offer source jumps across the entire matching set, not just this
+  // page. The chapter is a manuscript location, never a story-time claim.
+  const eventChapters=options.type==='event'&&options.participant
+   ?[...new Set(rows.flatMap(r=>r.display.source_chapters))].sort((a,b)=>a-b):null
+  if(options.source_chapter)rows=rows.filter(r=>r.display.source_chapters.includes(options.source_chapter))
   rows=sortStoryRecords(rows,options.sort,options.type)
-  return {...empty,counts,directory,entities,records:rows,total:rows.length,sort:options.sort??'recommended',view:options.audience??'author',coverage_notice:'只表示已登记证据，不代表完整认知。故事时间按原记录展示；倒叙与不确定区间不自动归并。'}
+  return {...empty,counts,directory,entities,...eventChapters&&{event_chapters:eventChapters},records:rows,total:rows.length,sort:options.sort??'recommended',view:options.audience??'author',coverage_notice:'只表示已登记证据，不代表完整认知。故事时间按原记录展示；倒叙与不确定区间不自动归并。'}
 }
 export function storyRecordHistory(directory,recordId){const book=openBook(directory);try{return ready(book.db)?book.db.prepare('SELECT * FROM lg_story_data_revisions WHERE record_id=? ORDER BY rowid').all(recordId).map(r=>({revision:r.id,previous:r.previous_id,approval:r.approval,created_at:r.created_at,record:JSON.parse(r.payload_json)})):[]}finally{book.close()}}
 

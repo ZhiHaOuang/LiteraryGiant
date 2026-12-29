@@ -1,5 +1,33 @@
 import {DatabaseSync} from 'node:sqlite'
-import {emptyBoard,validateBoard,sessionKey,protectGoals,withPlotFields} from './board.js'
+import {emptyBoard,validateBoard,sessionKey,protectGoals,withPlotFields,projectionVersion} from './board.js'
+import {isProjected,refreshPlot} from './plot-synopsis.js'
+
+// A serialized marker describes the last accepted projection. Only the
+// host's verified batch can grant it. Editor / tool payloads cannot.
+function reconcilePlots(previous,board,actor,operation){
+  if(actor==='agent')for(const old of previous.beats){
+    if(old.synopsisOrigin==='author'&&board.beats.find(b=>b.id===old.id)?.note!==old.note)
+      throw Error('作者保留的情节梗概不能由 Agent 移除或重写')
+  }
+  for(const beat of board.beats){
+    const old=previous.beats.find(b=>b.id===beat.id)
+    if(operation==='batch'&&actor==='agent'&&!previous.beats.length&&isProjected(beat))continue
+    const touched=actor==='author'&&(beat.synopsisOrigin==='author'||
+      operation!=='focused'&&beat.note!==(old?.note??''))
+    delete beat.synopsisOrigin
+    delete beat.synopsisLines
+    if(touched||old?.synopsisOrigin==='author'){
+      beat.synopsisOrigin='author'
+    }else if(isProjected(old)){
+      const {note,synopsisLines}=refreshPlot(old,beat.chapters)
+      if(beat.note===old.note||beat.note===note){
+        beat.note=note
+        beat.synopsisOrigin=projectionVersion
+        if(synopsisLines)beat.synopsisLines=synopsisLines
+      }
+    }
+  }
+}
 
 /** Session working plans only. This database never writes manuscripts or Canon. */
 export function createBoardStore(file){
@@ -29,7 +57,7 @@ export function createBoardStore(file){
     const row=db.prepare('SELECT * FROM boards WHERE session=?').get(id)
     return row?{revision:row.revision,board:validateBoard(JSON.parse(row.body)),history:JSON.parse(row.history)}:{revision:0,board:emptyBoard(),history:[]}
   }
-  function update(id,revision,value,actor,state){
+  function update(id,revision,value,actor,state,operation){
     sessionKey(id)
     if(!Number.isSafeInteger(revision)||revision<0)throw Error('版本无效')
     if(!['author','agent'].includes(actor))throw Error('来源无效')
@@ -37,7 +65,8 @@ export function createBoardStore(file){
     try{
       const previous=read(id)
       if(previous.revision!==revision)throw Error('计划已被更新，请重新读取后再修改')
-      const board=validateBoard(withPlotFields(previous.board,value))
+      const board=validateBoard(withPlotFields(previous.board,value,actor==='author'||operation==='batch'))
+      reconcilePlots(previous.board,board,actor,operation)
       protectGoals(previous.board,board,actor)
       if(actor==='agent')for(const task of previous.board.tasks.filter(t=>t.kind==='author_review')){
         const index=board.tasks.findIndex(t=>t.id===task.id&&t.kind==='author_review')

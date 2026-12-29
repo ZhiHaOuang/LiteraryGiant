@@ -1,8 +1,8 @@
-import {selectStoryRecords,activeStoryRecord} from './store.js'
+import {selectStoryRecords,activeStoryRecord,characterInputs} from './store.js'
 import {openBook} from '../read.js'
 import {timelineView,characterAt} from './temporal.js'
 import {digest,references} from './validate.js'
-import {sortStoryRecords} from './presentation.js'
+import {sortStoryRecords,storyDirectory} from './presentation.js'
 
 // Author-facing query. Runtime identity/capability checks belong to the caller.
 // Character contexts receive only the filtered knowledge projection in lg-context.
@@ -25,7 +25,88 @@ export function activeTimeRecords(selection){
  return selection.records.filter(activeStoryRecord)
 }
 
-// Continuation planning needs the dependency edges, not a global event graph.
+// Author lookup only. Changed editions may block an ambiguous name. They are
+// never narrative context. Expose no quotes, prose, claims or dependency IDs.
+export function readCharacterIndex(directory,through_chapter,{reviewPositions=false}={}){
+ if(typeof reviewPositions!=='boolean')throw Error('人物原文位置选项无效')
+ if(!Number.isSafeInteger(through_chapter)||through_chapter<1)throw Error('人物索引需要阅读范围')
+ const book=openBook(directory)
+ try{
+  const selection=selectStoryRecords(book,{through_chapter,type:'entity',entity_kind:'character'})
+  if(selection.total>5000)throw Error('人物索引超过 5000 条，请缩小阅读范围')
+  const rows=selection.records.filter(r=>activeStoryRecord(r)||
+   (r.freshness==='stale'&&['candidate','confirmed'].includes(r.approval)))
+   .map(({id,type,payload,approval,freshness,evidence})=>({
+    id,type,approval,freshness,
+    payload:{entity_kind:payload.entity_kind,name:payload.name,aliases:payload.aliases??[]},
+    evidence:evidence.map(({document_id,version_id,paragraph})=>({document_id,version_id,
+      ...reviewPositions&&freshness==='stale'&&{paragraph}}))
+   }))
+  book.verify()
+  return rows
+ }finally{book.close()}
+}
+
+// The author lookup compares every eligible title, including names below the
+// display page. A name index does not build the bounded time graph or pass
+// through manuscript text, extracted claims, plans or dependency details.
+export function readSummaryIndex(directory,through_chapter){
+ if(!Number.isSafeInteger(through_chapter)||through_chapter<1)throw Error('摘要索引需要阅读范围')
+ const book=openBook(directory)
+ try{
+  const selection=selectStoryRecords(book,{through_chapter,active_only:true})
+  const rows=selection.records
+   .filter(r=>r.evidence.length&&(['event','thread','scene','world_rule'].includes(r.type)||
+    (r.type==='entity'&&r.payload.entity_kind!=='character')))
+   .map(({id,type,title,payload,approval,freshness,evidence})=>({
+    id,type,title,approval,freshness,
+    ...type==='entity'&&{payload:{entity_kind:payload.entity_kind,name:payload.name,aliases:payload.aliases??[]}},
+    evidence:evidence.map(({document_id,version_id})=>({document_id,version_id}))
+   }))
+  book.verify()
+  return rows
+ }finally{book.close()}
+}
+
+// A selected-chapter task needs the complete records supported inside those
+// documents. Apply its cap to the selection, not to the rest of the book.
+export function readChapterRecords(directory,through_chapter,documents){
+ if(!Number.isSafeInteger(through_chapter)||through_chapter<1)throw Error('选章需要阅读范围')
+ if(!Array.isArray(documents)||!documents.length||documents.some(id=>!Number.isSafeInteger(id)||id<1))
+  throw Error('选章需要正文来源')
+ const book=openBook(directory)
+ try{
+  const {records}=selectStoryRecords(book,{through_chapter,active_only:true},new Set(documents))
+  book.verify()
+  return records
+ }finally{book.close()}
+}
+
+function dependencyIds(r){
+ return [...new Set(references(r).map(([id])=>id).filter(id=>id!==r.id))].sort()
+}
+
+// Host-only author index. Keep every active dependency within the cutoff so
+// the planner can reject incomplete chains before ranking and budgeting.
+// Never construct a whole-book timeline or forward raw quotations.
+export function readPlanningIndex(directory,through_chapter){
+ if(!Number.isSafeInteger(through_chapter)||through_chapter<1)throw Error('续写索引需要阅读范围')
+ const book=openBook(directory)
+ try{
+  const {records}=selectStoryRecords(book,{through_chapter,active_only:true},undefined,{planning:true})
+  const rows=records.map(r=>({
+   id:r.id,type:r.type,revision:r.revision,approval:r.approval,freshness:r.freshness,
+   title:r.title,summary:r.summary,basis:r.basis,payload:r.payload,
+   ...r.story_time&&{story_time:{kind:r.story_time.kind}},
+   dependencies:dependencyIds(r),
+   evidence:r.evidence.map(({document_id,version_id,paragraph})=>({document_id,version_id,paragraph}))
+  }))
+  book.verify()
+  return rows
+ }finally{book.close()}
+}
+
+// Legacy full-record reads retain the original size guard.
 // Keep the original evidence cut-off and never resolve a missing edge against
 // the book's current head (which might live after the reading boundary).
 export function readNarrativeRecords(directory,through_chapter){
@@ -33,7 +114,7 @@ export function readNarrativeRecords(directory,through_chapter){
  try {
   const selection=selectStoryRecords(book,{through_chapter})
   const records=activeTimeRecords(selection).map(r=>({
-   ...r,dependencies:[...new Set(references(r).map(([id])=>id).filter(id=>id!==r.id))].sort()
+   ...r,dependencies:dependencyIds(r)
   }))
   book.verify()
   return records
@@ -45,7 +126,7 @@ export function perspectiveMenu(directory,through_chapter){
  const book=openBook(directory)
  try{
   const selection=selectStoryRecords(book,{through_chapter,confirmed_only:true})
-  const rows=activeTimeRecords(selection).filter(r=>r.approval==='confirmed'&&r.evidence.length&&r.evidence.every(e=>e.version_id!=null))
+  const rows=characterInputs(activeTimeRecords(selection))
   const chapters=selection.chapters.length
   book.verify()
   return {chapters,through_chapter:through_chapter??chapters,
@@ -66,7 +147,8 @@ export function readPerspective(directory,options){
  const book=openBook(directory)
  try{
   const selected=selectStoryRecords(book,{through_chapter:options.through_chapter,confirmed_only:true})
-  const records=activeTimeRecords(selected)
+  const active=activeTimeRecords(selected)
+  const records=reader?active:characterInputs(active)
   const seen=new Map(records.map(r=>[r.id,r]))
   const valid=r=>r?.approval==='confirmed'&&r.evidence.length>0&&r.evidence.every(e=>e.version_id!=null)
   const view=reader?null:characterAt(records,options)
@@ -94,7 +176,8 @@ export function readPerspective(directory,options){
 
 export function storyTimeFromSelection(selection,options){
  const {records:raw,chapters}=selection
- const records=activeTimeRecords(selection)
+ const active=activeTimeRecords(selection)
+ const records=options.subject&&options.event&&!options.include_candidates?characterInputs(active):active
  const entities=sortStoryRecords(records.filter(r=>r.type==='entity'),'recommended','entity').map(r=>({id:r.id,name:r.payload.name,kind:r.payload.entity_kind}))
  const events=records.filter(r=>r.type==='event').map(r=>({id:r.id,title:r.title}))
  if(options.subject&&!entities.some(e=>e.id===options.subject&&e.kind==='character'))throw Error('人物不在当前有效资料范围内')
@@ -103,6 +186,6 @@ export function storyTimeFromSelection(selection,options){
  const character=options.subject&&options.event?characterAt(records,{subject:options.subject,event:options.event,phase:options.phase??'after'}):null
  if(raw.length!==records.length)timeline.warnings.push('已排除来源失效、关联变化或被撤回的记录。')
  return {timeline,character,entities,events,records,chapters,
-  directory:Object.fromEntries(records.map(r=>[r.id,{title:r.title,type:r.type}])),revision:digest(raw),
+  directory:storyDirectory(records,r=>options.through_chapter&&r.type==='knowledge'?r.display.title:r.title),revision:digest(raw),
   coverage_notice:'仅依据当前有效记录计算。组内未确定先后的事件不代表同时发生；未登记不代表不存在。'+(options.include_candidates?'包含未确认候选，仅供作者审阅。':'仅使用作者已确认记录。')}
 }

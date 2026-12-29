@@ -92,3 +92,10 @@ test('unrelated older questions do not block a complete delivery, empty cards ca
   assert.equal(unchanged.steps.at(-1).status,'partial')
   assert.equal(unchanged.outcome.status,'partial')
 })
+
+test('the preparation log distinguishes unqueried records from missing records',()=>{
+ let event
+ recordPreparation({record:(_id,row)=>event=row},'session','message',{...prepared,manuscriptOnly:true,priorPlan:null})
+ assert.match(event.detail,/未查/)
+ assert.doesNotMatch(event.detail,/暂无有效|未找到|资料只到|线索记录截至/)
+})
