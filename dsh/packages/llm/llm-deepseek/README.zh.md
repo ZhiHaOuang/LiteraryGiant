@@ -191,7 +191,7 @@ Files 模式通过 `maxRequestFilesBytes` 与 `maxImagesPerRequest` 限制保留
 
 #### Token 影响
 
-生成的 token 遵循请求中记录的推理强度与 `maxTokens`；只有 loop 保留的块会影响后续输入。
+请求中的推理强度和 `maxTokens` 控制生成。只有 loop 保留的块会影响后续输入。适配器已取得输入计数且终止增量报告输出计数时，会在校验最终工具参数前发出 `usage`。无效回复也可能有用量。缺少任一计数时总量未知。
 
 #### KV Cache 影响
 

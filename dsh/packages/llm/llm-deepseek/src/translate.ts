@@ -31,7 +31,8 @@ function indexOf(event: Record<string, unknown>): number {
   return event.index as number
 }
 
-function updateUsage(usage: TokenUsage, raw: unknown): void {
+function usageFields(raw: unknown): Partial<TokenUsage> {
+  const usage: Partial<TokenUsage> = {}
   const fields = object(raw)
   const keys = { input_tokens: 'inputTokens', output_tokens: 'outputTokens', cache_read_input_tokens: 'cacheReadTokens', cache_creation_input_tokens: 'cacheWriteTokens' } as const
   for (const [wire, local] of Object.entries(keys)) {
@@ -40,6 +41,7 @@ function updateUsage(usage: TokenUsage, raw: unknown): void {
     if (!Number.isSafeInteger(value) || (value as number) < 0) return malformed(`invalid ${wire}`)
     usage[local] = value as number
   }
+  return usage
 }
 
 function startBlock(event: Record<string, unknown>, index: number): Block {
@@ -99,17 +101,17 @@ function stopReason(raw: unknown): FinishReason {
 /** Translate decoded SSE data into the Harness stream protocol.
  * @param events - framed, decoded provider events in arrival order.
  * @param model - requested model id stored in durable replay state.
- * @returns blocks, one final usage value, and exactly one terminal finish.
+ * @returns blocks, confirmed final usage if supplied, and one terminal finish on success.
  */
 export async function* translate(events: AsyncIterable<Record<string, unknown>>, model: string): AsyncGenerator<StreamChunk> {
   const blocks = new Map<number, Block>()
-  const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 }
+  const usage: Partial<TokenUsage> = {}
   let started = false
   let reason: FinishReason | undefined
   for await (const event of events) {
     if (event.type === 'message_start') {
       if (started) return malformed('duplicate message_start')
-      updateUsage(usage, object(event.message).usage)
+      Object.assign(usage, usageFields(object(event.message).usage))
       started = true
       continue
     }
@@ -142,8 +144,20 @@ export async function* translate(events: AsyncIterable<Record<string, unknown>>,
       }
     } else if (event.type === 'message_delta') {
       const delta = object(event.delta)
-      if (delta.stop_reason != null) reason = stopReason(delta.stop_reason)
-      if (event.usage !== undefined) updateUsage(usage, event.usage)
+      const counters = event.usage === undefined ? {} : usageFields(event.usage)
+      Object.assign(usage, counters)
+      if (delta.stop_reason != null) {
+        if (reason !== undefined) return malformed('duplicate stop reason')
+        // Only the final delta confirms output. Record it before validating the
+        // reply: a malformed tool argument or a lost message_stop still costs tokens.
+        const { inputTokens, cacheReadTokens = 0, cacheWriteTokens = 0 } = usage
+        const { outputTokens } = counters
+        if (inputTokens !== undefined && outputTokens !== undefined) {
+          const totalTokens = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens
+          yield { type: 'usage', usage: { ...usage, inputTokens, outputTokens, totalTokens } }
+        }
+        reason = stopReason(delta.stop_reason)
+      }
     } else {
       if (reason === undefined || [...blocks.values()].some(block => !block.closed)) return malformed('message_stop without settled blocks and stop reason')
       if (blocks.size === 0 && reason.kind === 'stop') throw new LlmError('DeepSeek Messages returned no content', 'EMPTY_RESPONSE')
@@ -156,8 +170,6 @@ export async function* translate(events: AsyncIterable<Record<string, unknown>>,
           object(parsed)
         }
       }
-      usage.totalTokens = usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
-      yield { type: 'usage', usage }
       yield { type: 'finish', reason, replayState: replayState(model, [...blocks.values()].map(block => block.replay)) }
       return
     }

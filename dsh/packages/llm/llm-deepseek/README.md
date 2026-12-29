@@ -191,7 +191,7 @@ Reasoning, text, and raw-string tool arguments are translated into harness chunk
 
 #### Token effect
 
-Generated tokens follow the request's logged reasoning effort and `maxTokens`; only loop-retained blocks affect later input.
+The requested reasoning effort and `maxTokens` govern generation. Only blocks the loop retains affect later input. When the adapter has an input count and the stop delta reports output tokens, it emits `usage` before validating the final tool arguments. An invalid reply can still carry usage. Without both counts the total remains unknown.
 
 #### KV Cache effect
 

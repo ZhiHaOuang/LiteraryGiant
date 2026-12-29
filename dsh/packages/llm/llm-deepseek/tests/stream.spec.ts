@@ -60,6 +60,7 @@ describe('Messages stream', () => {
 
   it.each([
     [start, start],
+    [start, end()[0], end()[0]],
     [textEvents[1]],
     [start, { ...textEvents[1], index: -1 }],
     [start, textEvents[1], textEvents[1]],
@@ -76,6 +77,46 @@ describe('Messages stream', () => {
     [start, { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'x', name: 'read', input: [] } }],
   ])('rejects malformed event ordering or fields %#', async (...values) => {
     await expect(chunks(translate(events(values as Record<string, unknown>[]), MODEL))).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
+  })
+
+  it.each(['{"steps":[]}}', '[]'])('keeps settled usage even if completed tool input is invalid: %s', async (partial_json) => {
+    const stream = translate(events([
+      { ...start, message: { usage: { input_tokens: 11, cache_read_input_tokens: 20, cache_creation_input_tokens: 3 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'a', name: 'read', input: {} } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json } },
+      { type: 'content_block_stop', index: 0 }, ...end('tool_use'),
+    ]), MODEL)
+    for (let i = 0; i < 3; i++) await stream.next()
+    await expect(stream.next()).resolves.toMatchObject({ value: { type: 'block-end' } })
+    await expect(stream.next()).resolves.toMatchObject({
+      value: { type: 'usage', usage: { inputTokens: 11, outputTokens: 5, cacheReadTokens: 20, cacheWriteTokens: 3, totalTokens: 39 } },
+    })
+    await expect(stream.next()).rejects.toMatchObject({ code: 'MALFORMED_RESPONSE' })
+  })
+
+  it('charges confirmed empty replies and disconnects after the final counters, without inventing success', async () => {
+    for (const [tail, code] of [[end(), 'EMPTY_RESPONSE'], [end().slice(0, 1), 'STREAM_CLOSED']] as const) {
+      const stream = translate(events([start, ...tail]), MODEL)
+      await expect(stream.next()).resolves.toMatchObject({ value: { type: 'usage', usage: { totalTokens: 17 } } })
+      await expect(stream.next()).rejects.toMatchObject({ code })
+    }
+  })
+
+  it('keeps unknown final usage distinct from explicitly metered zero', async () => {
+    const content = textEvents.slice(1, 4)
+    const missing = { type: 'message_delta', delta: { stop_reason: 'end_turn' } }
+    const partial = { ...start, message: { usage: { output_tokens: 1 } } }
+    for (const data of [[partial, ...content, ...end()], [start, ...content, missing, { type: 'message_stop' }]]) {
+      const result = await chunks(translate(events(data), MODEL))
+      expect(result.some(chunk => chunk.type === 'usage')).toBe(false)
+      expect(result.at(-1)?.type).toBe('finish')
+    }
+    const stream = translate(events([start, { type: 'message_delta', delta: {}, usage: { output_tokens: 9 } }]), MODEL)
+    await expect(stream.next()).rejects.toMatchObject({ code: 'STREAM_CLOSED' })
+    const result = await chunks(translate(events([partial, ...content,
+      { ...missing, usage: { input_tokens: 0, output_tokens: 0 } }, { type: 'message_stop' },
+    ]), MODEL))
+    expect(result.at(-2)).toEqual({ type: 'usage', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } })
   })
 
   it.each(['{', '[]'])('refuses completed non-object tool JSON %s without repairing it', async (partial_json) => {
