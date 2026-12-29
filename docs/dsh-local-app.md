@@ -1,6 +1,6 @@
 # LiteraryGiant：DSH 源码与本机开发入口
 
-更新日期：2026-12-26。当前 LiteraryGiant 以 DSH 和本仓库的文学插件运行，迁移过程见 [迁移与验收](dsh-plugin-migration.md)。
+更新日期：2026-12-29。当前 LiteraryGiant 以 DSH 和本仓库的文学插件运行，迁移过程见 [迁移与验收](dsh-plugin-migration.md)。
 
 ## 创作工作台
 
