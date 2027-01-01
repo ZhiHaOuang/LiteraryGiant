@@ -1,3 +1,33 @@
+import {sourceVoices,trackDraftLimit} from '../../lg-books/src/story-data/narrative-fields.js'
+import {tracks,trackFor,progressModule,ruleModule,domainLabel} from './narrative-items.js'
+import contract from './contract.json' with {type:'json'}
+
+// Display the persisted change contract, not the creative guide's example
+// limits. A drafting tool may impose a smaller first-write budget.
+export function reviewedField(module,id){
+  const change=contract.$defs.change.properties
+  const track=trackFor(module)
+  const key=module===progressModule?'focus':module===ruleModule?'holders':track?'start':null
+  if(!key)return
+  const field=id==='text'?change.text:change.fact.oneOf.find(v=>v.required.includes(key)).properties[id]
+  if(track&&id==='text')return {hint:'入库 ≤'+field.maxLength,rule:
+    'Agent 每项摘要限 '+trackDraftLimit+' 字。资料库单项上限 '+field.maxLength+' 字。原文证据另存，不计入摘要。'}
+  if(track&&id==='timing')return {hint:'转述时分列',rule:'所述事项须有发言原引。事发、报告人得知、发言场景分别引用时间短语，未交代的时点留空。'}
+  if(track&&['start','scope'].includes(id))return {hint:(id==='start'?'短句':'范围')+' ≤'+field.maxLength}
+  if(track&&id==='stage')return {hint:'单选 · '+track.stages.length+' 项',rule:track.stages.join(' / ')}
+  if(track&&id==='result')return {hint:'≤'+field.maxLength,rule:
+    track.stages.some(s=>s==='待解'||s==='疑似铺垫')?'待解或疑似铺垫时留空，判断引文同起点。其余阶段须注明结果和依据。':'写明判断与依据，不省略限定条件。'}
+  if(field.enum)return {hint:'单选 · '+field.enum.length+' 项',
+    rule:field.enum.join(' / ')+(id==='voice'?'。人物说法须另标署名引文序号，可与主张同段。':'')+
+      (track&&id==='voice'?reviewedField(module,'timing').rule:'')}
+  if(field.items)return {hint:field.minItems+'–'+field.maxItems+' 项',
+    rule:'每项最多 '+field.items.maxLength+' 个字符，按原文顺序，不重复。'}
+  if(field.type==='integer')return {hint:field.minimum+'–'+field.maximum,
+    rule:'在本次登记的引文中从 1 编号，指向直接依据，不得超过实际引文数。'}
+  return {hint:(id==='text'?'入库':id==='qualification'?'选填':'短词')+' ≤'+field.maxLength,
+    ...id==='qualification'&&{rule:'原文有适用限定时须保留原词，无明示限定才可省略。'}}
+}
+
 // Literary reading and writing guides. The Books record catalog is listed separately.
 const part=(id,label,example,shape='label')=>({id,label,shape,example})
 const options=(...choices)=>({choices})
@@ -7,6 +37,53 @@ function facet(id,label,terms,purpose,...parts){
   const example=Object.fromEntries(parts.map(({id,example})=>[id,example]))
   return {id,label,terms,purpose,shape:{members},example}
 }
+
+// Read-only examples of the host-owned review slots. Their citation
+// numbers are local to the example, never transferable to a book.
+const changes={
+  '因果关系':['明示因果','潮水冲毁栈桥','末班船停航','栈桥被潮水冲毁，末班船因此停航。'],
+  '未决事项':['部分解决','药箱能否送达北岸','已装船，尚未确认签收','药箱已装船，北岸是否收到仍待核实。'],
+  '伏笔':['已回收','窗台上残留半枚铜钱','船工拿出另半枚相认','船工用半枚铜钱验明身份，呼应窗台上的半枚铜钱。','分析推断'],
+  '适用条件':['有条件适用','渡船夜航须持通行令','汛期且日落后','南渡口汛期日落后凭令通行。','叙述明示','南渡口'],
+  '规则例外':['特定例外','封航期间船只不得过河','持救援旗的医船获准通行','南渡口封航令明确豁免持救援旗的医船。','叙述明示','南渡口封航期间'],
+  '失效机制':['暂时中止','夜航须持通行令','救援期间暂停查验，结束后恢复','南渡口在救援期间暂停夜航查令。','叙述明示','南渡口救援期']
+}
+
+export function trackGuides(section){
+  return tracks.filter(t=>t.section===section).map(({module:id,label,first,last,stages,guide})=>{
+    const [stage,start,result,text,voice='叙述明示',scope]=changes[label]
+    return {id,label,reviewed:true,facets:[
+      facet(id.slice(7),label,stages,guide+' 有转述时，分记事发、报告人得知与发言的时间和原引，未交代的时间保留未知。',
+        part('text','事项',text,'sentence'),
+        part('start',first,start,'sentence'),
+        part('result',last,result,'sentence'),
+        ...scope?[part('scope','适用范围',scope,'sentence')]:[],
+        part('stage','当前判断',stage,options(...stages)),
+        part('voice','消息来源',voice,options(...sourceVoices)),
+        part('anchor','起点引文序号',1,'integer'),
+        part('claim','判断引文序号',2,'integer'))
+    ]}
+  })
+}
+
+export const progressGuide={id:progressModule,label:domainLabel(progressModule),reviewed:true,facets:[
+  facet('progress','事件进度',['仅有意向','指令已下达','已发生','尚无定论'],
+    '每个事件单独更新。指令已下达只说明交办，执行与结果仍须另核。主张序号指本版引文，旧版保留原依据。',
+    part('text','事项','总管已命船工送药，是否送达尚未核实。','sentence'),
+    part('focus','核对动作','总管命船工送药'),
+    part('stage','进度','指令已下达',options('仅有意向','指令已下达','已发生','尚无定论')),
+    part('claim','主张引文序号',2,'integer'))
+]}
+export const ruleGuide={id:ruleModule,label:domainLabel(ruleModule),reviewed:true,facets:[
+  facet('attribution','规则归属',['权责主体','适用限定','消息来源'],
+    '规则主体与消息来源分开。无明示限定可省略，人物说法另引署名，独立审查后保留各版依据。',
+    part('text','事项','通行令通常由渡头或巡检签发。','sentence'),
+    part('action','权责动作','签发'),
+    part('holders','适用主体',['渡头','巡检'],'labels'),
+    part('qualification','适用限定','通常'),
+    part('voice','消息来源','叙述明示',options('叙述明示','人物说法','传闻')),
+    part('claim','主张引文序号',1,'integer'))
+]}
 
 export const plotGroups=[
   {id:'plot.causality',label:'行动与因果',facets:[

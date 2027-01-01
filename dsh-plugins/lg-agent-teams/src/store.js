@@ -233,6 +233,11 @@ export class TeamStore {
       CREATE TABLE IF NOT EXISTS closures(id TEXT PRIMARY KEY,at TEXT NOT NULL);`)
     this.db.exec('CREATE TABLE IF NOT EXISTS runtime_claim(id INTEGER PRIMARY KEY CHECK(id=1),pid INTEGER NOT NULL,token TEXT NOT NULL)')
     if(this.db.prepare("SELECT value FROM meta WHERE key='schema'").get().value!=='lg.agent-teams.v1')throw Error('不支持的任务数据库版本')
+    // Use existing tasks as the single source of truth. The partial index
+    // orders completed candidates by rowid inside one owner/source pair.
+    this.db.exec(`CREATE INDEX IF NOT EXISTS team_candidate_source
+      ON tasks(owner,json_extract(json,'$.source_id'))
+      WHERE json_extract(json,'$.status')='completed'`)
     this.db.exec(`CREATE INDEX IF NOT EXISTS belief_receipts
       ON tasks(json_extract(json,'$.path'),json_extract(json,'$.series_receipt.coverage.subject'),
         json_extract(json,'$.series_receipt.revision'))
@@ -365,6 +370,37 @@ export class TeamStore {
   task(id){const value=decode(this.db.prepare('SELECT json FROM tasks WHERE id=?').get(id));if(!value)throw Error('任务不存在');return value}
   taskForChild(child){return decode(this.db.prepare('SELECT json FROM tasks WHERE child=?').get(child))}
   tasks(owner){return this.db.prepare('SELECT json FROM tasks'+(owner?' WHERE owner=?':'')+' ORDER BY rowid').all(...(owner?[owner]:[])).map(decode)}
+  candidatePage(owner,sourceId,{role,query,before}={},size=4){
+    const params=[owner,sourceId]
+    const where=["owner=?","json_extract(json,'$.source_id')=?","json_extract(json,'$.status')='completed'",
+      "json_extract(json,'$.role') IN ('analysis','planning','writing')",
+      "json_type(json,'$.artifact')='object'","json_extract(json,'$.outline_action') IS NULL",
+      "json_extract(json,'$.trial') IS NULL"]
+    if(role!==undefined){
+      if(!['analysis','planning','writing'].includes(role))throw Error('候选职责无效')
+      where.push("json_extract(json,'$.role')=?")
+      params.push(role)
+    }
+    if(query!==undefined){
+      const words=text(query,'候选关键词',80).trim().toLowerCase().split(/\s+/u)
+      if(words.length>6)throw Error('最多 6 个候选关键词')
+      for(const word of words){
+        where.push("instr(lower(json_extract(json,'$.objective')||' '||coalesce(json_extract(json,'$.artifact.summary'),'')),?)>0")
+        params.push(word)
+      }
+    }
+    if(before!==undefined){
+      const cursor=this.db.prepare("SELECT rowid FROM tasks WHERE id=? AND owner=? AND json_extract(json,'$.source_id')=?")
+        .get(text(before,'候选游标',100),owner,sourceId)
+      if(!cursor)throw Error('请使用同一来源上页的 next')
+      where.push('rowid<?')
+      params.push(cursor.rowid)
+    }
+    const rows=this.db.prepare('SELECT json FROM tasks WHERE '+where.join(' AND ')+' ORDER BY rowid DESC LIMIT ?')
+      .all(...params,size+1)
+    const tasks=rows.slice(0,size).map(decode)
+    return {tasks,...rows.length>size&&{next:tasks.at(-1).id}}
+  }
   createTask(owner,input){
     text(input.operation,'操作标识',100);text(input.objective,'任务目标',8000)
     const fingerprint=hash(input)
@@ -374,7 +410,8 @@ export class TeamStore {
       const source=this.readSource(owner,input.source_id)
       if(!Array.isArray(input.inputs)||input.inputs.length>6||new Set(input.inputs).size!==input.inputs.length)throw Error('上游任务列表无效')
       for(const id of input.inputs){const t=this.task(id);if(t.owner!==owner||t.source_id!==input.source_id||t.status!=='completed')throw Error('上游任务未完成或来源范围不同')}
-      if(this.tasks(owner).filter(t=>['starting','running'].includes(t.status)).length>=3)throw Error('当前最多并行 3 名文学成员')
+      const active=this.db.prepare("SELECT count(*) AS n FROM tasks WHERE owner=? AND json_extract(json,'$.status') IN ('starting','running')").get(owner)
+      if(active.n>=3)throw Error('当前最多并行 3 名文学成员')
       const task={id:'task-'+randomUUID(),child:'lg-member-'+randomUUID(),owner,...input,path:source.path,status:'starting',created_at:now(),updated_at:now(),artifact:null,error:null}
       this.db.prepare('INSERT INTO tasks VALUES(?,?,?,?,?,?)').run(task.id,owner,input.operation,task.child,fingerprint,JSON.stringify(task))
       this.bind(task.child,task.role,source.path,task.id)

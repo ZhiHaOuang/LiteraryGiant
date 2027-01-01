@@ -1,4 +1,5 @@
 import React from 'react'
+import {trackFor} from './narrative-items.js'
 import {useInventory} from './use-inventory.js'
 import {beliefTopic,beliefTopicIssue} from './registration.js'
 import {citationRole,summaryCitations} from './record-examples.js'
@@ -7,12 +8,40 @@ export function RegistrationField({label,name=label,children}){
   return <div role="group" aria-label={name}><dt>{label}</dt><dd>{children}</dd></div>
 }
 
+export function TrackDetail({module,fact,condensed=false}){
+  const track=trackFor(module)
+  if(!track||!fact?.stage)return null
+  const signature={origin:'起点引文署名',finding:'判断引文署名'}[fact.signatureAt]??'引文署名'
+  const {timing}=fact
+  const details=<>
+    {timing&&<div><small>所述 · {timing.subject}</small></div>}
+    <div><small>{track.first} · {fact.start}</small></div>
+    {fact.result&&<div><small>{track.last} · {fact.result}</small></div>}
+  </>
+  return <div className="lg-narrative-finding">
+    <div><small><b>{fact.stage}</b>{fact.scope&&<> · {fact.scope}</>} · {fact.voice}{fact.by&&<> · {signature} {fact.by}</>}</small></div>
+    {timing&&<div className="lg-report-time">
+      <small>事发 · {timing.event}</small>
+      <small>{fact.by}得知 · {timing.learned}</small>
+      <small>发言场景 · {timing.spoken}</small>
+    </div>}
+    {condensed?<details className="lgd-dossier-passage">
+      <summary>核对{track.first}{fact.result?'与'+track.last:''}</summary>
+      {details}
+    </details>:details}
+  </div>
+}
+
 // A reviewed summary can outlive the manuscript it described. Do not
 // include obsolete prose in the panel's readable text until requested.
-export function SummaryValue({text,freshness,revision,plotCheck,compact=false}){
+export function SummaryValue({module,text,freshness,revision,plotCheck,fact,compact=false}){
   if(freshness!=='stale')return <>
     <span>{text}</span>
-    {freshness==='current'&&plotCheck&&<div><small><b>{plotCheck.stage}</b> · {plotCheck.focus}</small></div>}
+    {freshness==='current'&&<TrackDetail module={module} fact={fact} condensed/>}
+    {freshness==='current'&&plotCheck&&<div><small><b>{plotCheck.stage}</b> · {plotCheck.focus}
+      {plotCheck.stage==='指令已下达'&&' · 执行未核实'}</small></div>}
+    {freshness==='current'&&fact?.holders&&<div><small><b>{fact.action}主体</b> · {fact.holders.join('、')}
+      {fact.qualification&&<> · 限定「{fact.qualification}」</>}{compact&&<> · {fact.voice}</>}</small></div>}
   </>
   return <ReviewDisclosure label={compact?'Previous summary'+(revision?' · v'+revision:''):'查看上次登记'}>
     <span>{text}</span>

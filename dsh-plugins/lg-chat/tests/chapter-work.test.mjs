@@ -38,7 +38,10 @@ import {mkdtempSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
-test('main publishes the saved card in native chat, rereads a concurrent author edit, and yields to a new author input',async t=>{
+import {createBoardStore} from '../src/store.js'
+import {unfinishedChoice} from '../src/planning-handoff.js'
+
+function chapterHost(t){
  const hooks={},tools=new Map(),services={},offs=[]
  const agent={id:'a',session:{id:'a',header:{agentPreset:'lg'}},ctx:{systemPrompt:{section:()=>()=>{},context:()=>()=>{}}}}
  const host={profileContext:{dir:mkdtempSync(join(tmpdir(),'lg-workflow-'))},
@@ -47,6 +50,46 @@ test('main publishes the saved card in native chat, rereads a concurrent author 
   on(n,f){hooks[n]=f},inject(names,f){if(['agents','llm'].includes(names[0]))f(this)},
   effect(f){const off=f();if(typeof off==='function')offs.push(off)}}
  apply(host);t.after(()=>offs.reverse().forEach(f=>f()))
+ return {agent,services,tools,hooks,host}
+}
+
+test('continuing a saved plan retires a changed lookup but keeps a transient failure retryable',async t=>{
+ for(const changed of [true,false]){
+  const {agent,services,hooks,host}=chapterHost(t)
+  const store=createBoardStore(join(host.profileContext.dir,'lg-chat.sqlite3'))
+  t.after(()=>store.close())
+  const work={delivery:'chapter_plan',planning:{brief:'查当前环境档案，再规划下一章。',prepared:{}},
+   plan:[{title:'拟卡',status:'running'}],contract:{optionCount:1,checks:[],deliverables:[{kind:'cards',title:'拟卡'}]},
+   candidate:{task_id:'p',revision:0,metrics:{received:1},artifact:{alternatives:[]},source:{fingerprint:'fp'}}}
+  store.record('a',{key:'event::1',at:new Date(0).toISOString(),role:'coordinator',ended:true,status:'failed'})
+  store.saveProgress('a',0,{kind:'retry',id:'retry',end:'event::1',work})
+  let checked=0
+  services.literaryTeams={store:{tasks:()=>[]},beginPlanning:()=>true,checkPlan(){
+   checked++
+   throw Object.assign(Error('查档失败'),{code:changed?'LG_STORY_READ_CHANGED':'TEMPORARY'})
+  }}
+  const read=()=>services.literaryChat.read('a')
+  const {command}=unfinishedChoice(read())
+  await hooks['agent/pre-step']({agent,turn:2,step:1},async()=>({kind:'enter',messages:[
+   {id:'retry',source:{kind:'user'},content:[{type:'text',text:command}]}]}))
+  const stream=hooks['llm/stream']({sessionId:'a',tools:[{name:'lg_chat_progress'}]},()=>assert.fail('invalid candidate reached the model'))
+  const replies=await Array.fromAsync(stream)
+  assert.equal(checked,1)
+  hooks['session/event'](agent.session,{seq:2,time:2,type:'turn/end',data:{reason:{kind:'error'}}})
+  const panel=read()
+  assert.equal(panel.revision,0)
+  assert.equal(!!unfinishedChoice(panel),!changed)
+  assert.equal(store.progress('a',0).work.candidate.task_id,'p')
+  if(changed){
+   assert.equal(panel.recovery,undefined)
+   assert.match(panel.activity.find(e=>e.key==='event::2').summary,/重新规划/)
+   assert.ok(replies.some(r=>r.text?.includes('重新规划')))
+  }
+ }
+})
+
+test('main publishes the saved card in native chat, rereads a concurrent author edit, and yields to a new author input',async t=>{
+ const {agent,services,tools,hooks}=chapterHost(t)
  const pre=(turn,step,newInput=false)=>hooks['agent/pre-step']({agent,turn,step},async()=>({kind:'enter',messages:newInput?[{source:{kind:'user'},content:[{type:'text',text:'修改规划'}]}]:[]}))
  const call=(name,args,callId='id')=>tools.get(name).execute(args,{agent,callId})
  const stream=async()=>{

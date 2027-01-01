@@ -1,9 +1,12 @@
+import {timeKeys} from '../../lg-books/src/story-data/report-time.js'
+export {comparePosition} from './narrative-items.js'
+import {orderedPayoff,assessment,publicFact,isNarrative} from './narrative-items.js'
 import {continuationFocus,continuationHints} from './continuation-references.js'
 import {searchReviewed} from './reviewed-search.js'
 import {baseRegistration} from './registration.js'
 import {characterGroups,characterProtocol} from './character-core.js'
 import {validateChange,validatePack,identity,fingerprint,sections} from './contracts.js'
-import {ensureSchema,initialized,bookId,heads,packList,revision,sourceCheck,compareBatch} from './storage.js'
+import {ensureSchema,initialized,bookId,heads,packList,revision,sourceCheck,compareBatch as compareStored} from './storage.js'
 import {resolveItems,skillUses} from './item-changes.js'
 import {skillMemberSources,skillSnapshots,skillUseGroups} from './skill-use-history.js'
 import {approvedOrigins,beliefLeads,beliefOrigins,readBeliefOrigins,saveBeliefOrigins,splitBeliefOrigins} from './belief-origin.js'
@@ -25,6 +28,17 @@ function page(options) {
   return {offset,limit}
 }
 
+// Only setup and payoff require textual order. Causes may be narrated in
+// reverse order, and an editorial revision is never a story timestamp.
+function compareBatch(db,proposal,catalog){
+  const changes=compareStored(db,proposal,catalog)
+  let order
+  for(const item of changes){
+    if(!orderedPayoff(item,n=>sourcePositions(order??=chapterOrder(db),[item.evidence[n-1]])?.[0]))throw Error('伏笔回收必须另引晚于铺垫的正文段落')
+  }
+  return changes
+}
+
 export function chapterOrder(db){
   // Keep the chapter/scene ordering used by lg-books/readBook. Resolve only
   // direct children, never infer a scene's chapter from its document ID.
@@ -43,15 +57,6 @@ export function chapterOrder(db){
     order.set(row.id,{chapter:parent.chapter,scene})
   }
   return order
-}
-
-// Direct chapter paragraphs and scene paragraphs have no common offset
-// in that chapter. Return NaN rather than inventing an order between them.
-export function comparePosition(a,b){
-  if(a.chapter!==b.chapter)return a.chapter-b.chapter
-  if(Boolean(a.scene)!==Boolean(b.scene))return NaN
-  if(a.scene)return a.scene-b.scene||a.sceneParagraph-b.sceneParagraph
-  return a.paragraph-b.paragraph
 }
 
 // Public locations use chapter order and scene-local coordinates. Never
@@ -90,6 +95,7 @@ export function reviewAt(order,evidence,check){
 }
 
 function proposalAssessment(db,proposal,token){
+  if(proposal.changes.some(c=>c.fact))return {}
   // Review metadata is keyed by proposal token. A linked person may be
   // first. Return the assessments for the one plot and/or one environment.
   return Object.assign({},...Array.from(new Set(proposal.changes.map(c=>c.section)),
@@ -108,10 +114,12 @@ function summaryAssessment(db,section,token){
   return {}
 }
 
-export function summarySources(db,index,row,order,evidence){
+export function summarySources(db,index,row,order,evidence,item){
   const {section,id,revision}=row
-  const origin=section==='world'&&(index.world??=worldOrigins(db))(id,revision)
-  const plot=section==='plot'&&(index.plot??=plotReviews(db))(id,revision)
+  const scoped=item?.fact&&assessment(item)
+  if(scoped)row.fact=publicFact(item)
+  const origin=section==='world'&&(scoped?scoped.worldOrigin:(index.world??=worldOrigins(db))(id,revision))
+  const plot=section==='plot'&&(scoped?scoped.plotReview:(index.plot??=plotReviews(db))(id,revision))
   let roles
   if(origin){
     const {voice,speaker,claim}=origin
@@ -122,6 +130,18 @@ export function summarySources(db,index,row,order,evidence){
     }
   }
   if(plot&&evidence[plot.claim-1])roles={milestone:evidence[plot.claim-1]}
+  if(scoped?.transition){
+    const {anchor,claim,speaker,timing}=scoped.transition
+    // The cited speaker may appear in the setup, not in the later payoff.
+    // Describe the signature's location without attributing the whole chain.
+    if(speaker)row.fact.signatureAt=anchor===claim?'source':
+      speaker===anchor?'origin':speaker===claim?'finding':'source'
+    roles={origin:evidence[anchor-1],finding:evidence[claim-1],...speaker&&{speaker:evidence[speaker-1]}}
+    if(timing){
+      roles.reported=evidence[timing.report-1]
+      for(const key of timeKeys)if(timing[key])roles[key]=evidence[timing[key].ref-1]
+    }
+  }
   row.sourcePositions=sourcePositions(order,evidence,{roles})
   if(roles?.milestone&&row.sourcePositions)row.plotCheck={focus:plot.focus,stage:plot.stage}
   return roles
@@ -291,7 +311,7 @@ export function addBookProofs(db,items,check,{skillProofs=true,sourceDetails=fal
     const skill=skillProofs&&item.module==='core@2.ability'&&item.facet==='skill'
     const belief=sourceDetails&&item.module==='core@2.state'&&item.facet==='knowledge'
     const bond=sourceDetails&&item.module==='core@2.relation'&&item.facet==='bond'
-    const summary=sourceDetails&&item.module==='core@1.summary'&&['plot','world'].includes(item.section)
+    const summary=sourceDetails&&isNarrative(item.section,item.module)&&['plot','world'].includes(item.section)
     if(!summary&&(item.section!=='people'||!item.structured||!skill&&!belief&&!bond))continue
     if(!skill&&item.suspended)continue
     const group=JSON.stringify([item.id,item.module])
@@ -304,12 +324,12 @@ export function addBookProofs(db,items,check,{skillProofs=true,sourceDetails=fal
   const sources={}
   for(const rows of groups.values()){
     const {id,module,revision:number}=rows[0],latest=revision(db,id,module,number)
-    if(module==='core@1.summary'){
+    if(isNarrative(rows[0].section,module)){
       if(rows[0].freshness!=='current'){
         Object.assign(rows[0],reviewAt(order,latest.evidence,check))
         continue
       }
-      summarySources(db,sources,rows[0],order,latest.evidence)
+      summarySources(db,sources,rows[0],order,latest.evidence,latest)
       continue
     }
     const view={id,module,revision:number,entries:[],entryProof:Object.create(null)}
@@ -419,7 +439,7 @@ function conflictingCharacterNames(db) {
   return characterNameIndex(db).conflicts
 }
 
-export function characterNameIndex(db,requested,{changes=[],spellings,forBonds=false}={}) {
+export function characterNameIndex(db,requested,{changes=[],spellings,forBonds=false,profilesOnly=false}={}) {
   const owners=new Map(),conflicts=new Set(),matches=new Set()
   function mark(id,value){
     if(typeof value!=='string')return
@@ -450,6 +470,7 @@ export function characterNameIndex(db,requested,{changes=[],spellings,forBonds=f
     mark(id,title)
     if(fields&&!revised.has(id))markProfile(id,JSON.parse(fields))
   }
+  if(profilesOnly)return {owners,conflicts,matches}
   if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='lg_story_data_records'").get()){
     const records=db.prepare(`SELECT r.id,json_extract(v.payload_json,'$.payload.name') AS name,
       json_extract(v.payload_json,'$.payload.aliases') AS aliases
@@ -536,7 +557,8 @@ function presentRows(db,rows,dossier,summaryId,resolveNames=!!dossier) {
       ...(entries && {entries:entries.map(({sources,...entry})=>Object.hasOwn(entry,'structured')?{...entry,
         changedAtRevision:entryMeta?.find(m=>m.key===entry.key)?.revision??row.revision,
         value:typeof entry.structured==='string'?entry.structured:JSON.stringify(entry.structured),tags:[]}:entry)}),
-      revision:row.revision,standing:'reviewed_summary',freshness:evidence.every(check)?'current':'stale'}
+      revision:row.revision,standing:'reviewed_summary',freshness:evidence.every(check)&&
+        orderedPayoff(latest,n=>sourcePositions(order??=chapterOrder(db),[evidence[n-1]])?.[0])?'current':'stale'}
     // The relation index and incoming links omit the full proof map. On a
     // mixed row carry only the status of each observation, so the recipient
     // never learns even the keys of the other person's unrelated entries.
@@ -566,10 +588,10 @@ function presentRows(db,rows,dossier,summaryId,resolveNames=!!dossier) {
         }
       }
     }
-    if(module==='core@1.summary'&&(section!=='people'||id===summaryId)){
+    if(isNarrative(section,module)&&(section!=='people'||id===summaryId)){
       order??=chapterOrder(db)
       if(result.freshness==='stale')Object.assign(result,reviewAt(order,evidence,check))
-      else summarySources(db,sources,result,order,evidence)
+      else summarySources(db,sources,result,order,evidence,latest)
     }
     if(proof&&id===dossier.id&&section==='people'&&module==='core@2.ability'&&row.revision>1)
       previousSkills(db,result,latest,proof,dossier.sourceDetails)
@@ -664,7 +686,7 @@ export function createOutline(books,registration=()=>structuredClone(baseRegistr
       return books.readState(path,db=>{
         const order=chapterOrder(db)
         return searchReviewed(db,scope,query,{order,catalog:registration(),
-          positions:list=>sourcePositions(order,list),names:()=>characterNameIndex(db,undefined,{forBonds:true}),
+          positions:list=>sourcePositions(order,list),names:(profilesOnly=false)=>characterNameIndex(db,undefined,{forBonds:true,profilesOnly}),
           markPending:view=>markPending(db,view,reviewAt(path))})
       })
     },
@@ -758,7 +780,7 @@ export function createOutline(books,registration=()=>structuredClone(baseRegistr
         const changes = compareBatch(db,{...proposal,changes:expanded},catalog)
         if (!changes.length) return {token:null,status:'no_change'}
         if(existing)ensureSchema(db)
-        const payload = JSON.stringify({...proposal,changes,...changes.some(c=>c.operations)&&{item_review:1}})
+        const payload = JSON.stringify({...proposal,changes,...changes.some(c=>c.operations||c.fact)&&{item_review:1}})
         db.prepare("INSERT INTO lg_outline_changes(token,actor,payload,status) VALUES(?,?,?,'pending')").run(token,actor,payload)
         return {token,status:'pending'}
       }
@@ -904,7 +926,7 @@ export function createOutline(books,registration=()=>structuredClone(baseRegistr
             const accepted=reviews.filter(r=>r.id===id&&r.module===module&&r.decision==='approved')
             const beat=reviewSummary(reviews).partial?'分项审查通过 '+accepted.length+' 项':row.beat
             const item=JSON.parse(row.item)
-            return {...row,beat,item,...summaryAssessment(db,item.section,row.token),...accepted.length&&{reviews:accepted}}
+            return {...row,beat,item,...(item.fact?assessment(item):summaryAssessment(db,item.section,row.token)),...accepted.length&&{reviews:accepted}}
           })
       })
     }

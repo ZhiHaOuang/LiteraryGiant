@@ -182,18 +182,26 @@ function Plot({path,counts,view,onView,range}){
    <StoryBrowser section="plot" through={range.through} view={view} onView={onView} path={path} options={options}/>}
  </Category>
 }
-function World({path,view,onView,range}){
- const [tab,setTab]=useState('rules'),[visibility,setVisibility]=useState(''),[kind,setKind]=useState('group')
+function World({path,view,onView,range,supplements}){
+ const [choice,setTab]=useState('rules'),[visibility,setVisibility]=useState(''),[kind,setKind]=useState('group')
+ const tab=range.selected&&choice==='main'?'rules':choice
  const options=tab==='rules'?{type:'world_rule',...visibility&&{reader_visibility:visibility}}:tab==='scenes'?{type:'scene'}:{type:'entity',entity_kind:tab==='places'?'place':kind}
- const items=[["rules","世界设定"],["places","地点"],["scenes","情节场景"],["other","势力与物品"]]
+ const items=[["rules","世界设定"],...range.selected?[]:[['main','Main · 已审']],["places","地点"],["scenes","情节场景"],["other","势力与物品"]]
  const filter={
   rules:{label:'读者揭示依据',value:visibility,onChange:setVisibility,items:[['','全部设定'],['reveal','揭晓'],['narration','旁白'],['statement','人物陈述'],['hint','暗示'],['correction','纠正'],['unlinked','未关联']]},
   other:{label:'环境实体类型',value:kind,onChange:setKind,items:[['group','势力'],['object','物品'],['concept','概念']]}
  }[tab]
- return <Category range={range} scopeLabel="环境提取截止章" items={items} value={tab} onChange={setTab} label="环境资料栏目" filter={filter}>
-  <StoryBrowser section="world" through={range.through} view={view} onView={onView} path={path} options={options}
-   empty={tab==='rules'&&visibility&&visibility!=='unlinked'?'此范围没有关联这类揭示记录的设定。':'此范围尚无记录。'}/>
+ return <>
+ <Category range={range} scopeLabel="环境提取截止章" items={items} value={tab} onChange={setTab} label="环境资料栏目" filter={filter}>
+  {tab==='main'?<OutlineMain path={path} section="world" label="已审查的环境事项" inline/>:
+   <StoryBrowser section="world" through={range.through} view={view} onView={onView} path={path} options={options}
+   empty={tab==='rules'&&visibility&&visibility!=='unlinked'?'此范围没有关联这类揭示记录的设定。':'此范围尚无记录。'}/>}
  </Category>
+ {supplements&&tab!=='main'&&createPortal(<div>
+   <MaterialVocabulary section="world"/>
+   {!range.selected&&<OutlineMain path={path} section="world" label="已审查的环境摘要"/>}
+ </div>,supplements)}
+ </>
 }
 
 export function StoryData({path}){return <StorySections key={path} path={path}/>}
@@ -275,13 +283,8 @@ function StorySections({path}){
   <StoryModuleDeck detailRef={detail} section={section} person={person} onSection={next=>{setSection(next);setSelection(null)}}
    stats={sectionStats(range.overview,directory)} data={range.overview} sources={!range.selected&&<SourceVersions path={path} book={data?.book_id}/>}>
    {error&&<p role="alert">{error}</p>}
-   {section==='people'?<People key={selection?.session} overview={index?.pages===pages?index.overview:null} path={path} position={position} person={person} onPerson={selectPerson} {...layout} sort={peopleSort} onSort={setPeopleSort}/>:section==='plot'?<Plot path={path} range={range} counts={data?.counts} {...layout}/>:<>
-    <World path={path} range={range} {...layout}/>
-    {supplements&&createPortal(<div>
-     <MaterialVocabulary section="world"/>
-     {!range.selected&&<OutlineMain path={path} section="world" label="已审查的环境摘要"/>}
-    </div>,supplements)}
-   </>}
+   {section==='people'?<People key={selection?.session} overview={index?.pages===pages?index.overview:null} path={path} position={position} person={person} onPerson={selectPerson} {...layout} sort={peopleSort} onSort={setPeopleSort}/>:section==='plot'?<Plot path={path} range={range} counts={data?.counts} {...layout}/>:
+    <World path={path} range={range} supplements={supplements} {...layout}/>}
   </StoryModuleDeck>
   </CollectionWidth.Provider>
   <div className="lgd-world-panels" ref={setSupplements} inert={section==='world'?undefined:''}/>

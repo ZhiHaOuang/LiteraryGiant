@@ -1,3 +1,4 @@
+import {domainFor} from './narrative-items.js'
 import {changedDependency,citedCharacters,extractedHeads,hasExtraction,validReference} from './extraction-index.js'
 import {chapterOrder,comparePosition as compare,reviewAt,sourcePositions} from './service.js'
 import {bookId,heads,initialized,sourceCheck} from './storage.js'
@@ -82,13 +83,14 @@ const extracted='SELECT r.id,v.digest,v.payload_json,v.dependencies_json'+extrac
   "WHERE v.record_id=r.id AND v.approval IN ('candidate','confirmed') AND (r.confirmed_head IS NULL OR r.confirmed_head=r.head) "
 
 function linkedRecords(options){
-  const {section,id,revision}=options??{}
+  const {section,id,revision,module='core@1.summary'}=options??{}
   if(typeof id!=='string'||!idPattern.test(id)||!['plot','world'].includes(section)||
-    !Number.isSafeInteger(revision)||revision<1||Object.keys(options).length!==3)
+    !Number.isSafeInteger(revision)||revision<1||Object.keys(options).some(k=>!['id','section','revision','module'].includes(k))||
+    Object.hasOwn(options,'module')&&!domainFor(section,module))
     throw Error('对照档案参数无效')
   return db=>{
     const result={version:'lg.storydata.references.v1',items:[]}
-    const head=initialized(db)&&db.prepare(currentMain+"WHERE h.id=? AND h.module='core@1.summary'").get(id)
+    const head=initialized(db)&&db.prepare(currentMain+'WHERE h.id=? AND h.module=?').get(id,module)
     const item=head&&JSON.parse(head.item)
     const check=sourceCheck(db,{manuscript:true})
     const valid=record=>record.evidence.length&&record.evidence.every(check)
@@ -145,7 +147,7 @@ function linkedRecords(options){
       // revision or the cutoff. Bind the detail read to the remaining proof.
       const proof=groups.map(g=>[g.kind,g.revision,g.citations,g.affected])
       target.passage={...state&&{state},...ability&&{ability},
-        edition:fingerprint([bookId(db),item.id,revision,id,info.end,proof])}
+        edition:fingerprint([bookId(db),item.id,...item.fact?[module]:[],revision,id,info.end,proof])}
     }
     result.items=[...ids.keys()].filter(id=>visible.has(id)).map(id=>visible.get(id))
     return result

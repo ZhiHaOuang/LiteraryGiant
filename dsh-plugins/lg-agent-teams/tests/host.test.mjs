@@ -22,7 +22,7 @@ import {unfinishedChoice} from '../../lg-chat/src/planning-handoff.js'
 import {panelProgress} from '../../lg-chat/src/activity.js'
 import {delegationAllowed} from '../src/chapter-review.js'
 const withoutChat=names=>names.filter(name=>!name.startsWith('lg_chat_'))
-import {mainPresetTools,memberTools,presetPrompt} from '../presets/roles.js'
+import {mainPresetTools,presetPrompt,presetHash} from '../presets/roles.js'
 
 class Directory extends Service {
  directories=new WeakMap()
@@ -50,7 +50,7 @@ const drafts={
  insufficient_evidence:'信封上记着“弟弟读的”，没有日期和场合。',
  issues_found:'回到告别式当时，台上从头到尾读信的是弟弟。',
 }
-async function harness(t,mode='team',limit=100,selected,budgetMode='limited',profile=false,review,assignment){
+async function harness(t,mode='team',limit=100,selected,budgetMode='limited',profile=false,review,assignment,execution={}){
 
  const root=realpathSync(mkdtempSync(join(tmpdir(),'lg-team-host-'))),ctx=new Context(),db=new DatabaseSync(':memory:')
  db.exec(`CREATE TABLE project_meta(key TEXT,value TEXT);INSERT INTO project_meta VALUES('project_id','fixture');
@@ -96,7 +96,7 @@ async function harness(t,mode='team',limit=100,selected,budgetMode='limited',pro
  ctx.tools.register({name:'shell',description:'forbidden fixture',parameters:{type:'object',properties:{}},output:{schema:{type:'object',additionalProperties:true},render:()=>[]},execute(){throw Error('unreachable shell')}})
  ctx.systemPrompt.section({name:'tool-fixture',order:3000,text:'Independent tool guidance retained.'})
  if(profile)ctx.provide('profileContext',{dir:root,name:'fixture'})
- const fork=ctx.plugin(plugin,{stateDirectory:join(root,'state'),budgetId:'offline',...budgetMode?{budgetMode}:{},requestLimit:limit,methods:true,activation:selected?'preset':'registered-book'})
+ const fork=ctx.plugin(plugin,{stateDirectory:join(root,'state'),budgetId:'offline',...budgetMode?{budgetMode}:{},requestLimit:limit,methods:true,...execution.planningEffort&&{planningEffort:execution.planningEffort},activation:selected?'preset':'registered-book'})
  await fork
  if(selected){
   await ctx.plugin(presets)
@@ -106,7 +106,7 @@ async function harness(t,mode='team',limit=100,selected,budgetMode='limited',pro
  }
  const requests=[],results=[],stages=new Map();let main=0
  class Adapter extends LlmAdapter{
-  async resolveModel(provider,model){return {provider,id:model,name:model,reasoning:{defaultEffort:'off',efforts:[{id:'off',name:'Off'}]}}}
+  async resolveModel(provider,model){return {provider,id:model,name:model,reasoning:{defaultEffort:'off',efforts:(execution.efforts??['off']).map(id=>({id,name:id}))}}}
   async *stream(options){
    requests.push(options)
    if(requests.length>30)throw Error('Fixture runaway')
@@ -121,10 +121,20 @@ async function harness(t,mode='team',limit=100,selected,budgetMode='limited',pro
    let response
    if(task){
     const step=stages.get(task.id)??0;stages.set(task.id,step+1)
-    if(mode==='progress'&&step===0)response=chunks('lg_chat_progress',{summary:'正在核对本场人物认知'},'progress-'+requests.length)
+    if(mode==='stale-calls'&&task.role==='planning'&&step===1)response=chunks('lg_chat_progress',{summary:'旧进度'},'stale-report')
+    else if(mode==='stale-calls'&&task.role==='planning'&&step===2)response=chunks('lg_team_context',{},'stale-read')
+    else if(mode==='progress'&&step===0)response=chunks('lg_chat_progress',{summary:'正在核对本场人物认知'},'progress-'+requests.length)
     else if(step===(mode==='progress'?1:0))response=chunks('lg_team_context',{},'c'+requests.length)
-    else if(assignment?.lookup&&step===1&&options.tools.some(t=>t.name==='lg_story_lookup'))
-     response=chunks('lg_story_lookup',{query:'沈枝',facet:'年龄'},'lookup-'+requests.length)
+    else if(assignment?.skipFirst&&step===1&&task.role==='planning')response=chunks('lg_planning_submit',planning,'early-'+requests.length)
+    else if(assignment?.lookup&&!(assignment.useHandoff&&task.role==='planning')&&step===(assignment.skipFirst?2:1)&&options.tools.some(t=>t.name==='lg_story_lookup'))
+     response=chunks('lg_story_lookup',assignment.query??{query:'沈枝',facet:'年龄'},'lookup-'+requests.length)
+    else if(assignment?.reference&&assignment?.query&&task.role==='planning'&&step===3)
+     response=chunks('lg_planning_submit',{...planning,open_questions:['渡口未查到登记，暂作假设。']},'unknown-'+requests.length)
+    else if(assignment?.reference&&task.role==='analysis'&&(step===2||assignment.breakArchive&&step===3)){
+     const item=results.find(r=>r.name==='lg_story_lookup'&&r.session===task.child).value.items[0]
+     response=chunks('lg_analysis_submit',!item?{summary:'暂缺依据',unknowns:['未找到相应已审记录。'],findings:[]}:{summary:'核对名册',unknowns:[],findings:[
+      {kind:'observation',category:'character',claim:'档案登记为二十六岁。',evidence:[{reviewed_ref:item.reviewed_ref}]}]},'archive-'+requests.length)
+    }
     else if(task.trial?.step==='write'||task.trial?.step==='revise')response=chunks('lg_writing_submit',{
      ...writing,text:task.trial.step==='write'?'她停在桥头。\r\n\r\n她很难过。\r\n雨还没停。':'门缝渗进一线水。',checks:['自检无误']},'dw'+requests.length)
     else if(task.trial?.step==='review'){
@@ -134,6 +144,7 @@ async function harness(t,mode='team',limit=100,selected,budgetMode='limited',pro
     }
     else if(mode==='plan-empty')response=answer('尚未提交')
     else if(options.purpose==='lg-team-refinement')response=answer(typeof assignment.refinement==='function'?assignment.refinement(options,step):assignment.refinement)
+    else if(assignment?.reRead===step&&task.role==='planning')response=chunks('lg_team_context',{},'restore-'+requests.length)
     else if(assignment?.rejectOnce&&task.role==='planning'&&step===1)response=answer('尚未提交')
     else if(assignment&&task.role==='planning')response=chunks('lg_planning_submit',typeof assignment.response==='function'?assignment.response(step):assignment.response,'c'+requests.length)
     else if(task.role==='planning'&&task.option_count>1){
@@ -192,7 +203,7 @@ async function harness(t,mode='team',limit=100,selected,budgetMode='limited',pro
      const state=ctx.literaryChat.read('main'),steps=state.activity.findLast(e=>e.steps)?.steps
      if(!steps||!steps.some(s=>s.status==='running'))response=answer('已收到候选：'+planning.summary)
      else if(steps[0].status==='running')response=chunks('lg_chat_progress',{summary:planning.summary,steps:steps.map((s,i)=>({...s,status:i?'running':'done'}))},'next-'+requests.length)
-     else response=chunks('lg_chat_update',{revision:state.revision,board:{...state.board,version:2,mode:'planning',beats:[{id:'scene',title:'门口',status:'current',chapters:[{id:'ch3',title:'门下',number:3,status:'current',note:planning.alternatives[0].premise}]}]}},'write-'+requests.length)
+     else response=chunks('lg_chat_update',{revision:state.revision,board:{...state.board,version:2,mode:'planning',beats:[{id:'scene',title:'门口',status:'current',chapters:[{id:'ch3',title:'门下',number:3,status:'current',note:assignment?.chapterNote?.()??planning.alternatives[0].premise}]}]}},'write-'+requests.length)
     }
    }else if(mode==='natural-review'){
     const tasks=ctx.literaryTeams.store.tasks('main')
@@ -225,6 +236,12 @@ async function harness(t,mode='team',limit=100,selected,budgetMode='limited',pro
     }else if([2,4,6].includes(step))response=chunks('lg_team_result',{task_id:tasks.at(-1).id},'c'+requests.length)
     else response=answer('分析、规划与候选正文已返回，等待作者判断。')
    }
+   if(task?.role===assignment?.breakArchive&&assignment?.breakArchive&&response[2]?.block?.name==='lg_'+task.role+'_submit'&&
+      (!task.archive_retry||assignment.twice)){
+     response[1].argumentsDelta+='}'
+     response[2].block.arguments+='}'
+     response[4].reason={kind:'error',failure:{code:'MALFORMED_RESPONSE',message:'invalid tool JSON'}}
+   }
    if(assignment?.extraBrace&&options.purpose==='lg-chat-plan-integration'&&
       (response[2]?.block?.arguments.includes('"batch":')||response[2]?.block?.arguments.includes('"verification":'))){
      response[1].argumentsDelta+='}'
@@ -236,9 +253,9 @@ async function harness(t,mode='team',limit=100,selected,budgetMode='limited',pro
  }
  ctx.llm.registerAdapter(['fixture'],new Adapter())
  ctx.on('tools/result',(exec,result)=>results.push({name:exec.name,isError:result.isError,value:result.value,content:result.content,session:exec.agent?.id}))
- const handle=await ctx.agents.create({sessionId:'main',meta:{cwd:mode==='late-book'?tmpdir():root,...selected?{agentPreset:selected}:{}},agentOptions:{provider:'fixture',model:'fixture',reasoningEffort:'off'},...selected?{setup:async agentCtx=>{await ctx.agentPresets.mount(agentCtx,selected)}}:{}})
+ const handle=await ctx.agents.create({sessionId:'main',meta:{cwd:mode==='late-book'?tmpdir():root,...selected?{agentPreset:selected}:{}},agentOptions:{provider:'fixture',model:'fixture',reasoningEffort:execution.main??'off'},...selected?{setup:async agentCtx=>{await ctx.agentPresets.mount(agentCtx,selected)}}:{}})
  t.after(async()=>{await ctx.subagents.drainDescendants([handle.agent]);await handle.dispose();await ctx.fiber.dispose();db.close()})
- if(mode==='meter'||mode==='blank'||mode==='chat'||mode==='progress'||mode==='natural-review'||mode==='auto-plan'||mode==='plan-empty')return {ctx,db,requests,results,handle,root}
+ if(mode==='meter'||mode==='blank'||mode==='chat'||mode==='progress'||mode==='stale-calls'||mode==='natural-review'||mode==='auto-plan'||mode==='plan-empty')return {ctx,db,requests,results,handle,root}
  if(mode==='late-book')await ctx.workingDirectory.set(handle.agent,root)
  handle.agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text:review?brief:mode==='direct'?'讨论一下这个想法':'分析第一章，规划一个方向，试写候选。'}]}))
  await handle.agent.whenIdle()
@@ -345,6 +362,130 @@ test('member shell and fabricated evidence fail inside the real executor, then v
  assert.equal(h.results.find(r=>r.name==='shell').isError,true)
  assert.match(JSON.stringify(h.results.find(r=>r.name==='lg_analysis_submit'&&r.isError)),/引文/)
 })
+for(const [name,execution,expected] of [
+ ['configured low',{planningEffort:'low',efforts:['off','low','high'],main:'high'},'low'],
+ ['off-only model',{planningEffort:'low'},'off'],
+ ['Beta single plan default',{efforts:['off','low']},'low'],
+ ['opt out',{planningEffort:'off',efforts:['off','low']},'off'],
+])test('member options stay fixed in each child · '+name,async t=>{
+ const h=await harness(t,'team',30,'lg','limited',false,null,null,execution)
+ const tasks=h.ctx.literaryTeams.store.tasks('main')
+ assert.deepEqual(tasks.map(t=>t.status),['completed','completed','completed'])
+ for(const task of tasks){
+   const requests=h.requests.filter(r=>r.sessionId===task.child)
+   assert.equal(requests.length,2)
+   const effort=task.role==='planning'?expected:'off'
+   assert.deepEqual(requests.map(r=>r.reasoningEffort),[effort,effort])
+   assert.deepEqual(requests.map(r=>r.maxTokens),[6000,6000])
+ }
+ assert.ok(h.requests.filter(r=>r.sessionId==='main').every(r=>r.reasoningEffort===(execution.main??'off')))
+})
+for(const fault of ['cancel','cancel and throw','stale source','resolver failed','model changed','signal aborted','cancel during start']){
+ test('pending model check · '+fault, {timeout:10000},async t=>{
+  const h=await harness(t,'blank',30,'lg','limited',false,null,null,{planningEffort:'low',efforts:['off','low']})
+  const agent=h.handle.agent,store=h.ctx.literaryTeams.store,controller=new AbortController()
+  async function use(name,args){
+   const result=await h.ctx.tools.execute({agent,signal:controller.signal,calls:[
+    {type:'tool-call',id:'manual-'+name,name,arguments:JSON.stringify(args)}]})
+   return result.results[0].result
+  }
+  const src=await use('lg_team_prepare',{chapters:[1],through_chapter:1,brief:'规划下一场，保持身份未知'})
+  assert.ok(src.value?.source_id,JSON.stringify(src))
+  const llm=h.ctx.llm,host=h.ctx.subagents
+  const before=llm.resolveModelInfo,activation=host.startActivation
+  const original=agent.model.current
+  let checks=0,starts=0,disposals=0
+  host.startActivation=async function(...args){
+   starts++
+   if(fault==='cancel during start'){
+    const task=store.tasks('main').find(x=>x.role==='planning')
+    const r=await use('lg_team_cancel',{task_id:task.id})
+    assert.equal(r.value.status,'cancelled')
+    return {result:Promise.resolve({stopReason:'aborted'}),dispose:async()=>{disposals++}}
+   }
+   return activation.apply(this,args)
+  }
+  llm.resolveModelInfo=async function(...args){
+   const task=store.tasks('main').find(x=>x.role==='planning')
+   if(task?.status==='starting'&&checks++===0){
+    if(fault.startsWith('cancel')&&fault!=='cancel during start'){
+     const r=await use('lg_team_cancel',{task_id:task.id})
+     assert.equal(r.value?.status,'cancelled',JSON.stringify(r))
+    }
+    if(fault==='cancel and throw'||fault==='resolver failed')throw Error('model lookup failed')
+    if(fault==='stale source')h.db.exec("UPDATE document_versions SET content='作者已改稿' WHERE id=1")
+    if(fault==='signal aborted')controller.abort()
+    if(fault==='model changed'){
+     const prior=agent.model.current()
+     agent.model.current=()=>({...prior,model:'other-fixture'})
+    }
+   }
+   return before.apply(this,args)
+  }
+  const op={role:'planning',source_id:src.value.source_id,objective:'先规划',inputs:[],operation:'one'}
+  try{
+   await use('lg_team_delegate',op)
+   const task=store.tasks('main').find(x=>x.role==='planning')
+   assert.ok(checks>0,'expected model lookup')
+   assert.equal(starts,Number(fault==='cancel during start'),'no activation after '+fault)
+   assert.equal(disposals,Number(fault==='cancel during start'),'dispose only a late activation')
+   const status=fault.startsWith('cancel')||fault==='signal aborted'?'cancelled':'failed'
+   assert.equal(task.status,status,'preserve terminal state: '+fault)
+   assert.equal(h.requests.filter(r=>r.sessionId===task.child).length,0)
+   if(!controller.signal.aborted&&fault!=='stale source'){
+    const n=checks
+    await use('lg_team_delegate',op)
+    assert.equal(checks,n)
+    assert.equal(starts,Number(fault==='cancel during start'))
+    assert.equal(store.tasks('main').length,1)
+   }
+  }finally{agent.model.current=original;llm.resolveModelInfo=before;host.startActivation=activation}
+ })
+}
+
+for(const [mode,brief,effort] of [
+ ['scene','先分析第1章和第2章的人物认知，再规划第3章的情节，给一个方案。','low'],
+ ['archive','先分析当前已审人物档案中的沈枝年龄，再规划下一章的情节。给一个方案。','off'],
+])test('native Planning Low with a routed '+mode+' and a distinct analysis child',async t=>{
+ const h=await harness(t,'auto-plan',28,'lg','limited',true,undefined,
+   {lookup:true,reference:mode==='archive',response:planning},{efforts:['off','low']})
+ await h.ctx.plugin(chatPlugin)
+ const reply=await ask(h,brief)
+ const tasks=h.ctx.literaryTeams.store.tasks('main')
+ assert.deepEqual(tasks.map(t=>t.role),['analysis','planning'],String(reply))
+ for(const task of tasks){
+   const calls=h.requests.filter(r=>r.sessionId===task.child)
+   assert.ok(calls.length>=2)
+   assert.ok(calls.every(r=>r.reasoningEffort===(task.role==='planning'?effort:'off')),mode)
+   assert.equal(task.status,'completed',JSON.stringify(h.results.filter(r=>r.isError)))
+ }
+})
+
+test('no resume action before a planning member has started',async t=>{
+ const {planningContract}=await import('../../lg-chat/src/planning-contract.js')
+ const h=await harness(t,'blank',20,'standard','limited',true,null,null,{planningEffort:'low',efforts:['off','low']})
+ await h.ctx.plugin(chatPlugin)
+ const agent=h.handle.agent,svc=h.ctx.literaryTeams,current=h.ctx.literaryChat.read('main')
+ const brief='阅读第1章。规划第3章的场景安排，不揭露身份。',steps=['核对城门状态','拟定第3章的场景安排']
+ const contract=planningContract({brief,optionCount:1},steps,{optionCount:1,checks:[steps[0]],cardRange:{from:3,to:3},stepKinds:['evidence','cards']})
+ const req={brief,revision:current.revision,board:current.board,steps,contract,messageId:'lookup-failure',optionCount:1,analysisFirst:false}
+ const ctrl=new AbortController(),llm=h.ctx.llm,before=llm.resolveModelInfo
+ llm.resolveModelInfo=async()=>{throw Error('fixture lookup failed')}
+ assert(svc.beginPlanning(agent,[createUserMessage({source:{kind:'user'},content:[{type:'text',text:brief}]})]))
+ try{
+  await assert.rejects(svc.plan(agent,req,ctrl.signal),err=>{
+   assert.match(err.message,/fixture lookup failed/)
+   assert.equal(err.repair,undefined,'nonexistent child cannot be resumed')
+   return true
+  })
+  const [task]=svc.store.tasks('main')
+  assert.equal(task.status,'failed')
+  assert.equal(h.requests.length,0)
+  assert.equal(h.ctx.literaryChat.read('main').revision,current.revision)
+  assert.equal(svc.store.requestSnapshot('main').budget.used,0)
+ }finally{llm.resolveModelInfo=before}
+})
+
 test('simple discussion runs in main agent without forced delegation',{timeout:10000},async t=>{
  const h=await harness(t,'direct');assert.equal(h.requests.length,1);assert.equal(h.ctx.literaryTeams.store.tasks('main').length,0)
 })
@@ -363,7 +504,7 @@ test('four native presets load and spawn independent role scopes through the rea
  assert.ok(tasks.every(t=>t.method===false))
  assert.equal(h.ctx.agentPresets.composedPreset(h.handle.agent.ctx),'lg')
  for(const request of h.requests){
-  const task=tasks.find(t=>t.child===request.sessionId),allowed=task?memberTools(task.role):withoutChat(mainPresetTools)
+  const task=tasks.find(t=>t.child===request.sessionId),allowed=task?[h.requests.find(r=>r.sessionId===task.child)===request?'lg_team_context':'lg_'+task.role+'_submit']:withoutChat(mainPresetTools)
   assert.deepEqual(request.tools.map(t=>t.name).sort(),[...allowed].sort())
   assert.ok(!JSON.stringify(request).includes('守卫是她父亲'))
   assert.ok(JSON.stringify(request).includes('Independent tool guidance retained.'))
@@ -482,7 +623,7 @@ for(const outcome of [...Object.keys(drafts),'failed']){
   assert.equal(task.objective,brief)
   assert.ok(memberCalls.length>=2)
   for(const r of memberCalls){
-   assert.deepEqual(r.tools.map(tool=>tool.name).sort(),['lg_analysis_submit','lg_team_context'])
+   assert.deepEqual(r.tools.map(tool=>tool.name).sort(),[r===memberCalls[0]?'lg_team_context':'lg_analysis_submit'])
    assert.match(JSON.stringify(r),/连续性审读成员/)
    assert.doesNotMatch(JSON.stringify(r),/新增人物登记|额外要求列出所有遗漏/)
   }
@@ -517,6 +658,28 @@ test('optional lg-chat activates after the main session and participates in the 
 })
 
 
+test('declining progress never opts child agents into optional progress traffic',async t=>{
+ const h=await harness(t,'stale-calls',30,'lg','limited',true)
+ await h.ctx.plugin(chatPlugin)
+ await ask(h,'协作即可，不要汇报进度。引用“请汇报进展”。')
+ const children=h.requests.filter(r=>r.sessionId!=='main')
+ assert.ok(children.length>0)
+ assert.equal(children.some(r=>r.tools.some(t=>t.name==='lg_chat_progress')),false)
+ assert.equal(h.ctx.literaryChat.read('main').activity.some(e=>e.summary==='旧进度'),false)
+})
+test('old progress and a second read cannot replace a normal delivery, nor prevent a valid resubmission',async t=>{
+ const h=await harness(t,'stale-calls',30,'lg','limited',true)
+ await h.ctx.plugin(chatPlugin)
+ await ask(h,'帮我处理这项委托')
+ const task=h.ctx.literaryTeams.store.tasks('main').find(t=>t.role==='planning')
+ assert.equal(task.status,'completed')
+ assert.deepEqual(task.artifact,planning)
+ const calls=h.requests.filter(r=>r.sessionId===task.child)
+ assert.deepEqual(calls.map(r=>r.tools.map(t=>t.name)),[['lg_team_context'],...Array(3).fill(['lg_planning_submit'])])
+ assert.deepEqual(h.results.filter(r=>r.session===task.child).map(r=>[r.name,!!r.isError]),
+  [['lg_team_context',false],['lg_chat_progress',true],['lg_team_context',true],['lg_planning_submit',false]])
+ assert.equal(h.ctx.literaryChat.read('main').activity.some(e=>e.summary==='旧进度'),false)
+})
 test('native main and members publish work progress before candidate completion',{timeout:15000},async t=>{
  const h=await harness(t,'progress',30,'lg','limited',true)
  const chat=h.ctx.plugin(chatPlugin);await chat
@@ -537,6 +700,11 @@ test('native main and members publish work progress before candidate completion'
  assert.ok(final.activity.some(e=>e.summary==='开始处理作者任务'))
  assert.ok(h.requests.filter(r=>r.sessionId!=='main').every(r=>r.tools.some(t=>t.name==='lg_chat_progress')))
  assert.ok(h.requests.every(r=>JSON.stringify(r.messages).includes('文学创作工作面板')))
+ for(const r of h.requests.filter(r=>r.sessionId!=='main')){
+   const progress=r.tools.find(t=>t.name==='lg_chat_progress').parameters
+   assert.deepEqual(Object.keys(progress.properties),['summary'])
+   assert.equal(progress.properties.summary.maxLength,240)
+ }
  await chat.dispose()
 })
 
@@ -672,7 +840,8 @@ for(const preset of ['standard','lg'])test(preset+' planning request uses a real
   assert.deepEqual(req.tools.map(t=>t.name).sort(),[...preset==='lg'?['ask_user_question']:[],'lg_chat_progress','lg_chat_read','lg_chat_update'])
  }
  assert.deepEqual(h.requests.slice(1,3).map(r=>r.sessionId),[member.child,member.child])
- assert.deepEqual(h.requests[1].tools.map(t=>t.name).sort(),['lg_chat_progress','lg_planning_submit','lg_team_context'])
+ assert.deepEqual(h.requests.slice(1,3).map(r=>r.tools.map(t=>t.name)),[['lg_team_context'],['lg_planning_submit']])
+ for(const r of h.requests.slice(1,3))assert.doesNotMatch(JSON.stringify(r.messages),/lg_chat_progress/)
  assert.deepEqual(h.results.filter(r=>r.session===member.child).map(r=>r.name),['lg_team_context','lg_planning_submit'])
  assert.equal(h.results.find(r=>r.name==='lg_team_result').value.id,member.id)
  assert.equal(panel.revision,1)
@@ -905,7 +1074,7 @@ for(const [route,name] of [
    if(route==='repeat-stages')assert.ok(h.requests[count].system.includes(action.reason))
    assert.notEqual(h.requests[count+1].sessionId,'main')
  }
- const memberInputs=h.results.filter(r=>r.name==='lg_team_context').map(job=>h.requests.find(r=>r.sessionId===job.session))
+ const memberInputs=h.results.filter(r=>r.name==='lg_team_context').map(job=>h.requests.filter(r=>r.sessionId===job.session))
  if(direct){
    const openings=h.requests.filter(r=>r.purpose==='lg-chat-opening-plan')
    assert.equal(openings[0].tools[0].parameters.properties.contract.properties.selection,undefined)
@@ -929,13 +1098,18 @@ for(const [route,name] of [
    }
  }
  assert.equal(memberInputs.length,2)
- for(const [i,request] of memberInputs.entries()){
+ for(const [i,[read,request]] of memberInputs.entries()){
+   assert.deepEqual(read.tools.map(t=>t.name),['lg_team_context'])
+   if(i===1&&multi){
+     assert.equal(request.purpose,'lg-team-refinement')
+     assert.deepEqual(request.tools,[])
+     assert.equal(h.results.filter(r=>r.name==='lg_team_context')[i].value.submission.optionCount,1)
+     continue
+   }
    const params=request.tools.find(t=>t.name==='lg_planning_submit').parameters.properties
    assert.equal(params.alternatives.maxItems,[2,1][i])
    assert.deepEqual(params.evidence.items.properties.chapter.enum,[1])
-   const progress=request.tools.find(t=>t.name==='lg_chat_progress').parameters
-   assert.deepEqual(Object.keys(progress.properties),['summary'])
-   assert.equal(progress.properties.summary.maxLength,240)
+   assert.deepEqual(request.tools.map(t=>t.name),['lg_planning_submit'])
  }
  assert.equal(h.ctx.tools.get('lg_planning_submit').parameters.properties.alternatives.maxItems,undefined)
  assert.ok(h.ctx.tools.get('lg_chat_progress').parameters.properties.steps)
@@ -1288,10 +1462,42 @@ for(const verb of ['分析','检查','核对','审读'])test('planning reads onl
  assert.equal(tasks[1].source_id,tasks[0].source_id)
  const context=h.results.find(r=>r.session===tasks[1].child&&r.name==='lg_team_context').value
  assert.equal(context.inputs[0].artifact.summary,analysis.summary)
+ assert.deepEqual(context.inputs[0].artifact.unknowns,analysis.unknowns)
+ assert.deepEqual(context.inputs[0].artifact.findings,analysis.findings)
+ assert.equal(context.inputs[0].candidate,true)
+ assert.equal(tasks[0].objective.split('。')[0],verb+'第1章的人物认知')
+ assert.ok(!tasks[0].objective.includes('第3章'))
+ const messages=id=>JSON.stringify(h.requests.find(r=>r.sessionId===id).messages)
+ assert.match(messages(tasks[0].child),/未知动机不抹去已明示的知情/)
+ assert.match(messages(tasks[1].child),/上游分析是候选/)
+ assert.doesNotMatch(messages(tasks[1].child),/未知动机不抹去已明示的知情/)
  assert.ok(!JSON.stringify(h.requests).includes('守卫是她父亲'))
  assert.match(reply,/她发现新脚印/)
 })
 
+test('an empty closed review keeps its actual uncertainty and source in handoff',async t=>{
+ const h=await harness(t,'blank',30,'lg','limited',false,'insufficient_evidence',{response:planning})
+ const {source_id}=await teamCall(h,'lg_team_prepare',{chapters:[1,2],through_chapter:2,brief:'请核对读信者的说法'})
+ const review=await teamCall(h,'lg_team_delegate',{role:'analysis',closed_check:true,source_id,inputs:[],operation:'closed',objective:'核对'})
+ const next=await teamCall(h,'lg_team_delegate',{role:'planning',source_id,inputs:[review.id],operation:'handoff',objective:'规划后续'})
+ const input=h.results.find(r=>r.session===next.child&&r.name==='lg_team_context').value.inputs[0]
+ assert.equal(input.review_outcome,'insufficient_evidence')
+ assert.deepEqual(input.artifact,{summary:'关于读信者的核对',findings:[],unknowns:['题注是否指告别式上的那一次']})
+ assert.equal(input.candidate,true)
+ assert.equal(next.status,'completed')
+})
+test('negating a preliminary review keeps the planning route and does not authorize reading chapter one',async t=>{
+ const h=await harness(t,'auto-plan',20,'standard','limited',true)
+ await h.ctx.plugin(chatPlugin)
+ const reply=await ask(h,'不要先分析第1章，再规划第3章')
+ const tasks=h.ctx.literaryTeams.store.tasks('main')
+ assert.deepEqual(tasks.map(t=>t.role),['planning'],reply)
+ assert.equal(tasks[0].status,'completed')
+ const context=h.results.find(r=>r.name==='lg_team_context').value
+ assert.deepEqual(context.inputs,[])
+ assert.deepEqual(context.source.chapters,[])
+ assert.ok(!JSON.stringify(h.requests).includes('守卫仍在桥上'))
+})
 test('planning failure after handoff rejects manuscript changes during Main integration',async t=>{
  const h=await harness(t,'auto-plan',20,'standard','limited',true)
  await h.ctx.plugin(chatPlugin)
@@ -1527,10 +1733,55 @@ test('closed members may narrow to an exact author focus without replacing the b
   assert.equal(value.source.brief,brief)
   assert.equal(value.focus,focus)
   assert.ok(value.objective.includes(focus))
+  const prompt=JSON.stringify(h.requests.find(r=>r.sessionId===child.child).messages)
+  assert.equal(prompt.includes('未知动机不抹去已明示的知情'),focus==='人物认知')
+  assert.equal(child.prompt_hash,presetHash('analysis',true,child))
+  assert.doesNotMatch(prompt,/lg_outline_propose/)
   assert.ok(!value.objective.includes('擅自'))
  }
  await assert.rejects(assign('擅自检查文风'),/作者原话/)
  await assert.rejects(assign('文风'),/核对分项|作者原话/)
+})
+for(const path of ['direct','reuse','full'])test('writing path consumes only its assigned inputs · '+path,async t=>{
+ const h=await harness(t,'blank',40,'lg')
+ const {source_id}=await teamCall(h,'lg_team_prepare',{chapters:[1],through_chapter:1,brief:'在城门试写一幕，不揭露守卫身份。'})
+ const draft=(role,operation,inputs=[])=>teamCall(h,'lg_team_delegate',{role,source_id,operation,objective:'城门试写',inputs})
+ const initial=h.db.prepare('SELECT * FROM document_versions').all()
+ const a=path==='full'?await draft('analysis','evidence'):null
+ const plan=path==='direct'?null:await draft('planning','propose',a?[a.id]:[])
+ const ids=plan?[plan.id]:[]
+ const w=await draft('writing','first',ids)
+ assert.equal(w.status,'completed')
+ const again=await draft('writing','first',ids)
+ assert.equal(again.id,w.id)
+ if(path==='reuse'){
+  const second=await draft('writing','second',ids)
+  assert.equal(second.status,'completed')
+  assert.notEqual(second.child,w.child)
+ }
+ const tasks=h.ctx.literaryTeams.store.tasks('main')
+ assert.deepEqual(tasks.map(t=>t.role),{direct:['writing'],reuse:['planning','writing','writing'],full:['analysis','planning','writing']}[path])
+ for(const t of tasks.filter(t=>t.role==='writing')){
+   const input=h.results.find(r=>r.session===t.child&&r.name==='lg_team_context').value
+   assert.deepEqual(input.inputs.map(v=>v.id),ids)
+   if(plan)assert.deepEqual(input.inputs[0].artifact,planning)
+   const calls=h.requests.filter(r=>r.sessionId===t.child)
+   assert.deepEqual(calls.map(r=>r.tools.map(x=>x.name)),[['lg_team_context'],['lg_writing_submit']])
+   assert.doesNotMatch(JSON.stringify(calls),/守卫是她父亲|她的认知与世界状态须分开/)
+   assert.deepEqual(t.artifact,writing)
+ }
+ assert.deepEqual(h.db.prepare('SELECT * FROM document_versions').all(),initial)
+})
+for(const closed of [true,false])test('only independent checks withhold the writer assessment · '+closed,async t=>{
+ const h=await harness(t,'blank',25,'lg')
+ const {source_id}=await teamCall(h,'lg_team_prepare',{chapters:[1],through_chapter:1,brief:'先试写，再审读。'})
+ const w=await teamCall(h,'lg_team_delegate',{role:'writing',source_id,operation:'first',objective:'试写',inputs:[]})
+ const review=await teamCall(h,'lg_team_delegate',{role:'analysis',closed_check:closed,source_id,operation:'read-draft',objective:'核对',inputs:[w.id]})
+ const input=h.results.find(r=>r.session===review.child&&r.name==='lg_team_context').value.inputs[0]
+ assert.deepEqual(input.artifact,closed?{text:writing.text}:writing)
+ assert.equal(review.status,'completed')
+ assert.equal(review.evidence_bindings[1].candidate_task_id,w.id)
+ assert.deepEqual((await teamCall(h,'lg_team_result',{task_id:w.id})).artifact,writing)
 })
 test('an analysis can bind a second quote to the exact writing input, separately from the chapter',async t=>{
  const h=await harness(t,'blank',25,'lg')
@@ -2137,8 +2388,10 @@ for(const preset of ['lg','standard'])test(preset+' on-demand lookup reaches bot
   const requests=h.requests.filter(r=>r.sessionId===task.child)
   const calls=h.results.filter(r=>r.session===task.child)
   assert.equal(task.status,'completed',trace())
-  assert.equal(requests[0].tools.some(t=>t.name==='lg_story_lookup'),true,trace())
+  assert.deepEqual(requests[0].tools.map(t=>t.name),['lg_team_context'],trace())
+  assert.deepEqual(requests[1].tools.map(t=>t.name).sort(),['lg_story_lookup','lg_'+task.role+'_submit'].sort(),trace())
   assert.equal(calls[0].value.story_lookup.tool,'lg_story_lookup')
+  assert.equal(calls[0].value.story_lookup.cite,undefined)
   assert.equal(JSON.stringify(calls[0].value).includes('reviewed_main'),false)
   const [item]=calls.find(r=>r.name==='lg_story_lookup').value.items
   assert.equal(item.source,'reviewed_main')
@@ -2159,4 +2412,354 @@ test('a bounded continuation can supply both analysis and planning without a sec
   [['analysis','continuation','completed'],['planning','continuation','completed']],JSON.stringify({reply,errors:h.results.filter(r=>r.isError)}))
  assert.deepEqual(h.results.filter(r=>r.name==='lg_story_lookup').map(r=>r.value.items[0].value),[26,26])
  assert.match(reply,/她发现新脚印/)
+})
+
+for(const breakArchive of ['analysis','planning'])for(const twice of [false,true])
+test('archive retry is read-only, metered and bounded · '+breakArchive+' twice='+twice,async t=>{
+ const h=await harness(t,'auto-plan',28,'lg','limited',true,undefined,
+  {lookup:true,reference:true,response:planning,breakArchive,twice})
+ await h.ctx.plugin(chatPlugin)
+ await ask(h,'先分析当前已审人物档案中的沈枝年龄，再规划下一章的情节。给一个方案。')
+ const task=h.ctx.literaryTeams.store.tasks('main').find(t=>t.role===breakArchive)
+ assert.equal(task?.archive_retry,true,task?.error)
+ const calls=h.requests.filter(r=>r.sessionId===task.child)
+ assert.deepEqual(calls[1].tools.find(t=>t.name==='lg_story_lookup').parameters.properties.section.enum,['people'])
+ assert.equal(calls.length,4)
+ assert.equal(task.story_reads.length,1)
+ assert.equal(task.status,twice?'failed':'completed')
+ assert.equal(Boolean(task.artifact),!twice)
+})
+
+for(const preset of ['lg','standard'])test(preset+' hands verified archive evidence to Plan without manufacturing a chapter quote',async t=>{
+ const h=await harness(t,'auto-plan',28,preset,'limited',true,undefined,{lookup:true,reference:true,response:planning})
+ await h.ctx.plugin(chatPlugin)
+ const reply=await ask(h,'从第2章往后，先分析已登记的档案中沈枝的年龄，再规划第3章的情节。给我一个方案。')
+ const [review,plan]=h.ctx.literaryTeams.store.tasks('main')
+ const why=()=>JSON.stringify({reply,errors:h.results.filter(r=>r.isError),member:review?.error})
+ assert.equal(review?.status,'completed',why())
+ assert.equal(plan?.status,'completed',why())
+ const analysisRequest=h.requests.find(r=>r.sessionId===review.child&&r.tools.some(t=>t.name==='lg_analysis_submit'))
+ assert.match(JSON.stringify(analysisRequest.tools.find(t=>t.name==='lg_analysis_submit')),/reviewed_ref/)
+ const [hit]=h.results.find(r=>r.session===review.child&&r.name==='lg_story_lookup').value.items
+ assert.equal(hit.value,26)
+ assert.ok(hit.reviewed_ref)
+ assert.deepEqual(review.artifact.reviewed,[hit])
+ assert.deepEqual(review.artifact.findings[0].evidence,[{reviewed_ref:hit.reviewed_ref}])
+ assert.deepEqual(review.evidence_bindings,[{source:'reviewed_main',section:'people',revision:1,title:'沈枝',reviewed_ref:hit.reviewed_ref}])
+ const context=h.results.find(r=>r.session===plan.child&&r.name==='lg_team_context').value
+ assert.deepEqual(context.inputs[0].artifact.reviewed,[hit])
+ assert.ok(!context.story_lookup.cite)
+ assert.ok(!h.results.find(r=>r.session===plan.child&&r.name==='lg_story_lookup').value.items[0].reviewed_ref)
+ assert.match(reply,/她发现新脚印/)
+})
+
+for(const [domain,name,hit]of [['people','人物',true],['plot','情节',false],['world','环境',false]])test('a current '+domain+' archive without chapters hands off only the permitted data',async t=>{
+ const h=await harness(t,'auto-plan',28,'lg','limited',true,undefined,
+  {lookup:true,reference:true,response:planning,query:hit?undefined:{query:'渡口'}})
+ await h.ctx.plugin(chatPlugin)
+ const reply=await ask(h,'先分析当前已审'+name+'档案中的'+(hit?'沈枝年龄':'渡口')+'，再规划下一章的情节。给一个方案。')
+ const tasks=h.ctx.literaryTeams.store.tasks('main')
+ const why=()=>JSON.stringify({reply,errors:h.results.filter(r=>r.isError),member:tasks.map(t=>t.error)})
+ assert.deepEqual(tasks.map(t=>[t.role,t.status,t.story_access]),[['analysis','completed','archive'],['planning','completed','archive']],why())
+ for(const task of tasks){
+  const data=h.results.find(r=>r.session===task.child&&r.name==='lg_team_context').value.source
+  assert.equal(data.archive_domain,domain)
+  assert.equal(data.through_chapter,2)
+  assert.deepEqual(data.chapters,[])
+  assert.deepEqual(data.records,[])
+  assert.equal(data.reviewed,undefined)
+  assert.equal(task.story_reads[0].args.section,domain)
+  assert.equal(task.story_reads[0].items,hit?1:0)
+ }
+ if(hit)assert.equal(tasks[0].artifact.reviewed[0].value,26)
+ else{
+  assert.equal(tasks[0].artifact.findings.length,0)
+  assert.match(tasks[0].artifact.unknowns[0],/未找到/)
+  assert.ok(!tasks[0].artifact.reviewed)
+  assert.match(tasks[1].artifact.open_questions[0],/渡口/)
+  assert.match(JSON.stringify(h.results.find(r=>r.isError&&r.name==='lg_planning_submit')),/未核实/)
+ }
+ assert.match(reply,/她发现新脚印/)
+})
+
+test('explicitly consulting current records works for Plan alone and refuses an unread submission',async t=>{
+ const h=await harness(t,'auto-plan',28,'lg','limited',true,undefined,{lookup:true,skipFirst:true,response:planning})
+ await h.ctx.plugin(chatPlugin)
+ const reply=await ask(h,'按当前已审人物档案规划下一章的情节。给一个方案。')
+ const tasks=h.ctx.literaryTeams.store.tasks('main')
+ assert.deepEqual(tasks.map(t=>[t.role,t.story_access,t.status]),[['planning','archive','completed']],reply)
+ assert.match(JSON.stringify(h.results.find(r=>r.isError&&r.name==='lg_planning_submit')),/先用 lg_story_lookup/)
+ assert.equal(tasks[0].story_reads[0].items,1)
+ assert.match(reply,/她发现新脚印/)
+})
+
+for(const first of [true,false])test('timed report on a chapter card is rechecked after '+(first?'analysis':'plan alone'),async t=>{
+ const wrong='信使清晨听说医船进港了。',correct='信使清晨提到医船进港了。'
+ let attempts=0
+ const h=await harness(t,'auto-plan',28,'lg','limited',true,undefined,
+   {lookup:true,reference:first,response:planning,query:{query:'渡口'},useHandoff:first,chapterNote:()=>attempts++?correct:wrong})
+ await h.ctx.plugin(chatPlugin)
+ h.ctx.literaryStoryData.searchReviewed=()=>({available:true,rows:[{stamp:'harbour',item:{
+   source:'reviewed_main',title:'渡口封航',section:'world',label:'规则例外',revision:1,text:correct,
+   change:{by:'信使',timing:{subject:'医船进港了',event:'未知',learned:'未知',spoken:'清晨'}}
+ }}]})
+ const reply=await ask(h,(first?'先分析当前已审环境档案中的渡口，再':'根据当前已审环境档案中的渡口，')+'规划下一章的情节。给一个方案。')
+ const updates=h.results.filter(r=>r.name==='lg_chat_update')
+ const why=()=>JSON.stringify({reply,errors:h.results.filter(r=>r.isError)})
+ assert.match(JSON.stringify(updates.find(r=>r.isError)),/时间归属/,why())
+ assert.equal(attempts,2,why())
+ const state=h.ctx.literaryChat.read('main')
+ assert.equal(state.revision,1,why())
+ assert.equal(state.board.beats[0].chapters[0].note,correct)
+})
+
+test('no timed report restriction on an original chapter without a story lookup',async t=>{
+ const note='信使清晨听说医船进港了。'
+ const h=await harness(t,'auto-plan',28,'lg','limited',true,undefined,{response:planning,chapterNote:()=>note})
+ await h.ctx.plugin(chatPlugin)
+ const reply=await ask(h,'请参考第一章，规划下一章的情节。给一个方案。')
+ assert.equal(h.results.filter(r=>r.name==='lg_story_lookup').length,0)
+ assert.equal(h.ctx.literaryChat.read('main').board.beats[0]?.chapters[0]?.note,note,reply)
+})
+
+test('a changed current position invalidates a no-prose archive plan',async t=>{
+ const h=await harness(t,'auto-plan',28,'lg','limited',true,undefined,{lookup:true,response:planning})
+ await h.ctx.plugin(chatPlugin)
+ let changed=false
+ h.ctx.on('tools/result',(exec,result)=>{
+  if(!changed&&exec.name==='lg_planning_submit'&&!result.isError){
+   h.db.exec("UPDATE documents SET state='archived' WHERE id=2")
+   changed=true
+  }
+ })
+ const reply=await ask(h,'根据当前已审档案，规划下一章的情节。给一个方案。')
+ assert.ok(changed,reply)
+ assert.equal(h.ctx.literaryChat.read('main').revision,0)
+ assert.equal(h.results.find(r=>r.name==='lg_team_result')?.value.source_stale,true,reply)
+})
+
+for(const point of ['analysis','integration'])test('a withdrawn lookup stops '+point+' before candidate publication',async t=>{
+ const h=await harness(t,'auto-plan',28,'lg','limited',true,undefined,{lookup:true,response:planning})
+ await h.ctx.plugin(chatPlugin)
+ let changed=false,failure
+ h.ctx.on('tools/result',(exec,result)=>{
+  const at=point==='analysis'?exec.name==='lg_analysis_submit':
+   exec.name==='lg_chat_progress'&&result.value?.steps&&!result.value.openingPlan
+  if(changed||!at||result.isError)return
+  try{withdraw()}catch(error){failure=error}
+ })
+ function withdraw(){
+  const api=h.ctx.literaryStoryData,quote='沈枝二十六岁。'
+  const {token}=api.propose(h.root,{schema:'lg.outline.change.v1',book_id:'fixture',beat:'复核时点',changes:[
+   {id:'person',title:'沈枝',section:'people',module:'core@2.profile',basis:'text',text:quote,links:[],expected_revision:1,
+    evidence:[{document_id:2,version_id:2,paragraph:1,quote,sha256:digest(quote)}],
+    operations:[{op:'retire',key:'age',reason:'年龄缺少确切适用时点',sources:[1]}]}]},'another-analyst')
+  const items=api.inspect(h.root,token).review_items.map(({ref})=>({ref,decision:'approved',reason:'撤下过时年龄，保留修订依据。'}))
+  api.review(h.root,token,{items},'another-reviewer')
+  api.commit(h.root,token)
+  changed=true
+ }
+ const reply=await ask(h,'先分析第1章和第2章的人物认知，再规划第3章的情节')
+ if(failure)throw failure
+ assert.equal(changed,true,reply)
+ assert.equal(h.ctx.literaryChat.read('main').revision,0,reply)
+ assert.match(reply,/已变化|重新规划|重新审读/)
+ if(point==='analysis'){
+  assert.deepEqual(h.ctx.literaryTeams.store.tasks('main').map(t=>t.role),['analysis'])
+  const stale=h.results.find(r=>r.name==='lg_team_result').value
+  assert.equal(stale.source_stale,true)
+  assert.ok(!stale.artifact)
+ }
+})
+
+for(const mode of ['lost receipt','last call'])test('restore partial alternatives · '+mode,async t=>{
+ const first=structuredClone(planning.alternatives[0])
+ first.id='kept-107'
+ const initial={...planning,alternatives:[first],evidence:[{check:1,chapter:1,paragraph:1,quote:'城门已经关闭'}]}
+ const lost=mode==='lost receipt'
+ const h=await harness(t,'auto-plan',18,'standard','limited',true,null,{
+  opening:{titles:['核实城门状态','比较路线','请作者选路线','安排第3章卡'],
+   contract:{stepKinds:['evidence','options','choice','cards'],optionCount:2,checks:['城门是否开着']}},
+  reRead:lost?3:undefined,
+  response:step=>{
+   if(step===1)return initial
+   if(step===(lost?2:4))throw Error('MALFORMED_RESPONSE')
+   if(!lost&&step<4)return {alternatives:[first]}
+   const last=h.results.filter(x=>x.name==='lg_team_context').at(-1).value
+   // Simulate missing old history. Only the latest actual receipt supplies the retained ID.
+   const id=lost?last.submission?.retained_candidates?.[0].id:first.id
+   return {alternatives:[{id:id+'-new',title:'等雨',premise:'她在桥头等人',beats:['在雨中等待'],tradeoffs:['错过机会']}]}
+  },
+  integrate:({state})=>({revision:state.revision,decision:{title:'走哪条线？',note:'等雨会晚一步。'}})
+ })
+ if(!h.ctx.get('sessionQuery'))await h.ctx.plugin(SessionQuery)
+ await h.ctx.plugin(chatPlugin)
+ await ask(h,'参考第1章的正文，规划第三章')
+ const [partial]=h.ctx.literaryTeams.store.tasks('main')
+ assert.equal(partial.status,'failed')
+ assert.deepEqual(partial.choiceDraft.alternatives,[first])
+ const retry=unfinishedChoice(h.ctx.literaryChat.read('main'))
+ assert.ok(retry?.member)
+ const n=h.requests.length
+ await ask(h,retry.command)
+ const calls=h.requests.slice(n).filter(r=>r.sessionId===partial.child)
+ assert.equal(calls.length,lost?2:1)
+ assert.ok(calls[0].tools.some(t=>t.name==='lg_team_context'))
+ for(const call of calls)assert.deepEqual(Object.keys(call.tools.find(t=>t.name==='lg_planning_submit').parameters.properties),['alternatives'])
+ if(lost)assert.deepEqual(calls[1].tools.map(t=>t.name),['lg_planning_submit'])
+ const receipts=h.results.filter(r=>r.name==='lg_team_context'&&r.session===partial.child)
+ assert.equal(receipts.length,lost?2:1)
+ assert.equal(receipts[0].value.submission.retained_candidates,undefined)
+ if(lost){
+  const latest=receipts[1].value
+  assert.equal(latest.task_id,partial.id)
+  assert.deepEqual(latest.submission.retained_candidates,[{id:first.id,premise:first.premise,beats:first.beats}])
+  assert.equal(JSON.stringify(latest).includes('未来秘密'),false)
+ }
+ const [member]=h.ctx.literaryTeams.store.tasks('main')
+ assert.equal(member.status,'completed',member.error)
+ assert.equal(member.child,partial.child)
+ assert.deepEqual(member.artifact.alternatives.map(a=>a.id),[first.id,first.id+'-new'])
+ assert.deepEqual(member.artifact.alternatives[0],first)
+ assert.equal(member.choiceDraft,undefined)
+ const panel=h.ctx.literaryChat.read('main')
+ assert.equal(panel.board.tasks[0].status,'waiting')
+ assert.deepEqual(panel.board.beats,[])
+})
+
+test('candidate directory reuses a complete planning result without extra child requests',async t=>{
+ const h=await harness(t,'blank',40,'lg')
+ const call=(name,args)=>teamCall(h,name,args)
+ const prepare={chapters:[1],through_chapter:1,brief:'不揭密，安排她进城并试写。'}
+ const {roles}=await call('lg_team_catalog',{})
+ assert.deepEqual(roles.map(r=>r.id),['analysis','planning','writing'])
+ const {source_id,reusable}=await call('lg_team_prepare',prepare)
+ assert.equal(reusable,undefined)
+ const draft=(role,operation,inputs=[])=>call('lg_team_delegate',{source_id,role,operation,inputs,objective:'城门 '+operation})
+ const planner=await draft('planning','one')
+ const requests=h.requests.length
+ const prepared=await call('lg_team_prepare',prepare)
+ assert.equal(prepared.source_id,source_id)
+ assert.deepEqual(prepared.reusable.items.map(x=>x.id),[planner.id])
+ const page=await call('lg_team_catalog',{source_id,role:'planning',query:'脚印 城门'})
+ assert.equal(page.items[0].candidate,true)
+ assert.equal(page.items[0].summary,planning.summary)
+ assert.doesNotMatch(JSON.stringify(page),/alternatives|她发现新脚印|守卫是她父亲|chapter_card|sessionId/)
+ const id=page.items[0].id
+ assert.deepEqual((await call('lg_team_result',{task_id:id})).artifact,planning)
+ assert.equal(h.requests.length,requests)
+ const writer=await draft('writing','two',[id])
+ assert.deepEqual(h.ctx.literaryTeams.store.tasks('main').map(t=>t.role),['planning','writing'])
+ assert.deepEqual(h.results.find(r=>r.session===writer.child&&r.name==='lg_team_context').value.inputs.map(i=>i.id),[id])
+ assert.deepEqual((await call('lg_team_catalog',{source_id,query:'不存在'})).items,[])
+ const other=await call('lg_team_prepare',{...prepare,manuscript_only:true})
+ assert.notEqual(other.source_id,source_id)
+ assert.deepEqual((await call('lg_team_catalog',{source_id:other.source_id})).items,[])
+ await assert.rejects(call('lg_team_catalog',{source_id:other.source_id,before:id}),/同一来源/)
+ await assert.rejects(call('lg_team_catalog',{query:'脚印'}),/来源/)
+ await assert.rejects(call('lg_team_catalog',{source_id,query:'1 2 3 4 5 6 7'}),/6/)
+ const store=h.ctx.literaryTeams.store
+ const foreign=store.source('another',store.readSource('main',source_id))
+ await assert.rejects(call('lg_team_catalog',{source_id:foreign}),/不属于/)
+ h.db.exec("UPDATE document_versions SET content='门开了' WHERE id=1")
+ await assert.rejects(call('lg_team_catalog',{source_id}),/已变化/)
+})
+test('candidate directory pages omit failed, private and stale tasks, including indirect inputs',async t=>{
+ const h=await harness(t,'blank',40,'lg')
+ const store=h.ctx.literaryTeams.store
+ const {source_id}=await teamCall(h,'lg_team_prepare',{chapters:[1],through_chapter:1,brief:'核对后拟定方案'})
+ const catalog=args=>teamCall(h,'lg_team_catalog',{source_id,...args})
+ const draft=(role,operation,inputs=[])=>teamCall(h,'lg_team_delegate',{source_id,role,operation,inputs,objective:'核对原文'})
+ const w=await draft('writing','draft')
+ const a=await draft('analysis','review',[w.id])
+ const plan=await draft('planning','plan',[a.id])
+ assert.equal(plan.status,'completed')
+ const make=(operation,patch)=>{
+   const {task}=store.createTask('main',{source_id,role:'planning',operation,inputs:[],objective:operation})
+   return store.update(task.id,{status:'completed',artifact:planning,...patch})
+ }
+ const recent=Array.from({length:5},(_,i)=>make('candidate-'+i))
+ make('private',{outline_action:'review'})
+ make('card',{trial:{step:'write'}})
+ make('failed',{status:'failed'})
+ const first=await catalog({role:'planning'})
+ assert.deepEqual(first.items.map(t=>t.id),recent.slice(1).reverse().map(t=>t.id))
+ const last=await catalog({role:'planning',before:first.next})
+ assert.deepEqual(last.items.map(t=>t.id),[recent[0].id,plan.id])
+ assert.equal(last.next,undefined)
+ store.update(w.id,{artifact:{...writing,text:'试稿已被替换'}})
+ const rejected=await catalog({role:'analysis'})
+ assert.deepEqual(rejected.items,[])
+ assert.equal(rejected.unverified,1)
+ assert.doesNotMatch(JSON.stringify(rejected),/认知与世界状态|守卫仍在桥上/)
+ assert.deepEqual((await catalog({role:'planning',before:first.next})).items.map(t=>t.id),[recent[0].id])
+ const count=h.requests.length
+ await assert.rejects(draft('writing','stale',[plan.id]),/变化/)
+ assert.equal(h.requests.length,count,'stale inputs cannot start a paid request')
+})
+
+test('catalog checks the original author turn and omits a revision-bound card after a board edit',async t=>{
+ const h=await harness(t,'blank',35,'lg','limited',true)
+ await h.ctx.plugin(chatPlugin)
+ const book=h.ctx.literaryChat
+ const board={...book.read('main').board,mode:'planning',beats:[{id:'gate',title:'夜问城门',status:'current',chapters:[
+  {id:'third',number:3,note:'只出现水迹',status:'current',title:'探门'}]}]}
+ book.update('main',0,board,'author')
+ const brief='请按第3章的章卡试写正文。'
+ await ask(h,brief)
+ const prep={chapters:[1],through_chapter:1,brief}
+ const {source_id}=await teamCall(h,'lg_team_prepare',prep)
+ const draft=await teamCall(h,'lg_team_delegate',{source_id,role:'writing',objective:'试写',operation:'selected',inputs:[],chapter_card:{number:3,revision:1}})
+ const catalog=()=>teamCall(h,'lg_team_catalog',{source_id})
+ assert.deepEqual((await catalog()).items.map(v=>v.id),[draft.id])
+ book.update('main',1,{...board,goal:'更换目标'},'author')
+ assert.deepEqual((await catalog()).items,[])
+ await ask(h,'这次只讨论标题。')
+ await assert.rejects(catalog(),/作者请求已变化/)
+ const next=await teamCall(h,'lg_team_prepare',prep)
+ assert.notEqual(next.source_id,source_id)
+ assert.equal(next.reusable,undefined)
+})
+
+for(const useHandoff of [false,true])test('real dossier to planning · '+(useHandoff?'reuse':'read again'),async t=>{
+ const h=await harness(t,'auto-plan',28,'lg','limited',true,undefined,
+   {lookup:true,reference:true,response:planning,useHandoff})
+ await h.ctx.plugin(chatPlugin)
+ const reply=await ask(h,'先分析当前已审人物档案中的沈枝年龄，再规划下一章的情节。给一个方案。')
+ const [review,plan]=h.ctx.literaryTeams.store.tasks('main')
+ assert.equal(review?.status,'completed',reply)
+ assert.equal(plan?.status,'completed',reply)
+ const read=h.results.find(r=>r.name==='lg_team_context'&&r.session===plan.child).value
+ assert.deepEqual(read.story_lookup.reviewed_inputs,[review.id])
+ assert.ok(read.story_lookup.directory.people.flat().includes('年龄'))
+ assert.equal(read.inputs[0].artifact.reviewed[0].value,26)
+ assert.equal(plan.reviewed_citations,undefined)
+ assert.equal(h.results.filter(r=>r.name==='lg_story_lookup').length,useHandoff?1:2)
+ assert.equal(h.requests.filter(r=>r.sessionId===review.child).length,3)
+ assert.equal(h.requests.filter(r=>r.sessionId===plan.child).length,useHandoff?2:3)
+ assert.deepEqual(plan.artifact,planning)
+ assert.match(reply,/她发现新脚印/)
+})
+
+test('member state is host-owned even when the native entry receives additional properties',async t=>{
+ const h=await harness(t,'blank',20,'lg')
+ const {source_id}=await teamCall(h,'lg_team_prepare',{chapters:[1],through_chapter:1,brief:'分析开场。'})
+ const job={role:'analysis',source_id,objective:'核对人物',operation:'analysis',inputs:[]}
+ for(const patch of [{context_read:true},{report_progress:true},{story_access:'archive'},{preset:'lg-writing'}]){
+   await assert.rejects(teamCall(h,'lg_team_delegate',{...job,...patch}))
+ }
+ assert.equal(h.requests.length,0)
+ assert.equal(h.ctx.literaryTeams.store.tasks('main').length,0)
+})
+test('outdated review is not returned as a current judgement',async t=>{
+ const h=await harness(t,'blank',30,'lg','limited',false,'insufficient_evidence')
+ const {source_id}=await teamCall(h,'lg_team_prepare',{chapters:[1,2],through_chapter:2,brief:'核对读信者'})
+ const task=await teamCall(h,'lg_team_delegate',{source_id,role:'analysis',closed_check:true,objective:'核对',operation:'old',inputs:[]})
+ const result=()=>teamCall(h,'lg_team_result',{task_id:task.id})
+ assert.equal((await result()).review_outcome,'insufficient_evidence')
+ h.db.exec("UPDATE document_versions SET content='改写了第一场。' WHERE id=1")
+ const stale=await result()
+ assert.equal(stale.source_stale,true)
+ assert.equal(stale.artifact,undefined)
+ assert.equal(stale.review_outcome,undefined)
 })

@@ -9,7 +9,7 @@ import {planAnchors} from './planning-drift.js'
 import {batchRequest,editRequest} from './planning-batches.js'
 import {chapterNoteSchema} from './board.js'
 import {withPlanningResult} from './planning-request.js'
-import {assessPlanning} from './planning-outcome.js'
+import {assessPlanning,archiveLabel} from './planning-outcome.js'
 import {draftPacket,repairPacket} from './draft-page.js'
 import {repairNeeds} from './targeted-repair.js'
 
@@ -44,7 +44,7 @@ export function receivePlan(work){
   }
   const reuseSummary=work.resumedPlan?'沿用上次 Main 拆分，按已选方案继续拟卡':'沿用已选规划候选，按原文复核后拟卡'
   return {...work.outline?{outline:work.outline}:{},key:candidate.reused?'reuse:'+work.planning.messageId:'handoff:'+candidate.task_id,material,at:new Date().toISOString(),role:'coordinator',source:'execution',
-    status:'reported',summary:candidate.reused?reuseSummary:(candidate.rechecked?'已重验原规划成员交稿 ':candidate.repaired?'原规划成员修正后交回 ':'规划交回 ')+outcome.received+' / '+outcome.expected+' 个候选，引文定位 '+outcome.checked+' / '+outcome.checks+' 项',steps,outcome}
+    status:'reported',summary:candidate.reused?reuseSummary:(candidate.rechecked?'已重验原规划成员交稿 ':candidate.repaired?'原规划成员修正后交回 ':'规划交回 ')+outcome.received+' / '+outcome.expected+' 个候选，'+(outcome.archive?archiveLabel(outcome.archive):'引文定位 '+outcome.checked+' / '+outcome.checks+' 项'),steps,outcome}
 }
 
 // A pending author decision is an obligation, even if the planner returned
@@ -217,6 +217,7 @@ export function planningIntegration(options,messages,work,allowed){
       })
     }
   }
+  if(plan.basis?.archive_domain)instruction+=' 当前正文共 '+plan.basis.through_chapter+' 章，作者未指定其他锚点时，下一章为第 '+(plan.basis.through_chapter+1)+' 章。引用出处不决定下一章位置。章卡不显示内部检索编号。本轮只核对已审档案。archive_questions 按登记范围回答。只把有依据的事项写作档案所载，保留时点和限定。正文未核，未知处留空或作为待核条件。作者要一个方案时直接给候选，可自行提出可撤回的场景设想，勿将每个细节都列为待选任务。不得采纳。'
   const audit=work.batchMode&&work.pending?requestedAudit(work):null
   if(plan.basis?.checks?.length&&(work.pending||choiceBeforeCards(work))&&(!audit||audit.questions.length)){
     const field=work.pending?'verification':'decision'

@@ -1,3 +1,4 @@
+import {isNarrative,orderedPayoff} from './narrative-items.js'
 import {skillUses} from './item-changes.js'
 import {skillSnapshots,skillUseGroups} from './skill-use-history.js'
 import {chapterOrder,sourcePositions,summarySources} from './service.js'
@@ -33,7 +34,7 @@ export function mainQuotes(books,path,options){
   const people=section==='people'
   const kind=module==='core@2.ability'?'skill':module==='core@2.state'?'knowledge':module==='core@2.relation'?'bond':null
   const supported=people?kind&&typeof key==='string'&&key.length>0&&key.length<=120:
-    (section==='plot'||section==='world')&&module==='core@1.summary'&&key===undefined
+    (section==='plot'||section==='world')&&isNarrative(section,module)&&key===undefined
   const partial=Object.hasOwn(options??{},'scope')
   if(!supported||partial&&(kind!=='skill'||options.scope!=='verified-members')||typeof id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/u.test(id)||
     !Number.isSafeInteger(revision)||revision<1||!Number.isSafeInteger(offset)||offset<0||
@@ -53,13 +54,13 @@ export function mainQuotes(books,path,options){
       const e=item.evidence[n-1]
       return e&&check(e)&&order.has(e.document_id)
     }))
-    if(!partial&&!all.every(n=>valid.has(n)))stale()
+    if(!partial&&!all.every(n=>valid.has(n))||!orderedPayoff(item,n=>sourcePositions(order,[item.evidence[n-1]])?.[0]))stale()
     const meta=entry&&item.entryMeta?.find(m=>m.key===key)
     const uses=skillUses(entry,meta).filter(row=>row.sources.every(n=>valid.has(n)))
     const fields=partial?verifiedMembers(db,item,entry,meta?.fields??{},uses,valid):meta?.fields??{}
     const refs=partial?[...new Set(Object.values(fields).flat())]:all
     if(offset>=refs.length)stale()
-    const roles=people?undefined:summarySources(db,{},{id,section,revision},order,item.evidence)
+    const roles=people?undefined:summarySources(db,{},{id,section,revision},order,item.evidence,item)
     // Different quotes in one paragraph can have different roles. Locate
     // them separately even though the normal position summary merges them.
     const rows=refs.map(n=>{

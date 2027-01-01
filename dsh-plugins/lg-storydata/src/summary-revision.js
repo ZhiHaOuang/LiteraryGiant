@@ -1,5 +1,6 @@
+import {orderedPayoff,domainFor} from './narrative-items.js'
 import {fingerprint} from './contracts.js'
-import {chapterOrder,summarySources} from './service.js'
+import {chapterOrder,summarySources,sourcePositions} from './service.js'
 import {initialized,sourceCheck} from './storage.js'
 
 // The author can compare a displayed summary with its immediate predecessor.
@@ -14,13 +15,13 @@ function delta(before,after){
 }
 
 export function summaryChange(books,path,options){
-  const {id,section,revision}=options??{}
+  const {id,section,revision,module='core@1.summary'}=options??{}
   if(!['plot','world'].includes(section)||typeof id!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/u.test(id)||
-    !Number.isSafeInteger(revision)||revision<2||Object.keys(options).some(k=>!['id','section','revision'].includes(k)))
+    !Number.isSafeInteger(revision)||revision<2||Object.keys(options).some(k=>!['id','section','revision','module'].includes(k))||
+    Object.hasOwn(options,'module')&&!domainFor(section,module))
     throw Error('摘要版本参数无效')
   return books.readState(path,db=>{
     if(!initialized(db))unavailable()
-    const module='core@1.summary'
     const rows=db.prepare(`SELECT r.revision,r.item FROM lg_outline_heads h
       JOIN lg_outline_revisions r ON h.id=r.id AND h.module=r.module AND r.revision IN (h.revision,h.revision-1)
       JOIN lg_outline_changes c ON r.token=c.token AND c.status='committed' AND c.actor<>c.reviewer
@@ -34,7 +35,8 @@ export function summaryChange(books,path,options){
       return item
     })
     const check=sourceCheck(db,{manuscript:true}),order=chapterOrder(db)
-    const valid=item=>item.evidence.every(e=>check(e)&&order.has(e.document_id))
+    const valid=item=>item.evidence.every(e=>check(e)&&order.has(e.document_id))&&
+      orderedPayoff(item,n=>sourcePositions(order,[item.evidence[n-1]])?.[0])
     if(!valid(now)||old.title!==now.title)unavailable()
     // A historical source can have been edited, withdrawn or superseded
     // by a chapter. In that case show neither the old text nor its numbers.
@@ -42,9 +44,9 @@ export function summaryChange(books,path,options){
     const sources={}
     const describe=(item,number)=>{
       const row={id,section,revision:number}
-      summarySources(db,sources,row,order,item.evidence)
+      summarySources(db,sources,row,order,item.evidence,item)
       const {sourceVoice,plotCheck,sourcePositions}=row
-      return {text:item.text,basis:item.basis,sourcePositions,...sourceVoice&&{sourceVoice},...plotCheck&&{plotCheck}}
+      return {text:item.text,basis:item.basis,sourcePositions,...row.fact&&{fact:row.fact},...sourceVoice&&{sourceVoice},...plotCheck&&{plotCheck}}
     }
     return {version,revision,current:describe(now,revision),previous:describe(old,revision-1),
       evidence:delta(old.evidence,now.evidence),links:delta(old.links,now.links)}

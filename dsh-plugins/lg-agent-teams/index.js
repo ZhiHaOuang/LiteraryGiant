@@ -1,11 +1,13 @@
-import {presetIds,presetCatalog,presetPrompt,closedCheckPrompt,presetHash,mainPresetTools} from './presets/roles.js'
+import {presetIds,presetCatalog,presetPrompt,analysisPrompt,presetHash,mainPresetTools} from './presets/roles.js'
 import {createTelemetry} from './src/telemetry.js'
+import {checkReportUse} from './src/report-use.js'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
+import {usePlanningLow,requestedProgress} from './src/member-policy.js'
 import {resumePlanner,recheckCorrection} from './src/plan-repair.js'
 import z from '@deepseek-ai/schemastery'
 import {roles,roleOf,rolePrompt,promptHash,coordinator} from './src/roles.js'
-import {hash,artifactSchemas,objectSchema,validateArtifact,hanCount,planningMetrics,planningFeedback,planningParameters,resolvePlanningEvidence,planningLimits,evidenceDraft,correctionNote,patchEvidence,missingChoice,choiceNote,patchChoice,retainEvidence,restoreEvidence} from './src/contracts.js'
+import {hash,archiveAnalysisParameters,artifactSchemas,objectSchema,validateArtifact,hanCount,planningMetrics,planningFeedback,planningParameters,resolvePlanningEvidence,planningLimits,evidenceDraft,correctionNote,patchEvidence,missingChoice,choiceNote,patchChoice,retainEvidence,restoreEvidence} from './src/contracts.js'
 import {bookForAgent,prepareSource,numberedChapters,planningView,planningBasis,planningSource,verifySource,reviewObjective,writingCard} from './src/context.js'
 import {analysisBinding} from './src/manuscript.js'
 import {itemSync,taskTools,proposalSchema,reviewSchema,priorKey,priorSummary,proposeSummary,reviewTarget,repairTarget,lateObservations,outlineProtocols,reviewInput,itemParameters,memberDiff,memberPrior} from './src/outline.js'
@@ -21,11 +23,11 @@ import {clarificationDelivery,matchesDelivery,registrationDelivery} from './src/
 import {selectionSchema,locateBelief,locateSkill,lookupReceipt,checkSelection,checkManualBelief} from './src/outline-lookup.js'
 import {syncSelection} from './src/outline-series.js'
 import {findSchema,findSummary,checkManualSummary,checkSummarySource} from './src/summary-lookup.js'
-import {summaryForms} from './src/summary-member.js'
-import {lookupGuide,lookupSchema,readStory,storyGrant,verifyReads} from './src/story-lookup.js'
+import {summaryForms,summaryTools} from './src/summary-member.js'
+import {canCiteReviewed,compactReviewedInputs,lookupGuide,lookupSchema,readStory,storyGrant,verifyReads} from './src/story-lookup.js'
 import {summaryStep,submitSummary,assessSummary,manualSummaryDecision,summaryReceipt,syncSummary} from './src/summary-sync.js'
 import {chapterReviewRequest,delegationAllowed,reviewChapter,reviewNotice,runRoutedMember} from './src/chapter-review.js'
-import {requestedChapters,continuationTarget,planningMaterials} from './src/chapter-selection.js'
+import {requestedChapters,continuationTarget,planningMaterials,currentArchive} from './src/chapter-selection.js'
 import {checkBindings} from './src/planning-evidence.js'
 import {needsRefinement,refinementRequest,receiveRefinement,parseRefinement,refinementLines,planningBranch,carryEvidence,correctionFor,correctedText} from './src/planning-refinement.js'
 import {prepareContinuation,planningHistory} from './src/planning-context.js'
@@ -36,7 +38,8 @@ import {createCharacterStudies,studyPurpose} from './src/character-study.js'
 
 export const name='lg-agent-teams'
 export const inject=['literaryBooks','agents','subagents','tools','systemPrompt','llm']
-export const Config=z.object({stateDirectory:z.string().default(''),budgetMode:z.union([z.const('auto'),z.const('limited'),z.const('usage')]).default('auto'),budgetId:z.string().default('literary-teams-v1'),requestLimit:z.number().step(1).min(1).max(100).default(100),provider:z.string().default(''),model:z.string().default(''),methods:z.boolean().default(true),activation:z.union([z.const('preset'),z.const('registered-book')]).default('preset')})
+export const Config=z.object({stateDirectory:z.string().default(''),budgetMode:z.union([z.const('auto'),z.const('limited'),z.const('usage')]).default('auto'),budgetId:z.string().default('literary-teams-v1'),requestLimit:z.number().step(1).min(1).max(100).default(100),provider:z.string().default(''),model:z.string().default(''),methods:z.boolean().default(true),
+  planningEffort:z.union([z.const('off'),z.const('low')]).default('low'),activation:z.union([z.const('preset'),z.const('registered-book')]).default('preset')})
 const s={type:'string'},integer={type:'integer'},strings={type:'array',items:s}
 class PlanningCorrection extends Error {}
 const repeatedOutlineError='连续两次未修正同一处登记错误，请核实依据和登记范围'
@@ -50,10 +53,10 @@ function submissionKey(name,message,args){
   return hash([name,message,form])
 }
 const mainTools=['lg_team_catalog','lg_team_prepare','lg_team_delegate','lg_team_result','lg_team_cancel','lg_team_outline_commit','lg_chat_read','lg_chat_update','lg_chat_progress']
-function summary(task){
+function summary(task,stale=false){
   const {id,role,child,status,source_id,error}=task
   const result={id,role,child,status,source_id,error}
-  if(task.closed_check && status==='completed'){
+  if(!stale&&task.closed_check&&status==='completed'){
     const {findings,unknowns}=task.artifact
     result.review_outcome=findings.length?'issues_found':unknowns.length?'insufficient_evidence':'no_findings'
   }
@@ -86,18 +89,29 @@ export function apply(ctx,config){
   function checkCard(task){
     if(task.chapter_card&&ctx.get('literaryChat')?.read(task.owner).revision!==task.chapter_card.revision)throw Error('试写所用章卡版本已变化，请重新核对')
   }
-  const checkReads=task=>verifyReads(store,ctx.get('literaryStoryData'),task)
-  function upstream(task){
+  function checkInput(task,input){
+    checkCard(input)
+    if(input.role==='writing'&&task.draft_hashes&&hash(input.artifact.text)!==task.draft_hashes[input.id])
+      throw Error('写作候选版本已变化，请重新准备任务')
+  }
+  const checkReads=(task,references)=>verifyReads(store,ctx.get('literaryStoryData'),task,undefined,references,checkInput)
+  function upstream(task,references,reports){
     checkCard(task)
-    if(!task.outline_action&&!task.trial)checkReads(task)
+    if(!task.outline_action&&!task.trial){
+      const own=checkReads(task,references)
+      if(reports&&own)reports.push(...own)
+    }
     return task.inputs.map(id=>{
       const t=store.task(id)
       if(t.owner!==task.owner||t.source_id!==task.source_id||t.status!=='completed')throw Error('上游任务未完成或来源范围不同')
-      checkCard(t)
-      if(t.role==='writing'&&task.draft_hashes&&hash(t.artifact.text)!==task.draft_hashes[id])throw Error('写作候选版本已变化，请重新准备任务')
-      return {id,role:t.role,candidate:true,artifact:t.artifact}
+      if(task.outline_action||task.trial)checkInput(task,t)
+      return {id,role:t.role,candidate:true,artifact:t.artifact,...t.closed_check&&{review_outcome:summary(t).review_outcome}}
     })
   }
+  // A resumed child may have lost its original receipt to compaction.
+  // Keep the original submit available and permit at most one recovery read.
+  const recoveryReads=new Set()
+  const availableTools=task=>recoveryReads.has(task?.id)?[...taskTools(task),'lg_team_context']:taskTools(task)
   const planningTurns=new WeakSet(),refinements=new WeakMap(),outlineStops=new WeakSet()
   const registrations=new WeakMap()
   const pendingReviews=new WeakMap(),memberRoutes=new WeakMap(),standardReviews=new WeakSet()
@@ -136,8 +150,39 @@ export function apply(ctx,config){
       },
     })
   }
-  register('lg_team_catalog','查看当前三种文学职责、用途和输出；不启动模型。',objectSchema({}),(_args,exec)=>({roles:roles.map(({id,name,description,output,version})=>({id,name,description,output,version,...isNew(exec.agent)?{version:'preset-v1',preset:presetIds[id],executor:'native'}:{}}))}))
-  register('lg_team_outline_find','按作者原话用 name+subject 定位人物认知，name+skill 定位人物具体能力，或用 section+name 定位情节、环境档案。无需作者提供章节或内部 ID。只返回当前书的定位凭据，不写档案。',findSchema,(args,exec)=>{
+  const catalogSchema=objectSchema({})
+  Object.assign(catalogSchema.properties,{
+    source_id:{...s,description:'LG 主会话可填本轮 lg_team_prepare 的来源 ID，查看仍有效的普通候选目录。'},
+    role:{...s,enum:roles.map(r=>r.id)},
+    query:{...s,description:'任务目标和摘要中同时出现的 1–6 个词，空格分隔。',maxLength:80},
+    before:{...s,description:'翻页时沿用相同条件和上页 next。'}
+  })
+  function reusable(agent,sourceId,filters,size){
+    const {tasks,next}=store.candidatePage(agent.id,sourceId,filters,size)
+    const items=[]
+    let unverified=0
+    const excerpt=value=>Array.from(value).slice(0,96).join('')
+    for(const task of tasks){
+      // The caller has checked the frozen source once. Validate each
+      // remaining dependency, including a withdrawn lookup or replaced card.
+      try{upstream(task)}catch{unverified++;continue}
+      items.push({id:task.id,role:task.role,candidate:true,objective:excerpt(task.objective),
+        summary:excerpt(task.artifact.summary),...task.closed_check&&{review_outcome:summary(task).review_outcome}})
+    }
+    return {items,...next&&{next},...unverified&&{unverified,notice:'有候选的来源已变或暂时无法核对，不可复用。'}}
+  }
+  register('lg_team_catalog','空参数查成员职责。LG 可指定本轮同一来源查候选，摘要只用于定位；核实全文用 lg_team_result，复用时填 inputs。',catalogSchema,(args,exec)=>{
+    if(!Object.keys(args).length)return {roles:roles.map(({id,name,description,output,version})=>({id,name,description,output,version,...isNew(exec.agent)?{version:'preset-v1',preset:presetIds[id],executor:'native'}:{}}))}
+    if(!args.source_id)throw Error('检索候选需要本轮来源 ID')
+    const agent=root(exec)
+    const source=store.readSource(agent.id,args.source_id)
+    if(!isNew(agent)||source.schema!=='lg.team-source.v1'||source.outline_target||source.summary_target||
+        source.path!==bookForAgent(books,agent).path)throw Error('仅可查询本轮普通选章来源')
+    if(source.author_request||authorRequest(agent,true).binding)checkRequest(agent,source.author_request)
+    checkSource(source)
+    return {source_id:args.source_id,...reusable(agent,args.source_id,args)}
+  })
+  register('lg_team_outline_find','按作者原话用 name+subject 定位人物认知，name+skill 定位人物具体能力，或用 section+name 定位情节（进度、因果、未决事项、伏笔）或环境（规则归属、条件、例外、失效）。按章梳理一件事、更新档案也先用此工具。若返回 choices，阅读原文预览后选相关事项，按顺序逐一核对。定位本身不写档案。',findSchema,(args,exec)=>{
     const agent=root(exec)
     if(!isNew(agent))throw Error('请使用 LG 主会话')
     if(args.section&&args.section!=='people'){
@@ -145,7 +190,7 @@ export function apply(ctx,config){
       return findSummary(books,path,agent,args,store,(binding,scene)=>{
         const ticket=clarificationDelivery(path,binding,scene,exec.callId)
         if(ticket&&!exec.parent)registrations.set(agent,ticket)
-      })
+      },outline)
     }
     const locate=args.skill!==undefined||args.subject===undefined?locateSkill:locateBelief
     return lookupReceipt(store,agent,locate(books,bookForAgent(books,agent).path,agent,args,outline))
@@ -165,7 +210,8 @@ export function apply(ctx,config){
       args.outline_target.title===request.addition.title)Object.assign(binding,{name_only:true,allowed:true})
     if(binding)checkReadingLimit(request.brief,args.through_chapter,args.chapters.map(number=>({number})))
     const source=prepareSource(books,book.path,args,binding),id=store.source(agent.id,source)
-    return {source_id:id,book:book.name,...source.manuscript_only&&{manuscript_only:true,notice:source.notice},
+    const matches=isNew(agent)&&!routed(exec)&&!source.outline_target&&!source.summary_target&&reusable(agent,id,{},2)
+    return {source_id:id,book:book.name,...matches&&(matches.items.length||matches.unverified)&&{reusable:matches},...source.manuscript_only&&{manuscript_only:true,notice:source.notice},
       chapters:source.chapters.map(({number,title,version_id})=>({number,title,version_id})),records:source.records.length,brief:source.brief,constraints:source.constraints,fingerprint:source.fingerprint}
   })
   register('lg_team_source','仅读取 lg_team_prepare 已手工选定的完整正文和资料。lg_team_outline_find 的定位凭据请交给 lg_team_outline_sync。不得指定任意路径或扩大章节范围。',objectSchema({source_id:s}),(args,exec)=>{
@@ -187,6 +233,10 @@ export function apply(ctx,config){
   delegateSchema.properties.option_count={type:'integer',description:'规划方案数量 1—3，默认 1；只有作者要求多方案时提高。'}
   register('lg_team_delegate','按需委派分析、规划或创作。inputs 为本会话同来源已完成任务 ID。operation 是本次任务唯一标识；重放返回原任务，不重试失败。派发后自动等待成员回报。作品内 Standard 可委派分析或规划。Main 已收到本轮规划成员交付时直接使用，不重复派发。',delegateSchema,async({closed_check=false,...args},exec)=>{
     const agent=root(exec);roleOf(args.role)
+    // The native executor may pass undeclared keys. The task must never
+    // start with model-supplied session state, read receipts or permissions.
+    if(Object.keys(args).some(key=>!Object.hasOwn(delegateSchema.properties,key)))
+      throw Error('只接受已声明的派单参数，成员状态与工具范围由宿主决定')
     if(!delegationAllowed(agent.session))throw Error('作者要求本次会话由 Main 独立处理')
     const standard=!managed(agent)
     const route=routed(exec)&&memberRoutes.get(agent)
@@ -194,10 +244,11 @@ export function apply(ctx,config){
     if(standard&&!trial&&(!['analysis','planning'].includes(args.role)||args.outline_action))throw Error('Standard 仅可委派分析和规划，创作和档案更新请使用 LG 主 Agent')
     const source=store.readSource(agent.id,args.source_id)
     if(source.schema==='lg.character-study.v1')throw Error('人物视角来源不能交给普通成员')
-    if(source.author_request||!routed(exec)&&authorRequest(agent,true).binding)checkRequest(agent,source.author_request)
+    const request=routed(exec)?undefined:authorRequest(agent,true)
+    if(source.author_request||request?.binding)checkRequest(agent,source.author_request)
     if(source.schema===selectionSchema||source.author_request?.selection_id&&!routed(exec)||
       source.summary_target&&(route?.kind!=='summary'||!args.outline_action))throw Error('定位结果仅供当前同步任务使用')
-    if(!!trial!==!!source.trial||Object.hasOwn(args,'trial'))throw Error('试稿只能从本轮作者明确指定的章卡任务派发')
+    if(!!trial!==!!source.trial)throw Error('试稿只能从本轮作者明确指定的章卡任务派发')
     if(trial)args.trial=trial
     if(source.outline_target&&!args.outline_action)throw Error('定向人物来源只能用于 Main 提议和独立审查')
     if(source.plan&&(!routed(exec)||memberRoutes.get(agent).role!==args.role))throw Error('会话规划来源只供本轮指定的成员使用')
@@ -217,7 +268,9 @@ export function apply(ctx,config){
       const requested={...args,owner:agent.id,...syncFlag}
       if(review)reviewTarget(outline(),store,source,requested)
       if(source.summary_target)outlineOptions={summary_sync:true,summary_read_only:route.readOnly,outline_round:0,
-        ...!review&&route.feedback&&{correction:route.feedback}}
+        ...review&&route.summaryRetry&&{token_recovery:true,recovered_review:route.summaryRetry},
+        ...!review&&route.feedback&&{correction:route.feedback},
+        ...!review&&route.rejectedReview&&{revises_review:route.rejectedReview}}
       if(source.outline_target){
         const repair=!review&&args.inputs.length?repairTarget(outline(),store,source,requested):null
         outlineOptions={outline_blind:review,outline_round:review?store.task(args.inputs[0]).outline_round??0:repair?.round??0}
@@ -244,32 +297,62 @@ export function apply(ctx,config){
       args.chapter_card=writingCard(agent,ctx.get('literaryChat'),args.chapter_card)
     }
     const objective=outlineOptions?.outline_blind?blindObjective:closed_check&&!trial?reviewObjective(source.brief,args.focus):args.objective
-    const prompt_hash=preset||closed_check?presetHash(args.role,closed_check):promptHash(args.role,config.methods!==false)
-    if('story_access' in args||'story_reads' in args)throw Error('检索范围只由宿主指定')
+    const prompt_hash=preset||closed_check?presetHash(args.role,closed_check,{...args,objective}):promptHash(args.role,config.methods!==false)
+    const progress=preset&&!args.outline_action&&requestedProgress(request?.text)
     const access=storyGrant({...args,closed_check,objective,option_count},source,!!route,ctx.get('literaryStoryData'))
-    const {task,created}=store.createTask(agent.id,{...args,...access&&{story_access:access},...outlineOptions,...closed_check?{closed_check}:{},objective,option_count,...preset?{preset}: {},method:preset?false:config.methods!==false,prompt_hash})
+    if(source.archive_domain&&access!=='archive')throw Error('当前档案不属于本轮可读范围，请核对作品和授权')
+    const cite=route&&preset&&canCiteReviewed({...args,closed_check,story_access:access},source)
+    const {task,created}=store.createTask(agent.id,{...args,...access&&{story_access:access},...cite&&{reviewed_citations:true},...outlineOptions,...progress&&{report_progress:true},...closed_check?{closed_check}:{},objective,option_count,...preset?{preset}: {},method:preset?false:config.methods!==false,prompt_hash})
     if(!created)return summary(task)
     try{
+      let effort='off'
+      if(usePlanningLow(task,source,config.planningEffort)){
+        const current=agent.model.current()
+        const provider=config.provider||current?.provider,model=config.model||current?.model
+        if(provider&&model){
+          const info=await ctx.llm.resolveModelInfo(provider,model,exec.signal)
+          exec.signal.throwIfAborted()
+          // Cancellation, edits and model changes can land during the asynchronous lookup.
+          const pending=store.task(task.id)
+          if(pending.status!=='starting')return summary(pending)
+          const now=agent.model.current()
+          if((config.provider||now?.provider)!==provider||(config.model||now?.model)!==model)
+            throw Error('成员启动前模型已变化，请重新派发')
+          if(source.path!==bookForAgent(books,agent)?.path)throw Error('来源与当前作品不同，请在原作品会话继续')
+          if(source.author_request||request?.binding)checkRequest(agent,source.author_request)
+          checkSource(source)
+          if(info?.reasoning?.efforts?.some(e=>e.id==='low'))effort='low'
+        }
+      }
+      if(!task.outline_action&&!task.trial&&(task.inputs.length||source.plan?.previous))upstream(task)
       const activation=await ctx.subagents.startActivation({provider:'spawn',parent:agent,childId:task.child,label:'文学'+roleOf(task.role).name,name:task.role+'-'+task.id.slice(-8),maxDepth:1,
         delivery:routed(exec)?'caller':'parent',signal:exec.signal,...task.preset?{agentPreset:task.preset}:{},
         agentOptions:{...(config.provider?{provider:config.provider}:{}),...(config.model?{model:config.model}:{}),
-          ...itemSync(task)||task.summary_sync?{}:{reasoningEffort:'off',maxTokens:6000}},
+          ...itemSync(task)||task.summary_sync?{}:{reasoningEffort:effort,maxTokens:6000}},
         prompt:[{type:'text',text:`任务 ${task.id}\n职责：${roleOf(task.role).name}\n目标：${task.objective}\n${task.role==='planning'?'本任务方案数量：'+task.option_count+'，不要自行增加。\n':''}先调用 lg_team_context 读取已固定的作者要求、正文和上游制品。${access?'需要核对故事资料时用 lg_story_lookup。':''}然后用 ${task.outline_action?'lg_outline_'+task.outline_action:'lg_'+task.role+'_submit'} 提交。你不能改变阅读范围。`}],
       })
       active.set(task.id,activation)
-      if(store.task(task.id).status==='starting')store.update(task.id,{status:'running'})
+      const state=store.task(task.id).status
+      if(state==='starting')store.update(task.id,{status:'running'})
       void activation.result.then(result=>{
         const latest=store.task(task.id)
         if(latest.status==='completed'&&result.stopReason==='completed')return
         if(!['cancelled','interrupted'].includes(latest.status))store.update(task.id,{status:result.stopReason==='aborted'?'cancelled':'failed',stop_reason:result.stopReason,error:latest.error??(result.stopReason==='completed'?'成员结束但未提交有效候选':'成员执行结束：'+result.stopReason)})
-      },error=>{if(store.task(task.id).status!=='cancelled')store.update(task.id,{status:'failed',error:String(error.message).slice(0,500)})}).finally(()=>active.delete(task.id))
+      },error=>{if(!['cancelled','interrupted'].includes(store.task(task.id).status))store.update(task.id,{status:'failed',error:String(error.message).slice(0,500)})}).finally(()=>active.delete(task.id))
+      if(['cancelled','interrupted'].includes(state))await activation.dispose()
       return summary(store.task(task.id))
-    }catch(error){store.update(task.id,{status:'failed',error:String(error.message).slice(0,500)});throw error}
+    }catch(error){
+      const latest=store.task(task.id)
+      if(['cancelled','interrupted'].includes(latest.status))return summary(latest)
+      store.update(task.id,exec.signal.aborted?{status:'cancelled',error:'启动已取消'}:
+        {status:'failed',stop_reason:'launch_failed',error:String(error.message).slice(0,500)})
+      throw error
+    }
   })
   register('lg_team_result','读取本会话任务的完整候选和来源；进行中则结束本轮等待，不能用于忙轮询。',objectSchema({task_id:s}),(args,exec)=>{
     const agent=root(exec),task=own(agent,args.task_id),source=store.readSource(agent.id,task.source_id)
     let stale=false;try{checkSource(source);upstream(task)}catch{stale=true}
-    return {...summary(task),objective:task.objective,inputs:task.inputs,...!stale&&{artifact:task.artifact,...task.sections&&{sections:task.sections}},metrics:task.metrics??null,request_snapshot:store.requestSnapshot(agent.id),candidate:true,source_stale:stale,source:{fingerprint:source.fingerprint,chapters:source.chapters.map(({number,document_id,version_id})=>({number,document_id,version_id}))}}
+    return {...summary(task,stale),objective:task.objective,inputs:task.inputs,...!stale&&{artifact:task.artifact,...task.sections&&{sections:task.sections}},metrics:task.metrics??null,request_snapshot:store.requestSnapshot(agent.id),candidate:true,source_stale:stale,source:{fingerprint:source.fingerprint,chapters:source.chapters.map(({number,document_id,version_id})=>({number,document_id,version_id}))}}
   })
   register('lg_team_cancel','取消本会话指定成员当前任务；保留历史和已生成候选。',objectSchema({task_id:s}),async(args,exec)=>{
     const agent=root(exec),task=own(agent,args.task_id)
@@ -285,17 +368,19 @@ export function apply(ctx,config){
     const task=member(exec),source=store.readSource(task.owner,task.source_id)
     checkSource(source)
     checkReads(task)
-    return readStory(store,ctx.get('literaryStoryData'),task,source,input)
+    const result=readStory(store,ctx.get('literaryStoryData'),task,source,input)
+    if(!result.remaining)refreshTools(exec.agent)
+    return result
   })
   function memberContext(_args,exec){
     const task=member(exec),source=store.readSource(task.owner,task.source_id);checkSource(source)
     const scoped=source.outline_target&&task.outline_action
-    const inputs=scoped?[]:trialInputs(task,upstream(task))
+    const supplied=scoped?[]:trialInputs(task,upstream(task))
+    const inputs=source.archive_domain&&task.role==='planning'?compactReviewedInputs(supplied):supplied
     const draft_hashes=Object.fromEntries(inputs.filter(t=>t.role==='writing').map(t=>[t.id,hash(t.artifact.text)]))
     const diff = task.outline_action==='review'&&!task.outline_blind ? memberDiff(reviewTarget(outline(),store,source,task)) : undefined
     const independent=task.outline_blind?auditReceipt(auditSnapshot(task,source),source,task.audit_scan):undefined
     const repair=scoped&&!task.outline_blind&&task.inputs.length?repairTarget(outline(),store,source,task):undefined
-    store.update(task.id,{context_read:true,draft_hashes})
     const {path:_path,contextReceipt:_receipt,...publicSource}=planningView(source)
     if(source.trial){
       const {chapter,plot,goal}=source.trial
@@ -314,8 +399,27 @@ export function apply(ctx,config){
       checks:checkBindings(source),
       ...contract.cards?.total>8?{outline:'按起止章分成少数阶段，每阶段只写推动力和转折。Main 会分批展开章卡，不在一次提交中写全卷章卡。'}:{},
       note:'选段只填 check、chapter、paragraph，系统从本次正文取回原文，超过 500 字的段落另交连续短引。各题最多 '+planningLimits.perCheck+' 处引文，约束最多 '+planningLimits.constraints+' 项，待核最多 '+planningLimits.open_questions+' 项。按 submission.checks 的 check 和 question 一一对应，sourceChapters 是指定原文，列出的每章各选直接依据，足够即止，不能凭无关段落判断人物在场或不在。missingProse 缺正文，notProvided 未读，缺证逐题标明，不能拿无关原文凑数。仅 anyWithinRange 为 true 时可在该区间选一处。draftChapters 是未来目标。只有 prose 所列章可用于 evidence。records、priorPlan 和 previous 仅为参考。证据不足保留原题号写入 open_questions。将不同阶段写成 beats，不增加方案。'}:null
+    if(submission&&source.archive_domain){
+      submission.checks=contract.checks.map((question,i)=>({check:i+1,question}))
+      submission.note='按已审档案核对，只交 '+submission.optionCount+' 个方案，每个方案有 tradeoffs。evidence 留空。open_questions 最多 '+planningLimits.open_questions+' 项。每项一句，用「」引用内容，检查 JSON 括号配对。'
+      if(source.next_chapter){
+        submission.next_chapter=source.next_chapter
+        submission.note+=' 本次规划第 '+source.next_chapter+' 章。档案章号只定位原事，不据它推算下一章，不从旧档推断人物现状。'
+      }
+      if(inputs.some(t=>t.role==='analysis'&&t.artifact.reviewed?.length))
+        submission.note+=' 先用 inputs 中核实的 reviewed。满足要求可直接提交，仅补查未覆盖的新事项。'
+      if(inputs.some(t=>t.role==='analysis'&&t.artifact.reviewed?.some(i=>i.change?.timing)))
+        submission.note+=' 复述只依 timing。发言场景放在“说”之前，不写成当时听说或当时发生。获悉时间不代表事发日期。听者未注明就不补写，不把当事人当听者。未知保持未知，不编成直接引语。'
+    }
     const receipt={task_id:task.id,objective:task.objective,...submission?{submission}:{},...task.focus?{focus:task.focus}:{},...task.chapter_card?{chapter_card:task.chapter_card}:{},...task.outline_action?outlineProtocols(outline(),source):{},...diff?{outline_diff:diff}:{},source:{...publicSource,chapters:numberedChapters(source)},inputs}
-    if(task.story_access)receipt.story_lookup=lookupGuide(task)
+    if(task.story_access)receipt.story_lookup=lookupGuide(task,source,ctx.get('literaryStoryData'),inputs)
+    if(submission&&recoveryReads.has(task.id)&&task.choiceDraft){
+      // A cold repair needs to distinguish an existing candidate, not to re-submit it.
+      const excerpt=value=>value.length<=160?value:Array.from(value).slice(0,159).join('')+'…'
+      submission.retained_candidates=task.choiceDraft.alternatives.map(({id,premise,beats})=>({
+        id,premise:excerpt(premise),beats:beats.map(excerpt)
+      }))
+    }
     if(independent)Object.assign(receipt,independent)
     if(scoped&&beliefForm(source.outline_target)){
       receipt.belief_scope=beliefInstruction(source.outline_target)
@@ -334,6 +438,8 @@ export function apply(ctx,config){
       }
       refinements.set(exec.agent,{receipt,repair})
     }
+    store.update(task.id,{context_read:true,draft_hashes})
+    if(recoveryReads.delete(task.id)||(task.preset&&!task.outline_action&&!task.context_read))refreshTools(exec.agent)
     return receipt
   }
   function outlineTask(exec,mode) {
@@ -512,7 +618,7 @@ export function apply(ctx,config){
     if(target.status!=='committed') checkSource(source)
     return outline().commit(source.path,target.token,{requireUniqueRelations:true})
   })
-  register('lg_team_outline_sync','用 lg_team_outline_find 的 source_id 核对人物认知、能力、情节或环境。只梳理用 false，明确要求更新档案才用 true，按原文提议、独立审查、提交并回读。partial 代表仍有缺口。也接受已选章的定向认知来源。',syncSchema,async(args,exec)=>{
+  register('lg_team_outline_sync','用 lg_team_outline_find 的 source_id 核对人物认知、能力、情节或环境。每个 source_id 核实一个独立事项。多项按顺序逐项核实，不并发。只梳理用 false，明确要求更新档案才用 true，按原文提议、独立审查、提交并回读。partial 代表仍有缺口。也接受已选章的定向认知来源。',syncSchema,async(args,exec)=>{
     const agent=root(exec)
     if(typeof args.source_id!=='string'||!args.source_id.trim())throw Error('请先定位唯一有效的资料，再使用本次定位凭据核实')
     let source=store.readSource(agent.id,args.source_id)
@@ -545,6 +651,7 @@ export function apply(ctx,config){
   function submitCandidate(role,args,exec,sections){
     const task=member(exec);if(task.outline_action||task.role!==role.id||!task.context_read)throw Error('必须由正确职责成员先读取上下文')
     const source=store.readSource(task.owner,task.source_id);checkSource(source)
+    if(recoveryReads.delete(task.id))refreshTools(exec.agent)
     if(!sections&&needsRefinement(task,source))throw Error('长规划应单独交回情节分段')
     if(role.id!=='planning'||!source.plan?.contract||sections)return recordCandidate(task,role,args,source,sections)
     if(!task.choiceDraft&&!task.evidenceDraft)args=restoreEvidence(task,source,args)
@@ -560,21 +667,25 @@ export function apply(ctx,config){
     try{return recordCandidate(task,role,args,source,sections)}
     catch(error){
       if(!(error instanceof PlanningCorrection))throw error
-      releases.get(exec.agent)?.()
-      releases.delete(exec.agent)
-      attach(exec.agent)
+      refreshTools(exec.agent)
       throw error
     }
   }
   function recordCandidate(task,role,args,source,sections,rechecked){
-    const drafts=new Map()
-    for(const input of upstream(task)){
+    const drafts=new Map(),references=new Map(),reports=[]
+    const inputs=upstream(task,references,reports)
+    if(source.archive_domain&&!inputs.some(t=>t.role==='analysis'&&t.artifact.reviewed?.length)){
+      if(!task.story_reads?.length)throw Error('作者要求核对当前档案，请先用 lg_story_lookup 查询具体事项')
+      if(role.id==='planning'&&!task.story_reads.some(r=>r.items)&&!args.open_questions?.length)
+        throw Error('所查当前档案没有命中，请在 open_questions 说明尚未核实的事项')
+    }
+    for(const input of inputs){
       if(input.role!=='writing')continue
       const sha256=task.draft_hashes[input.id]
       drafts.set(input.id,{sha256,paragraphs:input.artifact.text.split(/\r\n|[\r\n\u2028\u2029]/u).map(s=>s.trim()).filter(Boolean)})
     }
     let artifact
-    try{artifact=validateArtifact(role.id,args,source,task.option_count,task.closed_check,drafts)}
+    try{artifact=validateArtifact(role.id,args,source,task.option_count,task.closed_check,drafts,references)}
     catch(error){
       if(role.id!=='planning'||!source.plan?.contract)throw error
       if(task.choiceDraft)throw new PlanningCorrection(error.message+choiceNote(task.choiceDraft,task.option_count))
@@ -590,6 +701,7 @@ export function apply(ctx,config){
       store.update(task.id,{savedEvidence,correction:correction.slice(0,350)})
       throw Error(correction)
     }
+    if(source.archive_domain&&['analysis','planning'].includes(role.id))checkReportUse(artifact,reports,inputs)
     const choiceDraft=role.id==='planning'&&!sections&&missingChoice(source,artifact)
     if(choiceDraft){
       const correction=choiceNote(choiceDraft,task.option_count)
@@ -601,11 +713,15 @@ export function apply(ctx,config){
       if(task.trial.step==='revise')validateArtifact('writing',artifact,source)
     }
     const evidence_bindings=role.id==='analysis'?artifact.findings.flatMap(f=>f.evidence.map(e=>{
+      if(e.reviewed_ref){
+        const {source,section,revision,title}=references.get(e.reviewed_ref)
+        return {...e,source,section,revision,title}
+      }
       if(e.candidate_task_id)return {...e,sha256:drafts.get(e.candidate_task_id).sha256,candidate:true}
       const ch=source.chapters.find(c=>c.number===e.chapter)
       return analysisBinding(ch,e)
     })):[]
-    const metrics=role.id==='planning'?planningMetrics(source,artifact):role.id==='writing'?{han:hanCount(artifact.text),min_han:source.constraints?.min_han??0,max_han:source.constraints?.max_han??20000}:null
+    const metrics=role.id==='planning'?planningMetrics(source,artifact,task,inputs):role.id==='writing'?{han:hanCount(artifact.text),min_han:source.constraints?.min_han??0,max_han:source.constraints?.max_han??20000}:null
     store.update(task.id,{status:'completed',artifact,...sections?{sections}:{},...rechecked?{rechecked}:{},evidence_bindings,metrics,error:null,savedEvidence:undefined,evidenceDraft:undefined,choiceDraft:undefined,correction:undefined,repair:undefined,completed_at:new Date().toISOString()})
     return {task_id:task.id,status:'completed',candidate:true,summary:artifact.summary,metrics,message:'候选已保存，主 Agent 用 lg_team_result 读取全文。'}
   }
@@ -661,6 +777,11 @@ export function apply(ctx,config){
         content:[{type:'text',text:'本次交稿校验未通过。继续原任务，按反馈修正。'+correction}]})
     }
   })
+  function refreshTools(agent){
+    releases.get(agent)?.()
+    releases.delete(agent)
+    attach(agent)
+  }
   const attach=agent=>{
     const task=store.taskForChild(agent.id),book=bookForAgent(books,agent)
     if(!task&&config.activation==='preset'&&selected(agent)==='standard'){
@@ -673,29 +794,36 @@ export function apply(ctx,config){
     // Restrict the concrete session, where preset-local tools are now inherited.
     // Presets own their persona; legacy in-flight tasks keep their original one.
     if(task?.preset||isNew(agent)||task?.evidenceDraft||task?.choiceDraft){
-      const allow=(task?taskTools(task):mainPresetTools).filter(name=>!name.startsWith('lg_chat_')||ctx.tools.get(name))
+      const allow=(task?availableTools(task):mainPresetTools).filter(name=>!name.startsWith('lg_chat_')||ctx.tools.get(name))
       const release=agent.ctx.tools.restrict({allow})
       if(itemSync(task)||task?.summary_sync){
-        const forms=task.summary_sync?summaryForms:task.skill_sync?skillForms:syncForms
+        const forms=task.summary_sync?summaryTools(store.readSource(task.owner,task.source_id).summary_target):task.skill_sync?skillForms:syncForms
         const unbind=allow.map(name=>agent.ctx.tools.register({...ctx.tools.get(name,agent),parameters:forms[name]}))
         releases.set(agent,()=>{for(const off of unbind)off();release()})
         return
       }
-      const source=(task?.role==='planning'||task?.outline_action)&&store.readSource(task.owner,task.source_id)
+      const source=(task?.role==='planning'||task?.outline_action||task?.story_access==='archive')&&store.readSource(task.owner,task.source_id)
       const focused=task?.outline_blind||source?.outline_target?.title&&task?.outline_action
-      const submit=focused?ctx.tools.get('lg_outline_'+task.outline_action,agent):source?.plan?.contract&&ctx.tools.get('lg_planning_submit',agent)
-      if(!submit){releases.set(agent,release);return}
-      const parameters=task?.outline_action==='propose'&&task.preset&&beliefForm(source.outline_target)
+      const submit=task?.reviewed_citations?ctx.tools.get('lg_analysis_submit',agent):focused?ctx.tools.get('lg_outline_'+task.outline_action,agent):source?.plan?.contract&&ctx.tools.get('lg_planning_submit',agent)
+      if(!submit||!allow.includes(submit.name)){releases.set(agent,release);return}
+      const parameters=task?.reviewed_citations?archiveAnalysisParameters():task?.outline_action==='propose'&&task.preset&&beliefForm(source.outline_target)
         ?beliefParameters(source.outline_target.subject)
         :focused?itemParameters(task.outline_action,task.outline_blind):planningParameters(source,task.option_count,task.evidenceDraft,task.choiceDraft)
       const unbind=agent.ctx.tools.register({...submit,parameters})
-      releases.set(agent,()=>{unbind();release()});return
+      let unbindLookup
+      if(task.story_access==='archive'&&source.archive_domain!=='all'&&allow.includes('lg_story_lookup')){
+        const form=structuredClone(lookupSchema)
+        form.properties.section={type:'string',enum:[source.archive_domain],description:'本次只查此类档案，可直接省略。'}
+        form.properties.query.description='优先使用作者原题名。若同一事项已唯一命中，不再拆成关键词逐一查。'
+        unbindLookup=agent.ctx.tools.register({...ctx.tools.get('lg_story_lookup',agent),parameters:form})
+      }
+      releases.set(agent,()=>{unbindLookup?.();unbind();release()});return
     }
     if(!task&&!book)return
-    const allow=(task?taskTools(task):mainTools).filter(name=>!name.startsWith('lg_chat_')||ctx.tools.get(name))
+    const allow=(task?availableTools(task):mainTools).filter(name=>!name.startsWith('lg_chat_')||ctx.tools.get(name))
     const offTools=agent.ctx.tools.restrict({allow})
     const offPrompt=agent.ctx.systemPrompt.section({name:'deployment:persona-prefix',order:agent.ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),interpolate:false,
-      text:task?.closed_check?closedCheckPrompt:task?rolePrompt(task.role,task.method).replaceAll('lg_team_submit','lg_'+task.role+'_submit'):coordinator})
+      text:task?.closed_check?analysisPrompt(task):task?rolePrompt(task.role,task.method).replaceAll('lg_team_submit','lg_'+task.role+'_submit'):coordinator})
     releases.set(agent,()=>{offTools();offPrompt()})
   }
   ctx.inject(['literaryChat'],()=>{for(const agent of ctx.agents.list()){releases.get(agent)?.();releases.delete(agent);attach(agent)}})
@@ -709,6 +837,20 @@ export function apply(ctx,config){
     const task=store.taskForChild(agent.id)
     if(task?.verdict_retry)return
     if(failure.code!=='MALFORMED_RESPONSE')return next()
+    // A dossier lookup can succeed before the model emits invalid tool
+    // JSON. Allow one metered resubmission, without replaying a write,
+    // accepting a partial draft or carrying a stale read into the plan.
+    if(task?.story_access==='archive'&&task.context_read&&task.story_reads?.some(r=>r.items)&&
+       ['analysis','planning'].includes(task.role)&&!task.outline_action&&!task.closed_check&&!task.trial&&
+       ['starting','running'].includes(task.status)&&!task.artifact&&!task.choiceDraft&&!task.evidenceDraft){
+      if(task.archive_retry||signal.aborted||store.memberAtLimit(task.id)||
+         store.requestSnapshot(task.owner).budget.remaining===0)return
+      const source=store.readSource(task.owner,task.source_id)
+      if(!source.archive_domain||source.path!==task.path)return
+      try{checkSource(source);checkReads(task)}catch{return}
+      store.update(task.id,{archive_retry:true})
+      return {kind:'retry'}
+    }
     if(!itemSync(task)||task.outline_action!=='review'||!task.audit_scan||task.sync_step!=='lg_outline_review'||
        !['starting','running'].includes(task.status)||task.artifact)return next()
     const source=store.readSource(task.owner,task.source_id)
@@ -741,7 +883,7 @@ export function apply(ctx,config){
     const identity=exec.agent&&store.session(exec.agent.id);if(!identity||!managed(exec.agent))return undefined
     const task=identity.task&&store.task(identity.task)
     if((itemSync(task)||task?.summary_sync)&&exec.name!==task.sync_step)return '仅可提交本步指定的登记工具'
-    const allow=identity.role==='coordinator'?rootTools(exec.agent):taskTools(task)
+    const allow=identity.role==='coordinator'?rootTools(exec.agent):availableTools(task)
     return allow.includes(exec.name)?undefined:'本文学任务未授予此工具；不能绕过候选与作者控制'
   })
   ctx.on('tools/result',(exec,result)=>{
@@ -800,7 +942,7 @@ export function apply(ctx,config){
       const task=own(agent,request.resume.taskId),prior=store.readSource(agent.id,task.source_id)
       if(prior.path!==planningBook(agent).path||prior.fingerprint!==request.resume.fingerprint)throw Error('原选项不属于当前作品')
       inherited=prior.manuscript_only===true
-      if(request.resume.optionId)return {manuscriptOnly:inherited,...prior.narrative?
+      if(request.resume.optionId)return {manuscriptOnly:inherited,archiveDomain:prior.archive_domain,...prior.narrative?
         {after:prior.narrative.after,chapters:[]}:{chapters:prior.chapters.map(c=>c.number)}}
     }
     const manuscriptOnly=planningMaterials(request.brief)==='prose'||inherited
@@ -809,8 +951,10 @@ export function apply(ctx,config){
       books.readState(planningBook(agent).path,db=>db.prepare("SELECT count(*) AS n FROM documents WHERE kind='chapter' AND state NOT IN ('archived','rejected','candidate')").get().n))
     // Explicit sources win. A valid continuation already pins bounded prose
     // for both members. Preserve the missing-material check in all other cases.
-    if(request.analysisFirst&&!chapters.length&&!after)requestedChapters(request.brief,true)
-    return {manuscriptOnly,chapters,after}
+    const archiveDomain=!manuscriptOnly&&!chapters.length&&!after?currentArchive(request.brief):undefined
+    if(archiveDomain&&!ctx.get('literaryStoryData')?.searchReviewed)throw Error('当前无法读取作品档案，请先启用 Story Data')
+    if(request.analysisFirst&&!chapters.length&&!after&&!archiveDomain)requestedChapters(request.brief,true)
+    return {manuscriptOnly,chapters,after,archiveDomain}
   }
   function preparePlanning(agent,request){
     const {after,manuscriptOnly}=planningScope(agent,request)
@@ -828,14 +972,14 @@ export function apply(ctx,config){
   }
   // A chat answer contains only a short label. Recover the actual candidate
   // from the owning session, never from model-generated history or another book.
-  function previousPlan(agent,request,book,continuation,chapters,manuscriptOnly=continuation?.manuscript_only){
+  function previousPlan(agent,request,book,continuation,chapters,manuscriptOnly=continuation?.manuscript_only,archiveDomain){
     const link=request.resume
     if(!link||!request.authorAnswer)return
     const task=own(agent,link.taskId),prior=store.readSource(agent.id,task.source_id)
     if(task.status!=='completed'||task.role!=='planning'||prior.path!==book.path||
        prior.plan?.owner!==agent.id||prior.fingerprint!==link.fingerprint)throw Error('原规划候选与当前作品不符')
     // A narrower or different reading instruction must not import old material.
-    if(Boolean(prior.manuscript_only)!==Boolean(manuscriptOnly)||prior.narrative?.after!==continuation?.narrative.after||
+    if(prior.archive_domain!==archiveDomain||Boolean(prior.manuscript_only)!==Boolean(manuscriptOnly)||prior.narrative?.after!==continuation?.narrative.after||
        !continuation&&JSON.stringify(prior.chapters.map(c=>c.number))!==JSON.stringify(chapters))return
     verifyPlanSource(prior,request.revision)
     checkReads(task)
@@ -872,7 +1016,7 @@ export function apply(ctx,config){
     return {basis,artifact}
   }
   function planningFailure(error,task,source){
-    if(!task||!['failed','interrupted'].includes(task.status)||task.role!=='planning'||!source.plan.contract)return error
+    if(!task||!['failed','interrupted'].includes(task.status)||task.stop_reason==='launch_failed'||task.role!=='planning'||!source.plan.contract)return error
     error.repair={taskId:task.id,fingerprint:source.fingerprint,revision:source.plan.revision,
       exhausted:store.memberAtLimit(task.id)||store.requestSnapshot(task.owner).budget.remaining===0,attempt:task.continuations??0}
     return error
@@ -905,7 +1049,7 @@ export function apply(ctx,config){
   }
   async function repairPlan(agent,request,signal){
     const link=request.repair,task=own(agent,link.taskId),source=store.readSource(agent.id,task.source_id)
-    if(!['failed','interrupted'].includes(task.status)||task.role!=='planning'||active.has(task.id)||
+    if(!['failed','interrupted'].includes(task.status)||task.stop_reason==='launch_failed'||task.role!=='planning'||active.has(task.id)||
       source.path!==planningBook(agent).path||source.plan?.owner!==agent.id||link.fingerprint!==source.fingerprint||
       request.revision!==source.plan.revision||link.revision!==request.revision||link.attempt!==(task.continuations??0)||
       request.authorAnswer!==source.plan.authorAnswer||hash(request.contract)!==hash(source.plan.contract)||
@@ -916,7 +1060,13 @@ export function apply(ctx,config){
     if(memberRoutes.has(agent))throw Error('请等待本轮成员交接完成')
     memberRoutes.set(agent,{role:'planning',callId:null})
     try{
-      const result=request.recheck?await recheckPlanner(task,source,signal):await resumePlanner(ctx,agent,task,store,signal)
+      const reopen=!request.recheck&&task.preset==='lg-planning'&&task.context_read&&!needsRefinement(task,source)
+      if(reopen){
+        recoveryReads.add(task.id)
+        const child=ctx.agents.get(task.child)
+        if(child)refreshTools(child)
+      }
+      const result=request.recheck?await recheckPlanner(task,source,signal):await resumePlanner(ctx,agent,task,store,signal,reopen)
       checkSource(source)
       const chapters=source.chapters.map(({number,document_id,version_id})=>({number,document_id,version_id}))
       const review=inputs.find(t=>t.role==='analysis')
@@ -930,17 +1080,23 @@ export function apply(ctx,config){
         store.update(task.id,{recheckFailed:true})
       throw planningFailure(error,store.task(task.id),source)
     }
-    finally{memberRoutes.delete(agent)}
+    finally{
+      memberRoutes.delete(agent)
+      if(recoveryReads.delete(task.id)){
+        const child=ctx.agents.get(task.child)
+        if(child)refreshTools(child)
+      }
+    }
   }
   async function plan(agent,request,signal){
     signal.throwIfAborted()
     const book=planningBook(agent)
     if(request.repair)return repairPlan(agent,request,signal)
-    const {after,chapters,manuscriptOnly}=planningScope(agent,request)
+    const {after,chapters,manuscriptOnly,archiveDomain}=planningScope(agent,request)
     const continuation=after?prepareContinuation(books,book,after,ctx.get('literaryChat'),{
       storyData:ctx.get('literaryStoryData'),brief:request.brief,manuscriptOnly}):null
     if(request.prepared&&hash(continuation)!==request.prepared.fingerprint)throw Error('准备后规划来源已变化，请重新核对')
-    const previous=previousPlan(agent,request,book,continuation,chapters,manuscriptOnly)
+    const previous=previousPlan(agent,request,book,continuation,chapters,manuscriptOnly,archiveDomain)
     const expand=request.contract?.selection==='expand'
     if(expand){
       if(!previous?.selected||request.contract?.optionCount!==1||
@@ -959,7 +1115,7 @@ export function apply(ctx,config){
       return {task_id:task.id,revision:request.revision,candidate:true,reused:true,source:{fingerprint:prior.fingerprint,chapters},
         contract:request.contract,basis:planningBasis(source,artifact),metrics:planningMetrics(source,artifact),artifact}
     }
-    const source=planningSource(books,book,agent.id,{...request,chapters,continuation,previous,manuscriptOnly})
+    const source=planningSource(books,book,agent.id,{...request,chapters,continuation,previous,archiveDomain,manuscriptOnly})
     checkSource(source)
     const objective=source.plan.steps.join(' · ')||source.brief
     const source_id=store.source(agent.id,source),operation='chat-plan:'+hash(request.messageId)
@@ -969,11 +1125,11 @@ export function apply(ctx,config){
     memberRoutes.set(agent,route)
     try{
       let analysis
-      if(request.analysisFirst&&source.chapters.length){
+      if(request.analysisFirst&&(source.chapters.length||source.archive_domain)){
         route.role='analysis'
         const review=await runRoutedMember(ctx,agent,{assignment:{
           role:'analysis',source_id,inputs:[],operation:operation+':analysis',
-          objective:'按作者要求分析选定正文，提供与后续规划相关的证据和未决问题。'
+          objective:(request.analysisBrief??'按作者要求分析授权材料')+'。只交与规划有关的依据和未决问题，不替作者选定后续行动。'
         }},signal,route,active,store)
         analysis={task_id:review.id,artifact:review.artifact,passages:review.passages}
         assignment.inputs.push(review.id)
@@ -987,18 +1143,26 @@ export function apply(ctx,config){
       throw planningFailure(error,task,source)
     }finally{memberRoutes.delete(agent)}
   }
-  function checkedPlanningSource(agent,candidate){
+  function checkedPlanningSource(agent,candidate,notes=[]){
     const task=own(agent,candidate.task_id),source=store.readSource(agent.id,task.source_id)
     if(task.status!=='completed'||task.role!=='planning'||source.plan?.owner!==agent.id||
        source.path!==bookForAgent(books,agent)?.path||source.fingerprint!==candidate.source.fingerprint)throw Error('规划任务已不属于当前作品或本轮会话')
     verifyPlanSource(source,candidate.revision)
-    checkReads(task)
+    // Recheck the final chapter notes against the same receipts as the
+    // plan. Only direct reads and explicitly handed analysis are in scope.
+    const protect=source.archive_domain&&notes.length
+    const reports=checkReads(task,protect?new Map():undefined)
+    if(protect){
+      const id=candidate.analysis?.task_id
+      const inputs=id&&task.inputs.includes(id)?[own(agent,id)]:[]
+      checkReportUse({summary:notes.join('\n')},reports,inputs)
+    }
     if(candidate.source.supplement)planningHistory(books,source,candidate.source.supplement)
     return source
   }
   function checkPlan(agent,candidate,notes=[]){
     if(!planningTurns.has(agent))throw Error('规划任务已不属于本轮会话')
-    const source=checkedPlanningSource(agent,candidate)
+    const source=checkedPlanningSource(agent,candidate,notes)
     if(notes.length){
       const extra=planningHistory(books,source,candidate.source.supplement,notes)
       if(!extra.length)return
@@ -1016,7 +1180,15 @@ export function apply(ctx,config){
     const pinned=extra.length?{...receipt,source:{...receipt.source,supplement:extra}}:receipt
     return {chapters:numberedChapters(source),history:[...source.characterHistory??[],...extra],receipt:pinned}
   }
-  ctx.on('agent/pre-step',async ({agent},next)=>{
+  ctx.on('agent/pre-step',async ({agent,messages},next)=>{
+    // Skip the empty follow-up when a child can no longer submit.
+    if(!messages.length&&agent.session.header.parentSession){
+      const task=store.taskForChild(agent.id)
+      if(task?.preset&&!task.outline_action){
+        if(!['starting','running'].includes(task.status))return {kind:'reject'}
+        if(store.memberAtLimit(task.id))throw Error(memberLimitMessage)
+      }
+    }
     const decision=await next()
     if(decision.kind!=='enter')return decision
     pendingReviews.delete(agent)

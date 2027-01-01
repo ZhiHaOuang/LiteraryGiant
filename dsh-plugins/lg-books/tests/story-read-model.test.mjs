@@ -243,3 +243,33 @@ test('over-limit placement flags agree with the timeline for hidden, anchored an
  assert.deepEqual(full.unplaced,['inconclusive','later','unknown'])
  assert.deepEqual(eventOverview(rows,5001),{unplaced:full.unplaced,limit:'records'})
 })
+
+test('one snapshot check bridges the publication gap without polling an idle book',{timeout:5000},async t=>{
+ const {book}=fixture(),db=new DatabaseSync(join(book,'.literarygiant/story.sqlite3'))
+ t.after(()=>db.close())
+ db.exec('PRAGMA journal_mode=WAL')
+ const stop=new AbortController()
+ t.after(()=>stop.abort())
+ // Stay in the current turn so a real file notification cannot arrive.
+ t.mock.timers.enable({apis:['setTimeout']})
+ const reader=watchStory(book,stop.signal).body.getReader()
+ const stamp=chunk=>JSON.parse(new TextDecoder().decode(chunk.value))
+ t.mock.timers.tick(2)
+ const first=stamp(await reader.read())
+ db.exec("CREATE TABLE lg_outline_heads(id TEXT,module TEXT,revision INTEGER); INSERT INTO lg_outline_heads VALUES ('p','state',1)")
+ let received
+ const update=reader.read().then(next=>{if(!next.done)received=stamp(next)})
+ t.mock.timers.tick(500)
+ await Promise.resolve()
+ assert.ok(received,'the client can write before the WAL watcher delivers its first event')
+ await update
+ assert.notEqual(first.outline_revision,received.outline_revision)
+ assert.equal(first.data_revision,received.data_revision)
+ t.mock.timers.tick(500)
+ // Once the snapshot is unchanged there must be no periodic reads.
+ const pending=reader.read()
+ db.exec('UPDATE lg_outline_heads SET revision=2')
+ t.mock.timers.tick(10000)
+ stop.abort()
+ assert.ok((await pending).done)
+})

@@ -96,6 +96,11 @@ export async function checkMaterialViews(win,card,section){
  const story=win.getByRole('region',{name:'故事资料',exact:true})
  const panels=story.locator(':scope > .lgd-world-panels')
  const vocabulary=panels.locator('.lgd-material-vocabulary'),reviews=panels.locator('.lgd-outline-main')
+ const main=card.getByRole('button',{name:'Main · 已审',exact:true})
+ await openStoryPage(win,()=>main.click())
+ await card.locator('.lgd-outline-main').getByRole('heading',{name:'潮汐观测 1',exact:true}).waitFor()
+ assert.equal(await panels.locator('.lgd-outline-main').count(),0)
+ await openStoryPage(win,()=>card.getByRole('button',{name:'世界设定',exact:true}).click())
  assert.equal(await card.locator('.lgd-material-vocabulary,.lgd-outline-main,.lgd-dossier-fold').count(),0)
   const bar=card.locator('.lgd-section-controls')
   for(const width of [375,600,768,1100]){

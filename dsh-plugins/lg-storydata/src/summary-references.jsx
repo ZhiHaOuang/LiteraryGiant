@@ -1,5 +1,6 @@
+import {domainFor,isNarrative} from './narrative-items.js'
 import React from 'react'
-import {beliefHeading,BeliefStatement,ReviewDisclosure,ReviewLocations} from './registration-value.jsx'
+import {beliefHeading,BeliefStatement,ReviewDisclosure,ReviewLocations,TrackDetail} from './registration-value.jsx'
 import {baseRegistration} from './registration.js'
 import {bookPassageRows,groupPassageRows} from './passage-view.js'
 import {useInventory} from './use-inventory.js'
@@ -48,8 +49,8 @@ const skillLabels=Object.fromEntries(baseRegistration.categories.find(c=>c.id===
   .find(f=>f.id==='skill').shape.members.map(m=>[m.id,m.label]))
 
 function Passage({item,target,path,compact}){
-  const {id,section,revision}=item
-  const {value,error}=useInventory('passageRecords',path,{id,section,revision,person:target.id,edition:target.passage.edition})
+  const {id,section,revision,module}=item
+  const {value,error}=useInventory('passageRecords',path,{id,section,revision,...domainFor(section,module)&&{module},person:target.id,edition:target.passage.edition})
   if(!value&&!error)return <small role="status">{compact?'Checking…':'正在核对…'}</small>
   if(error||!Array.isArray(value?.beliefs)||!Array.isArray(value.skills)||position(value.end,compact)!==position(target.laterCitations.end,compact))
     return <small role="alert">{compact?'Refresh to check again.':'资料有变化，请刷新后核对。'}</small>
@@ -147,8 +148,8 @@ function ThroughLink({target,item,compact,path}){
 }
 
 function Matches({item,path,compact,onCompare}){
-  const {id,section,revision}=item
-  const {value,error}=useInventory('references',path,{id,section,revision})
+  const {id,section,revision,module}=item
+  const {value,error}=useInventory('references',path,{id,section,revision,...domainFor(section,module)&&{module}})
   if(!error&&!value)return <small role="status">{compact?'Checking…':'正在核对…'}</small>
   if(error||!Array.isArray(value.items)||!value.items.every(t=>t&&Object.hasOwn(roles,t.via)&&
     ['people','plot','world'].includes(t.section)&&typeof t.title==='string'&&typeof t.id==='string'&&t.id))
@@ -180,8 +181,8 @@ function changedSpan(before,after){
 }
 
 function RevisionComparison({item,path,compact}){
-  const {id,section,revision}=item
-  const {value,error}=useInventory('summaryChange',path,{id,section,revision})
+  const {id,section,revision,module}=item
+  const {value,error}=useInventory('summaryChange',path,{id,section,revision,...domainFor(section,module)&&{module}})
   if(!value&&!error)return <small role="status">{compact?'Comparing…':'正在对照…'}</small>
   if(value?.revision===revision&&value.previousUnavailable)
     return <small role="status">{compact?'Previous sources changed. Comparison unavailable.':'上一版原引已失效，暂不展示旧内容。'}</small>
@@ -207,6 +208,8 @@ function RevisionComparison({item,path,compact}){
         <cite>{(compact?['Previous','Current']:['上一版','当前版'])[i]} · v{revision-1+i}
           {row.sourceVoice&&' · '+row.sourceVoice}{stage&&' · '+stage.stage+' · '+stage.focus}
           {row.basis==='inference'&&(compact?' · Inference':' · 推断')}</cite>
+        <TrackDetail module={module} fact={row.fact}/>
+        {row.fact?.holders&&<div>{[row.fact.action,row.fact.qualification,row.fact.holders.join('、')].filter(Boolean).join(' · ')}</div>}
         {!same&&<div>{start}{span&&(i?<ins>{span}</ins>:<del>{span}</del>)}{tail}</div>}
         {sourcesChanged&&<small>{row.sourcePositions.map(p=>position(p,compact)).join(' / ')}</small>}
       </blockquote>
@@ -217,9 +220,9 @@ function RevisionComparison({item,path,compact}){
 
 // No request while the disclosure is closed. Explicit Main links stay separate.
 export function SummaryReferences({item,path,compact=false,onCompare}){
-  if(!path||!onCompare||item.module!=='core@1.summary'||!['plot','world'].includes(item.section)||
+  if(!path||!onCompare||!isNarrative(item.section,item.module)||!['plot','world'].includes(item.section)||
     item.freshness!=='current'||!Number.isSafeInteger(item.revision))return null
-  return <React.Fragment key={JSON.stringify([path,item.id,item.revision])}>
+  return <React.Fragment key={JSON.stringify([path,item.id,item.module,item.revision])}>
     {item.revision>1&&<div className="lg-main-quotes">
       <ReviewDisclosure label={(compact?'Compare versions':'对照上一版')+' · v'+(item.revision-1)+' → v'+item.revision}>
         <RevisionComparison item={item} path={path} compact={compact}/>

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {chapterNumber,requestedChapters,planningMaterials,continuationTarget} from '../src/chapter-selection.js'
+import {chapterNumber,requestedChapters,planningMaterials,continuationTarget,currentArchive} from '../src/chapter-selection.js'
 
 test('the planning source contains only specifically requested manuscript chapters',()=>{
  const cases=[
@@ -120,4 +120,20 @@ test('from a numbered chapter onward needs a direct continuation and never grant
   assert.equal(continuationTarget(s),null,s)
  assert.deepEqual(requestedChapters('从第100章往后，先核对第3章，再规划第101章。',true),[3])
  assert.throws(()=>requestedChapters('先分析原文，再规划。',true),/章/)
+})
+
+test('only an explicit current archive clause permits lookup without chapter numbers',()=>{
+ for(const [s,domain] of [
+  ['先分析当前已审人物档案中的渡口医师，再规划下一章。','people'],
+  ['请按最新情节档案规划下一章','plot'],
+  ['只参考现有的环境主档，规划下一章','world'],
+  ['按当前已审档案规划一场冲突','all'],
+  ['请核对当前的角色档案，规划下一章','people']
+ ])assert.equal(currentArchive(s),domain,s)
+ for(const s of ['规划下一章','在当前工作板里规划下一章','先问作者能否按当前已审人物档案规划下一章',
+  '规划下一章，别按当前人物档案','按当前人物档案规划，不能读其他资料',
+  '只用工作板，按当前情节档案规划','按当前人物档案，参考第1章正文','按当前人物档案核对截至第三章的情况',
+  '核对过去的名册，按当前环境档案规划','按当前已审档案，规划第一人称的推演',
+  '只有他说“请按当前已审环境档案规划”','【作者答复 test】\n问题\n决定：请按当前情节档案规划',
+  '按当前人物档案，再用当前情节档案规划','查已有档案，规划第2章'])assert.equal(currentArchive(s),undefined,s)
 })

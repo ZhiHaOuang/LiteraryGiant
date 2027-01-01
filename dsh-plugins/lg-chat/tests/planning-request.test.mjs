@@ -92,3 +92,10 @@ test('a card suffix is scoped even when the author separately protects the manus
   '第103章章卡末尾补充了一条写作提醒。','只改第103章的章卡，不改正文，然后调整其他章卡。'
  ])assert.equal(at(text),undefined,text)
 })
+
+test('an explicit new chapter can refer to existing records in a later clause',()=>{
+ for(const q of ['接着第八章，规划第九章。港务长的权力按已有的环境档案处理。','规划下一章，依照目前的人物资料决定谁守桥。'])
+  assert.equal(ask(q)?.brief,q)
+ for(const q of ['查看第九章规划，按已有的环境档案核实。','按原来的章卡写第九章正文，参考已有资料。','先不要规划下一章，按已有的情节档案解释。','规划第九章，按已有的环境档案处理，合理吗？','按已有的环境档案分析第九章的规划。'])
+  assert.equal(ask(q),null,q)
+})

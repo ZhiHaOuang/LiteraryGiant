@@ -144,10 +144,14 @@ export function apply(ctx){
           }catch(error){
             options.signal?.throwIfAborted()
             work.stopStatus=/缺少正文|缺少材料|章节不存在|阅读截止章超出作品/u.test(error.message)?'missing':'failed'
+            if(error.code==='LG_STORY_READ_CHANGED'){
+              work.readsChanged=true
+              work.stopSummary='查阅的资料或审查状态已经变化，未写入章卡。请按原要求重新规划。'
+            }
             if(error.repair)work.failedMember=error.repair
             const failure=error.repair?'规划未完成，已保留原任务'+(error.repair.exhausted?'。本成员额度已用完':''):'本轮规划未完成，未写入章节卡'
-            store.record(id,{key:'plan-failed:'+work.planning.messageId,at:new Date().toISOString(),role:'coordinator',source:'execution',status:work.stopStatus,summary:failure})
-            yield* chapterReplyStream(failure+'。'+error.message+(error.repair&&!error.repair.exhausted?' 可在阶段待办让原规划成员继续修正。':''),options.signal)
+            store.record(id,{key:'plan-failed:'+work.planning.messageId,at:new Date().toISOString(),role:'coordinator',source:'execution',status:work.stopStatus,summary:work.stopSummary??failure})
+            yield* chapterReplyStream(work.stopSummary??(failure+'。'+error.message+(error.repair&&!error.repair.exhausted?' 可在阶段待办让原规划成员继续修正。':'')),options.signal)
             return
           }
         }
@@ -232,7 +236,7 @@ export function apply(ctx){
     const initial=end?.initialPlan
     const recovery=initial&&end.status==='failed'&&initial.revision===snapshot.revision?{
       initial:true,id:initial.id,end:end.key,revision:initial.revision,budgetBlocked:!!teams?.store.budgetBlocked?.()
-    }:state?.kind==='retry'?{id:state.id,end:state.end,revision:snapshot.revision,
+    }:state?.kind==='retry'&&state.end===end?.key?{id:state.id,end:state.end,revision:snapshot.revision,
       answer:state.work.authorAnswer??null,question:state.work.planning.resume?.question??null,member:!!state.repair,exhausted:!!state.repair?.exhausted,
       budgetBlocked:!!teams?.store.budgetBlocked?.(),recheck:!!teams?.canRecheck?.(id,state.repair)}:undefined
     const review=reviewView(state)
@@ -704,12 +708,13 @@ export function apply(ctx){
     })
     const attach=agent=>{
       if(attached.has(agent))return
-      const progress=agent.session.header.parentSession&&ctx.get('literaryTeams')?.store.taskForChild?.(agent.id)&&ctx.tools.get('lg_chat_progress',agent)
+      const task=agent.session.header.parentSession&&ctx.get('literaryTeams')?.store.taskForChild?.(agent.id)
+      const progress=task&&(!task.preset||task.outline_action||task.report_progress)&&ctx.tools.get('lg_chat_progress',agent)
       const offProgress=progress&&agent.ctx.tools.register({...progress,
         description:'可选。用一句话向作者汇报一项具体发现，最多 240 字。无需汇报工具和执行过程。',
         parameters:{type:'object',properties:{summary:{type:'string',maxLength:240,minLength:1}},required:['summary'],additionalProperties:false}})
       const offPrompt=agent.ctx.systemPrompt.section({name:'lg-chat:working-panel',order:3400,interpolate:false,text:()=>{
-        if(agent.session.header.parentSession)return memberGuidance
+        if(agent.session.header.parentSession)return progress?memberGuidance:''
         const snapshot=store.read(agent.id),author=snapshot.history.findLast(e=>e.actor==='author')
         const current=snapshot.board.beats.find(b=>b.status==='current'&&!isWorkBeat(b))
         const goalContext=current?'\n当前主情节：'+current.title+'；生效目标：'+(current.goal||'尚未由作者确认')+'；待确认建议：'+(current.goalProposal?JSON.stringify(current.goalProposal):'无')+'。作者调整后，下一步检查正在做的工作是否冲突，按最新目标继续；旧目标下的产物需重新核对。':''
@@ -777,7 +782,8 @@ export function apply(ctx){
         record.summary='执行计划未提交。'+closing.openingIssue
       }
       if(record?.ended&&closing?.stopSummary)record.summary=closing.stopSummary
-      if(record?.ended&&closing?.contract&&closing.plan&&!closing.outcome&&(closing.failedMember||closing.candidate)&&
+      // Keep the old checkpoint for inspection. A changed page requires a fresh plan.
+      if(record?.ended&&closing?.contract&&closing.plan&&!closing.outcome&&!closing.readsChanged&&(closing.failedMember||closing.candidate)&&
          ['failed','partial','missing','paused'].includes(record.status)){
         const revision=closing.failedMember?.revision??closing.candidate.revision
         if(store.read(session.id).revision===revision&&store.progress(session.id,revision)?.kind!=='drift')

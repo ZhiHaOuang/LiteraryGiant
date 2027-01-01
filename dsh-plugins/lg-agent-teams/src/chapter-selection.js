@@ -103,6 +103,19 @@ export function planningMaterials(brief=''){
  return onlyText.test(request)||excludeMain.test(request)||withoutExtras(request)!==request?'prose':'author'
 }
 
+// Without a chapter position, only an explicit request for the CURRENT
+// reviewed archive grants a separate lookup. No prose or old extracts are
+// selected by this request. Quoted text, board labels and history are inert.
+export function currentArchive(brief=''){
+ if(/^【作者答复/u.test(brief))return
+ const request=authorRequest(brief).replace(/[ \t　]/gu,'')
+ if(boardOnly.test(request)||planningMaterials(request)!=='author'||
+    /视角|第一人称|限知|闭卷|\bPOV\b|历史|当时|此前|之前|早期|旧版|截至|截止|为止|过去|前文|原文|正文|手稿|先不|(?:不|勿|别|无需|禁止|排除|忽略|禁用|跳过|严禁|避免)[^，,。！？；;\n]{0,20}(?:档案|主档|资料|Main|查|读|参考|用)|[0-9零〇一二两三四五六七八九十百千]+章/iu.test(request.replace(/下一章/gu,'')))return
+ const match=/(?:^|[，,。！？；;\n])(?:请|帮我|先|再|仅|只|你|这次|直接|务必|本次)*(?:分析|核对|参考|按|按照|查阅|对照|结合|依据|使用|用|查询|根据|查|看|读取|基于)(?:一下)?(?:本书的?)?(?:当前|最新|现有)的?(?:已(?:独立)?审(?:核|查)?(?:过|通过)?的?)?(人物|角色|情节|剧情|环境|世界)?(?:主档案?|档案|Main)/iu.exec(request)
+ if(!match||/(?:档案|主档|Main)/iu.test(request.replace(match[0],'')))return
+ return match[1]?({人物:'people',角色:'people',情节:'plot',剧情:'plot',环境:'world',世界:'world'})[match[1]]:'all'
+}
+
 const afterPosition=/^(?:之后|以后|后(?!半|段|面部分|来|记|缀))/u
 const barePosition=/(?:^|[，,。！？；;\n]|从|在|规划|安排|构思|设计|规划一下)$/u
 const rangeEnd=new RegExp(labels+'章?[至到—–\\-~～、和及与]$','u')

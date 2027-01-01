@@ -5,6 +5,7 @@ import {term} from './record-examples.js'
 import {itemActions,valueLimits} from './registration.js'
 import {itemExample} from './item-examples.js'
 import {RegistrationValue as Sample} from './registration-value.jsx'
+import {reviewedField} from './plot-environment-protocol.js'
 import {protocolDomains} from './section-protocol.js'
 import {ProtocolRail} from './protocol-rail.jsx'
 import {colorFor} from './protocol-colors.js'
@@ -80,7 +81,11 @@ function GroupExample({group,showTerms}){
           {field.terms.map(t=><span key={t}>{t}</span>)}
         </div>}
         {[field.example,...field.additionalExamples??[]].map((value,i)=><dl className="lg-field-values" key={i}>
-          {field.recordType?<BookRows field={field}/>:<ExampleRows shape={shape} value={value} label={field.label} quantity={quantity}/>}
+          {group.reviewed?shape.members.map(m=>
+            <ValueRow key={m.id} label={m.label} {...reviewedField(group.id,m.id)}>
+              <Sample shape={m.shape} value={value[m.id]}/>
+            </ValueRow>
+          ):field.recordType?<BookRows field={field}/>:<ExampleRows shape={shape} value={value} label={field.label} quantity={quantity}/>}
         </dl>)}
       </div>
     })}
@@ -97,7 +102,7 @@ function ProtocolBlock({item,index,current,section}){
     aria-label={item.label+'填写示例'} data-current={current||undefined}>
     <div className="lg-protocol-heading"><i style={{background:colorFor(item,index)}}/>{item.label}
       {single?.shape.members&&<span>{single.label!==item.label&&single.label+' · '}{single.many?'可多条':'单条'}</span>}
-      <small>{item.fields?'人物登记':item.id===section?'Books 记录':'创作参考'}</small>
+      <small>{item.fields?'人物登记':item.reviewed?'已审 Main':item.id===section?'Books 记录':'创作参考'}</small>
       {steps&&<button type="button" aria-label={item.label+'变化示例'} aria-expanded={showChanges}
         aria-controls={example} onClick={()=>setShowChanges(v=>!v)}>{showChanges?'收起变化':'变化示例'}</button>}
       {item.facets&&item.id!==section&&<button type="button" aria-label={item.label+'词项'} aria-expanded={showTerms}

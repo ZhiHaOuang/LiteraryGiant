@@ -1,19 +1,24 @@
+import {timeKeys,timeLabels,sameCue,subjectKey} from '../../lg-books/src/story-data/report-time.js'
+import {isDeepStrictEqual} from 'node:util'
+import {reviewFinding} from '../../lg-books/src/story-data/narrative-fields.js'
+import {isSlot,attribution,trackFor} from './summary-domain.js'
 import {progressObjection} from './summary-progress.js'
+import {checkReportSummary} from './report-use.js'
 import {previewOutcome} from './outline-request.js'
 import {chapterPoint} from './manuscript.js'
 import {hash} from './contracts.js'
-import {previousSummary,priorSummary,proposeSummary,reviewTarget} from './outline.js'
+import {previousSummary,priorSummary,priorKey,proposeSummary,reviewTarget} from './outline.js'
 import {routedTools,runRoutedMember} from './chapter-review.js'
-import {normalizeSummary,verifySummaryWrite} from './summary-record.js'
-import {summaryRequest,summaryForms,extraChapters,compatibleMaterial,reviewPlot} from './summary-member.js'
+import {checkClockLead,normalizeSummary,unexplainedTimeLoss,verifySummaryWrite} from './summary-record.js'
+import {summaryRequest,summaryForms,summaryTools,extraChapters,compatibleMaterial,reviewPlot} from './summary-member.js'
 import {reportedLines,overlapsSpeech,speechContext,speechObjection} from './summary-speech.js'
 
 // An indexed title is a pointer. Reopen the current Main and deliver the
 // actual manuscript, never the extracted candidate, to both members.
 function baseline(outline,source,task){
-  const {id}=source.summary_target
-  const prior=priorSummary(outline,source,id)
-  if(task.context_read&&task.outline_priors?.[id]!==prior.revision)
+  const {id,module}=source.summary_target
+  const prior=priorSummary(outline,source,id,module)
+  if(task.context_read&&task.outline_priors?.[priorKey(id,module)]!==prior.revision)
     throw Error('本次阅读所依据的摘要版本已变化，请重新核对')
   return prior
 }
@@ -25,9 +30,23 @@ export function summaryStep(request,outline,store,task,source){
     const diff=reviewTarget(outline,store,source,task)
     const {comparison,omitted}=store.task(task.inputs[0]).artifact
     target={...diff,comparison,omitted}
+  }else if(task.revises_review){
+    // Re-open only the draft rejected on this exact source and revision.
+    // Pass a reference through dispatch, not a second copy of the manuscript.
+    const review=store.task(task.revises_review)
+    if(!trackFor(source.summary_target.module)||review?.owner!==task.owner||review.source_id!==task.source_id||
+       review.status!=='completed'||review.outline_action!=='review'||review.artifact?.status!=='rejected')
+      throw Error('只能补提本次独审退回的同一事项')
+    const diff=reviewTarget(outline,store,source,review)
+    if(diff.status!=='rejected'||diff.token!==review.artifact.token||diff.reviewer!==review.child||
+       diff.changes.length!==1||diff.changes[0].after.expected_revision!==prior.revision||
+       !isDeepStrictEqual(diff.changes[0].before,prior.item))
+      throw Error('退回稿与当前版本不符，请重新核对')
+    target=diff
   }
   const step=summaryRequest({request,source,prior,target,task})
-  return {step,key:source.summary_target.id,revision:prior.revision}
+  const {id,module}=source.summary_target
+  return {step,key:priorKey(id,module),revision:prior.revision}
 }
 
 export function submitSummary(outline,books,source,task,input){
@@ -36,7 +55,7 @@ export function submitSummary(outline,books,source,task,input){
   const {text,basis,evidence}=proposal.changes[0]??{}
   const comparison={comparison:input.comparison,...input.omitted&&{omitted:input.omitted}}
   if(task.summary_read_only)return {status:'read_only',...comparison,
-    revision:prior.revision,...text&&{text,basis,evidence}}
+    revision:prior.revision,...text&&{text,basis,evidence,...input.fact&&{fact:input.fact}}}
   const receipt=proposeSummary(outline,books,source,task,proposal)
   return {...receipt,...comparison}
 }
@@ -95,7 +114,8 @@ function speakerRef(source,target,{marker,speaker,at,quote,speaker_at=at}){
 
 function worldObjection(source,target,lines,scope){
   const issue=narrowerWorldRule(target.changes[0].after)
-  if(issue||!lines.length)return issue
+  if(issue||!lines.length&&source.summary_target.module!==attribution)return issue
+  if(!scope&&source.summary_target.module===attribution)throw Error('批准规则归属须提供 world_scope 及主张的原文位置')
   if(!scope)return '引用对话或转述时需独立核实说法来自谁。仅有说法或传闻时，在摘要里保留归属，不能当成旁白确认的规则。'
   const {voice,at,quote,marker,speaker,speaker_at}=scope
   const options=summaryForms.lg_outline_review.properties.world_scope.properties.voice.enum
@@ -138,7 +158,7 @@ function worldObjection(source,target,lines,scope){
 function plotObjection(source,target,scope){
   if(!scope)return '尚未独立核实题名动作的落点。明确摘要写到哪一步，引用该步本身的原句，另一起事件不入本项。'
   const {focus,stage,at,quote}=scope
-  const {properties}=summaryForms.lg_outline_review.properties.plot_scope
+  const {properties}=summaryTools(source.summary_target).lg_outline_review.properties.plot_scope
   if(Object.keys(scope).length!==5||typeof focus!=='string'||!focus.trim()||focus.length>80||
     !properties.stage.enum.includes(stage)||!properties.scope.enum.includes(scope.scope)||
     typeof at!=='string'||!/^c[1-9]\d*p[1-9]\d*$/u.test(at)||typeof quote!=='string'||!quote.trim()||quote.length>500)
@@ -164,10 +184,18 @@ function checkedDecision(source,target,lines,input){
   const plotReview=plot&&decision==='approved'?{
     focus:plot_scope.focus.trim(),stage:plot_scope.stage,claim:claimRef(source,target,plot_scope.at,plot_scope.quote)
   }:undefined
-  const worldOrigin=lines.length&&decision==='approved'?{
+  const worldOrigin=(lines.length||world&&source.summary_target.module===attribution)&&decision==='approved'?{
     voice:world_scope.voice,claim:claimRef(source,target,world_scope.at,world_scope.quote),
     ...world_scope.voice==='人物说法'&&{speaker:speakerRef(source,target,world_scope)}
   }:undefined
+  if(isSlot(source.summary_target)&&target.status==='pending'&&decision==='approved'){
+    if(world&&!input.authority_check)throw Error('请在 authority_check 独立核对规则主体、权责动作和原文限定')
+    const {focus,...expected}=target.changes[0].after.fact
+    const checked=plot?{stage:plotReview.stage,claim:plotReview.claim}:{...input.authority_check,...worldOrigin}
+    if(!isDeepStrictEqual(checked,expected))
+      return {decision:'rejected',reason:'独审与提议的阶段、权责范围、消息归属或主张引文不一致。请从正文重核 fact 与 text，并确保 claim 指向该步的直接引文。'+reason.slice(0,800)}
+    return {decision,reason,checked,...worldOrigin&&{worldOrigin},...plotReview&&{plotReview}}
+  }
   return {decision,reason,...worldOrigin&&{worldOrigin},...plotReview&&{plotReview}}
 }
 
@@ -198,28 +226,88 @@ export function manualSummaryDecision(source,target,input){
   return result
 }
 
+function checkedTrack(source,target,{decision,reason,finding}){
+  if(decision!=='approved'||target.status!=='pending')return {decision,reason}
+  if(!finding)throw Error('批准新判断时请提供 finding 并独立定位两端原句')
+  const {before,after}=target.changes[0]
+  const loss=unexplainedTimeLoss(source,before,after,reason)
+  if(loss)return {decision:'rejected',reason:'独审未复核撤下的时间依据。'+loss+reason.slice(0,800)}
+  const {evidence,fact,text}=after
+  // A reviewer cannot amend a proposal. Catch a concrete deletion the
+  // reviewer claims to have made while the quoted words are still present.
+  for(const clause of reason.split(/[。；！？\n]/u)){
+    if(!/(?:已(?:经)?|予以)(?:删|移除|去掉|剔除)/u.test(clause))continue
+    for(const [,term] of clause.matchAll(/[“「"]([^”」"\n]{2,60})[”」"]/gu)){
+      if([text,fact.start,fact.result,fact.scope].some(s=>s?.includes(term)))
+        return {decision:'rejected',reason:'独审不能修改原稿。评语说已删除，但「'+term+'」仍在提议中。请按正文重新核对。'+reason.slice(0,800)}
+    }
+  }
+  function ref({at,quote}={}){
+    if(typeof quote!=='string'||!quote.trim())return 0
+    const positions=evidence.flatMap((e,i)=>{
+      const p=chapterPoint(source,e)
+      return p&&'c'+p.chapter+'p'+p.paragraph===at&&e.quote.includes(quote)?[i+1]:[]
+    })
+    // A shared fragment in two citations is not an independent match.
+    return positions.find(i=>evidence[i-1].quote===quote)??(positions.length===1?positions[0]:0)
+  }
+  const checked={...finding,anchor:ref(finding.anchor),claim:ref(finding.claim),
+    ...finding.speaker&&{speaker:ref(finding.speaker)}}
+  if(!checked.anchor||!checked.claim||finding.speaker&&!checked.speaker)
+    throw Error('finding 的每个 at 和 quote 须唯一对应提议里的一条引文，请重核原句和段号')
+  if(finding.timing||fact.timing){
+    const t=finding.timing
+    const fail=field=>({decision:'rejected',reason:'独审与提议的'+field+'依据不同。请按每个时间词实际修饰的动作复核，缺证留空。'+reason.slice(0,800)})
+    if(!t||!fact.timing||subjectKey(t.subject)!==subjectKey(fact.timing.subject)||
+        ref(t.report)!==fact.timing.report||!t.report.quote.includes(t.subject))return fail('转述对象或发言原引')
+    const timing={subject:fact.timing.subject,report:ref(t.report)}
+    for(const key of timeKeys){
+      const cue=fact.timing[key]?.cue
+      if(!cue&&!t[key])continue
+      const n=ref(t[key])
+      if(!cue||!n||n!==fact.timing[key].ref||!t[key].quote.includes(t[key].cue)||
+        !sameCue(key,cue,t[key].cue,evidence[n-1].quote))return fail(timeLabels[key]+'时间')
+      timing[key]={ref:n,cue}
+    }
+    checked.timing=timing
+  }
+  if(!isDeepStrictEqual(checked,reviewFinding(fact)))
+    return {decision:'rejected',reason:'独审与提议的阶段、归属或两端依据不同，请重读原文并核对 fact 和 text。'+reason.slice(0,820)}
+  try{checkReportSummary(after)}
+  catch(error){
+    return {decision:'rejected',reason:'摘要与独审通过的时间字段矛盾。'+error.message.slice(0,360)}
+  }
+  return {decision,reason,checked}
+}
+
 export function assessSummary(outline,store,source,task,input){
   const prior=baseline(outline,source,task)
   const target=reviewTarget(outline,store,source,task)
   const proposal=store.task(task.inputs[0])
-  const {other_material,plot_scope,world_scope,decision:requested,reason:note}=input
+  const {other_material,plot_scope,world_scope,authority_check,decision:requested,reason:note}=input
+  const rule=source.summary_target.module===attribution&&target.status==='pending'
   const plot=reviewPlot(source,target)
-  const lines=reportedLines(source,target)
+  const track=trackFor(source.summary_target.module)
+  const lines=track?[]:reportedLines(source,target)
   const extra=extraChapters(source,prior,target)
   if(task.summary_read_only||!proposal.summary_sync||proposal.summary_read_only||
-    proposal.outline_priors?.[source.summary_target.id]!==prior.revision||
+    proposal.outline_priors?.[priorKey(source.summary_target.id,source.summary_target.module)]!==prior.revision||
     !['approved','rejected'].includes(requested)||!note?.trim()||note.length>1000||
-    Object.keys(input).length!==2+Number(other_material!==undefined)+Number(plot_scope!==undefined)+Number(world_scope!==undefined)||
-    plot_scope!==undefined&&!plot||world_scope!==undefined&&!lines.length||
+    Object.keys(input).length!==2+Number(other_material!==undefined)+Number(plot_scope!==undefined)+Number(world_scope!==undefined)+Number(authority_check!==undefined)+Number(input.finding!==undefined)||
+    input.finding!==undefined&&(!track||target.status!=='pending'||requested!=='approved')||
+    plot_scope!==undefined&&!plot||world_scope!==undefined&&!lines.length&&!rule||authority_check!==undefined&&!rule||
     other_material!==undefined&&(!extra.length||!summaryForms.lg_outline_review.properties.other_material.enum.includes(other_material)))
     throw Error('需要独立核对同一版摘要并给出判断依据')
   if(extra.length&&requested==='approved'&&!compatibleMaterial.includes(other_material))
     throw Error('请用 other_material 整体评估补充章。遗漏、反例或效力不明须 rejected 并解释，不能直接批准')
-  const checked=checkedDecision(source,target,lines,input)
+  if(track&&target.status==='no_change'&&requested==='approved')checkClockLead(source,prior.item,note,'reason')
+  const checked=track?checkedTrack(source,target,input):checkedDecision(source,target,lines,input)
   const {plotReview,worldOrigin,decision,reason}=checked
   const unchanged=previousSummary(source,prior.item)?'needs_review':'no_change'
   const result=target.status==='no_change'?{status:decision==='approved'?unchanged:'rejected'}:
-    outline.review(source.path,target.token,{decision,reason,...worldOrigin&&{worldOrigin},...plotReview&&{plotReview}},task.child)
+    outline.review(source.path,target.token,isSlot(source.summary_target)?
+      {items:[{ref:target.review_items[0].ref,decision,reason,...checked.checked&&{checked:checked.checked}}]}:
+      {decision,reason,...worldOrigin&&{worldOrigin},...plotReview&&{plotReview}},task.child)
   return {...result,reason,...other_material&&{other_material},
     ...worldOrigin&&{world_scope:{voice:worldOrigin.voice,at:world_scope.at,...world_scope.speaker_at&&{speaker_at:world_scope.speaker_at}}},
     ...plotReview&&{plot_scope:{focus:plotReview.focus,stage:plotReview.stage,at:plot_scope.at}}}
@@ -227,7 +315,7 @@ export function assessSummary(outline,store,source,task,input){
 
 function written(item,source){
   const {text,basis,evidence}=item
-  return {text,basis,evidence:evidence.map(e=>{
+  return {text,basis,...item.fact&&{fact:item.fact},evidence:evidence.map(e=>{
     const point=chapterPoint(source,e)
     const ch=point&&source.chapters.find(c=>c.number===point.chapter)
     if(!ch||!ch.paragraphs[point.paragraph-1]?.includes(e.quote))
@@ -259,7 +347,7 @@ function guidance(status,revision,stale,worldScope){
 export async function syncSummary(runtime,{source_id,commit_approved}){
   const {agent,ctx,source,signal,route,active,store,outline}=runtime
   const {section,title,id}=source.summary_target
-  const read=()=>priorSummary(outline,source,id)
+  const read=()=>priorSummary(outline,source,id,source.summary_target.module)
   const tag=tagFor({source_id,commit_approved})
   const previous=summaryReceipt(store,agent,{source_id,commit_approved})
   if(previous){
@@ -267,10 +355,29 @@ export async function syncSummary(runtime,{source_id,commit_approved}){
     return previous
   }
   const initial_revision=read().revision
-  const run=(action,inputs,round)=>runRoutedMember(ctx,agent,{assignment:{
-    role:'analysis',source_id,operation:tag+'-'+round+'-'+action,
-    objective:source.brief,outline_action:action,inputs
-  }},signal,route,active,store)
+  const run=async(action,inputs,round)=>{
+    const op=tag+'-'+round+'-'+action
+    const perform=operation=>runRoutedMember(ctx,agent,{assignment:{
+      role:'analysis',source_id,operation,objective:source.brief,outline_action:action,inputs
+    }},signal,route,active,store)
+    try{return await perform(op)}
+    catch(error){
+      signal.throwIfAborted()
+      if(action!=='review'||!trackFor(source.summary_target.module))throw error
+      const failed=store.tasks(agent.id).find(t=>t.operation===op)
+      // No automatic retry of a rejection, transport failure, invalid
+      // submission, change of version or exhausted experiment budget.
+      if(failed?.status!=='failed'||failed.stop_reason!=='max-tokens'||failed.artifact||
+         failed.outline_errors||failed.sync_step!=='lg_outline_review'||failed.sync_requests!==1||
+         failed.source_id!==source_id||!isDeepStrictEqual(failed.inputs,inputs)||
+         store.memberAtLimit(failed.id)||store.requestSnapshot(agent.id).budget.remaining===0||
+         read().revision!==initial_revision)throw error
+      const proposal=store.task(inputs[0]).artifact
+      if(proposal?.token?outline.inspect(source.path,proposal.token).status!=='pending':proposal?.status!=='no_change')throw error
+      route.summaryRetry=failed.id
+      try{return await perform(op+'-retry')}finally{delete route.summaryRetry}
+    }
+  }
   const invoke=routedTools(ctx,agent,signal,route)
   const rounds=[]
   function finish(status,extra={}){
@@ -278,8 +385,11 @@ export async function syncSummary(runtime,{source_id,commit_approved}){
     if(revision!==initial_revision+Number(status==='written'))throw Error('核实时摘要已变化，请重新定位')
     const stale=source.author_request?.previous_summary&&status!=='written'
     const scope=rounds.at(-1).world_scope??(status==='no_change'?worldOrigin:undefined)
-    const receipt=previewOutcome(source.author_request,{status,section,title,read:source.chapters.map(c=>c.number),initial_revision,revision,rounds,
+    const receipt=previewOutcome(source.author_request,{status,section,title,...isSlot(source.summary_target)&&{module:source.summary_target.module},read:source.chapters.map(c=>c.number),initial_revision,revision,rounds,
       count:Number(status==='written'),...scope&&{source_voice:scope.voice},...guidance(status,revision,stale,scope),...extra})
+    if(source.author_request?.multiple_items&&['written','no_change','read_only'].includes(status)){
+      receipt.coverage='只核过「'+trackFor(source.summary_target.module).label+'」。请对照原 choices 和预览，有其他独立变化时继续调用对应 source_id。已在摘要中提过不等于已分项审查。无独立依据不必调用。'
+    }
     store.update(rounds[0].proposal,{summary_receipt:receipt})
     return receipt
   }
@@ -301,7 +411,10 @@ export async function syncSummary(runtime,{source_id,commit_approved}){
     if(review.artifact.world_scope)part.world_scope=review.artifact.world_scope
     if(status==='no_change'||status==='needs_review')return finish(status)
     if(status==='rejected'){
-      if(round===0)route.feedback=reason
+      if(round===0){
+        route.feedback=reason
+        if(token&&trackFor(source.summary_target.module))route.rejectedReview=review.id
+      }
       continue
     }
     if(status!=='approved'||!token||token!==proposal.artifact.token)throw Error('未取得独立批准的同一版摘要')

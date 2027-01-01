@@ -1,6 +1,6 @@
 import catalog from '../../lg-books/src/story-data/catalog.json' with {type:'json'}
 import {storyFieldLabels} from '../../lg-books/src/story-data/labels.js'
-import {plotGroups,environmentGroups} from './plot-environment-protocol.js'
+import {plotGroups,environmentGroups,progressGuide,ruleGuide,trackGuides} from './plot-environment-protocol.js'
 import {recordGuide} from './protocol-guide.js'
 import {recordExamples} from './record-examples.js'
 import {checkShape,checkValue,exact,named} from './registration.js'
@@ -13,8 +13,8 @@ function recordFields(id,label,types){
   }))}
 }
 export const sectionProtocol={
-  plot:[...plotGroups,recordFields('plot','情节资料字段',['event','thread','revelation','plan','analysis','requirement'])],
-  world:[...environmentGroups,recordFields('world','环境资料字段',['world_rule','entity','scene'])]
+  plot:[...plotGroups,progressGuide,...trackGuides('plot'),recordFields('plot','情节资料字段',['event','thread','revelation','plan','analysis','requirement'])],
+  world:[...environmentGroups,ruleGuide,...trackGuides('world'),recordFields('world','环境资料字段',['world_rule','entity','scene'])]
 }
 
 export const protocolDomains={people:'人物',plot:'情节',world:'环境'}
@@ -59,6 +59,7 @@ function appendGuide(groups,op){
     return
   }
   const group=groups.find(g=>g.id===op.group)
+  if(group?.reviewed)throw Error('已审 Main 的事项和引文规则由登记协议维护，请另选创作类别')
   if(!group||group.id===op.section)throw Error('请选择可扩展的创作类别；作品资料字段由 Books 定义。')
   if(op.type==='add_guide_facet'){
     exact(op,['type','section','group','facet'])

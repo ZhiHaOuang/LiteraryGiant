@@ -1,3 +1,4 @@
+import {domainLabel,isNarrative,progressModule,ruleModule,tracks} from './narrative-items.js'
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {ChartNoAxesCombined,ChevronRight,ClipboardList,ListFilter} from 'lucide-react'
 import {storyFieldLabels,storyTypeSections,storySectionLabels as sections} from '../../lg-books/src/story-data/labels.js'
@@ -244,10 +245,10 @@ function MainEntries({items,groups,order,path,onCompare}){
         const review=item.reviewLocations??item.skillProof?.reviewLocations
         const positions=item.chapters?.map(id=>order.get(id)).filter(Boolean).sort((a,b)=>a-b)
         return <div key={JSON.stringify([item.module,item.key])} data-shared-label={field?.label&&field.shape?.members?.[0]?.label===field.label||undefined}>
-          <dt>{pending?'认知 · 待复核':challenged?'认知 · 待核':heldSkill?'技能 · 待核':item.sourceVoice??field?.label??item.facet??group?.label??item.module}
+          <dt>{pending?'认知 · 待复核':challenged?'认知 · 待核':heldSkill?'技能 · 待核':domainLabel(item.module)??item.sourceVoice??field?.label??item.facet??group?.label??item.module}
             {!pending&&item.beliefProof&&<BeliefEdition revision={item.revision} entry={item} proof={item.beliefProof}/>}
           </dt>
-          <dd>{item.module==='core@1.summary'?<SummaryValue compact key={item.revision} plotCheck={item.plotCheck} text={item.value} freshness={item.freshness} revision={item.revision}/>:
+          <dd>{isNarrative(item.section,item.module)?<SummaryValue compact module={item.module} fact={item.fact} key={item.revision} plotCheck={item.plotCheck} text={item.value} freshness={item.freshness} revision={item.revision}/>:
             heldSkill?<><span>{item.structured.name}</span>
               <ReviewDisclosure key={item.revision} label="独审待核 · 查看已登记技能">
                 <RegistrationValue shape={field.shape} value={displayed} compact skill={skill}/>
@@ -422,6 +423,8 @@ function CurrentBook({book,protocol,registration,storage,refresh,onUsage}){
   useEffect(()=>{if(usage)onUsage?.(book.path,usage)},[book.path,usage,onUsage])
   const groups=useMemo(()=>new Map([
     ['core@1.summary',{label:'Summary',facets:[]}],
+    [progressModule,{label:'Event progress',facets:[]}],[ruleModule,{label:'Rule attribution',facets:[]}],
+    ...tracks.map(t=>[t.module,{label:t.en,facets:[]}]),
     ...englishCharacterGroups(protocol.groups).map(g=>[g.module,g]),
     ...registration.categories.map(c=>[moduleFor(c.id),{label:c.label,facets:c.fields}])
   ]),[protocol,registration])

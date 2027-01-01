@@ -192,6 +192,8 @@
 .lgd-current-belief .lg-quote-trigger::before {content:"";border:4px solid transparent;border-left-color:currentColor}
 .lgd-current-belief .lg-quote-trigger[aria-expanded=true]::before {transform:rotate(90deg) translateX(2px)}
 :is(.lg-main-quotes,.lg-summary-links) summary:focus-visible,.lgd-current-belief .lg-quote-trigger:focus-visible {outline:2px solid currentColor;outline-offset:2px;border-radius:2px}
+.lg-narrative-finding .lg-report-time {display:flex;flex-wrap:wrap;column-gap:1em}
+.lg-narrative-finding .lg-report-time > small {max-width:100%;min-width:0;overflow-wrap:anywhere}
 .lg-summary-change {margin-block:4px 6px;font-size:12px;line-height:1.6}
 .lg-summary-change small {display:block;font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 .lg-summary-change :is(ins,del) {border-radius:3px;color:inherit;box-decoration-break:clone;-webkit-box-decoration-break:clone}

@@ -7,7 +7,7 @@ import {chapterNoteLimit,emptyBoard,validateBoard} from '../src/board.js'
 import {panelProgress,projectReminders,teamActivity,turnMembers,workFeed,publicEvent} from '../src/activity.js'
 import {plotStatus} from '../src/plot-status.js'
 import {reportChapterStep,requireWriteStep,renderChapterReply} from '../src/chapter-work.js'
-import {assessPlanning,coverageCorrection} from '../src/planning-outcome.js'
+import {assessPlanning,coverageCorrection,outcomeLines} from '../src/planning-outcome.js'
 import {allowPlanningCall,planningGuard,checkUpdateFields} from '../src/planning-tools.js'
 import {updateSchema} from '../src/board.js'
 import {receivePlan,planningIntegration,choiceBeforeCards,savedWork,restoreWork,decisionBoard,branchOptions,waitingSteps,planningLink,resumePlanning,singleCardBoard} from '../src/planning-handoff.js'
@@ -341,4 +341,22 @@ test('unproductive integration cannot rotate tools or fresh pending ids forever'
  const retry=restoreWork({id:'new',work:savedWork(work,{retry:true})},1,1,'again')
  assert.ok(allowPlanningCall(retry,request))
  assert.ok(allowPlanningCall({},{tools:[{name:'unrelated'}]}))
+})
+
+test('a checked archive is distinguished from missing manuscript text without adopting an option',()=>{
+ const work=assignment()
+ Object.assign(work.candidate,{basis:{archive_domain:'world',chapters:[],records:[],checks:[]},source:{chapters:[]},
+   metrics:{received:2,tradeoffs:true,checked:0,checks:0,archive:{domain:'world',cited:1,hit:false}}})
+ const receipt=receivePlan(work)
+ assert.equal(receipt.steps[0].status,'done')
+ assert.match(receipt.summary,/已审环境档案 · 分析引用 1 项 · 未核正文/)
+ assert.doesNotMatch(outcomeLines(receipt.outcome).join(' '),/引文定位|缺材料/)
+ assert.equal(receipt.outcome.changedCards,0)
+ assert.equal(receipt.outcome.checked,0)
+ work.candidate.metrics.archive={domain:'plot',cited:0,hit:true}
+ assert.match(receivePlan(work).summary,/已审情节档案 · 规划检索命中/)
+ work.candidate.metrics.archive.hit=false
+ const missing=receivePlan(work)
+ assert.match(missing.summary,/未取得匹配事项/)
+ assert.equal(missing.steps[0].status,'partial')
 })

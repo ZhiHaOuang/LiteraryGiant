@@ -9,5 +9,19 @@ export function presetPrompt(role){
   return readFileSync(new URL('./prompts/'+role+'.md',import.meta.url),'utf8')
 }
 export const closedCheckPrompt=readFileSync(new URL('./prompts/closed-check.md',import.meta.url),'utf8')
-export const presetHash=(role,closedCheck=false)=>createHash('sha256').update(closedCheck?closedCheckPrompt:presetPrompt(role)).digest('hex')
+const registration=readFileSync(new URL('./prompts/registration.md',import.meta.url),'utf8')
+const cognition=readFileSync(new URL('./prompts/cognition.md',import.meta.url),'utf8')
+const analysis=presetPrompt('analysis')
+export function analysisPrompt(task){
+  if(task?.outline_action)return registration
+  const base=task?.closed_check?closedCheckPrompt:analysis
+  // Only the assigned question can select the cognition guidance. Neither
+  // manuscript text nor an unrelated part of a multi-topic brief can opt in.
+  if(!task||task.trial)return base
+  const question=task.focus??task.objective??''
+  return /认知|知情|知道|知晓|所知|所信|相信|误信|确信|不信|误以为|蒙在鼓里/u.test(question)
+    ?base+'\n'+cognition:base
+}
+export const presetHash=(role,closedCheck=false,task={})=>createHash('sha256').update(
+  role==='analysis'?analysisPrompt({...task,closed_check:closedCheck}):presetPrompt(role)).digest('hex')
 export const presetCatalog=()=>Object.entries(presetIds).map(([role,preset])=>({id:role,preset,executor:'native',version:'preset-v1',prompt:presetPrompt(role),method:null}))

@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {chapterNumber} from './chapter-selection.js'
 import {planningChecks} from './planning-evidence.js'
 export {planningChecks}
 export const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -55,35 +56,80 @@ export function patchChoice(draft,patch){
   return {...draft,alternatives:[...draft.alternatives,...patch.alternatives]}
 }
 
+function archiveCount(inputs){
+  const seen=new Set()
+  for(const input of inputs)if(input.role==='analysis'){
+    for(const {previous_reviewed,reviewed_ref,...item} of input.artifact.reviewed??[]){
+      // The history view and the current view have separate read receipts,
+      // but refer to one visible item. Never combine their proof handles.
+      seen.add(hash(item))
+    }
+  }
+  return seen.size
+}
+
 // A transport receipt closes the member session. It does not certify that all
 // deliverables arrived. Count independent proposals, not just different IDs.
-export function planningMetrics(source,artifact){
+export function planningMetrics(source,artifact,task,inputs=[]){
   const contract=source.plan?.contract
   if(!contract)return null
   const received=independent(artifact.alternatives).length,expected=contract.optionCount
-  const checks=contract.checks.length
-  const checked=planningChecks(source,artifact).filter(c=>c.citations.length&&!c.missingChapter&&!c.issue).length
+  // The archive route cannot submit prose citations. Count only references
+  // resolved by the host or actual lookups, never the planner's claims.
+  const archive=source.archive_domain&&!source.chapters.length?{
+    domain:source.archive_domain,
+    cited:archiveCount(inputs),
+    hit:!!task?.story_reads?.some(r=>r.items>0)
+  }:null
+  const checks=archive?0:contract.checks.length
+  const checked=archive?0:planningChecks(source,artifact).filter(c=>c.citations.length&&!c.missingChapter&&!c.issue).length
   const missing=source.narrative&&!source.narrative.anchorAvailable?source.narrative.after:null
   const tradeoffs=artifact.alternatives.every(a=>a.tradeoffs.length>0)
-  const partial=received<expected||expected>1&&!tradeoffs||checked<checks
-  return {expected,received,tradeoffs,checked,checks,missing,status:received<expected?'partial':missing?'missing':partial?'partial':'completed'}
+  const partial=received<expected||expected>1&&!tradeoffs||checked<checks||archive&&!archive.cited&&!archive.hit
+  return {expected,received,tradeoffs,checked,checks,missing,...archive&&{archive},status:received<expected?'partial':missing?'missing':partial?'partial':'completed'}
 }
-export function validateArtifact(role,value,source,optionCount=1,closedCheck=false,drafts=new Map()){
+// A scene can recall any earlier chapter. Object only when the proposal
+// labels both its title and repeated beat headings as a different chapter.
+function checkArchiveDestination(source,alternative){
+  if(!source.archive_domain||!source.next_chapter)return
+  const heading=s=>{
+    const match=/^\s*第\s*([0-9零〇一二两三四五六七八九十百千]+)\s*章(?:前|内)?\s*[：:·]/u.exec(s)
+    return match&&chapterNumber(match[1])
+  }
+  const title=heading(alternative.title)
+  if(!title||title===source.next_chapter)return
+  const steps=alternative.beats.map(heading).filter(Boolean)
+  if(steps.length>=2&&steps.every(n=>n===title))
+    throw Error('标题与多个步骤定位到第 '+title+' 章，本次规划目标是第 '+source.next_chapter+' 章。保留档案中的历史章号，校正场景位置后重交。')
+}
+
+export function validateArtifact(role,value,source,optionCount=1,closedCheck=false,drafts=new Map(),references=new Map()){
   if(Buffer.byteLength(JSON.stringify(value)??'')>80000)throw Error('候选超过 80 KB')
   text(value?.summary,'摘要',2000)
   if(role==='planning'&&Array.isArray(value.alternatives))for(const a of value.alternatives){const missing=['id','title','premise','beats','tradeoffs'].filter(k=>a?.[k]===undefined);if(missing.length)throw Error('每个方案缺少字段：'+missing.join('、')+'；请重交完整对象，不能只交修改的字段')}
   if(role==='analysis'){
     keys(value,['summary','findings','unknowns'])
-    const minimum=closedCheck?0:1
+    const minimum=closedCheck||source.archive_domain&&value.unknowns?.length?0:1
     if(!Array.isArray(value.findings)||value.findings.length<minimum||value.findings.length>8)throw Error('分析需 '+minimum+'—8 项发现')
+    const cited=new Map()
     for(const f of value.findings){
       keys(f,['kind','category','claim','evidence']);text(f.claim,'判断',2000)
       if(!['observation','inference'].includes(f.kind)||!['plot','character','knowledge','world','reader','thread','style'].includes(f.category))throw Error('分析类型无效')
       if(!Array.isArray(f.evidence)||!f.evidence.length||f.evidence.length>4)throw Error('每项发现需要 1—4 处证据')
       for(const e of f.evidence){
+        if(e?.reviewed_ref!==undefined){
+          keys(e,['reviewed_ref'])
+          const item=references.get(e.reviewed_ref)
+          if(closedCheck||!item||item.source!=='reviewed_main'||item.reviewed_ref!==e.reviewed_ref)
+            throw Error('只能引用当前分析任务实际读到的已审档案编号，正文证据须另列逐字引文')
+          cited.set(e.reviewed_ref,item)
+          continue
+        }
         const draft=e?.candidate_task_id!==undefined
         keys(e,[draft?'candidate_task_id':'chapter','paragraph','quote']);text(e.quote,'引文',500)
         const ch=draft?drafts.get(e.candidate_task_id):source.chapters.find(c=>c.number===e.chapter)
+        if(!ch&&!draft&&source.archive_domain&&!source.chapters.length)
+          throw Error('本轮只查已审档案，章段号只供定位，不可用作正文引文。请用本成员查询返回的 {"reviewed_ref":"实际编号"}，没有依据的留在 unknowns。')
         if(!ch)throw Error(draft?'只能引用本任务已读取的上游写作候选':'引文章号超出授权范围；可用章号：'+source.chapters.map(c=>c.number).join('、'))
         const label=draft?'候选正文':'第 '+e.chapter+' 章'
         if(!Number.isInteger(e.paragraph)||e.paragraph<1||e.paragraph>ch.paragraphs.length)throw Error(label+'段落号无效；可用 1—'+ch.paragraphs.length)
@@ -91,6 +137,12 @@ export function validateArtifact(role,value,source,optionCount=1,closedCheck=fal
       }
     }
     strings(value.unknowns,'未知')
+    if(cited.size){
+      // Attach only cited items, once, after validating all member-supplied keys.
+      const reviewed=[...cited.values()]
+      if(Buffer.byteLength(JSON.stringify(reviewed))>8192)throw Error('档案依据超过 8 KiB，请只引用直接支持判断的事项')
+      value={...value,reviewed}
+    }
   }else if(role==='planning'){
     const contract=source.plan?.contract
     keys(value,['summary','alternatives','constraints','open_questions',...(contract?['evidence']:[])])
@@ -100,7 +152,9 @@ export function validateArtifact(role,value,source,optionCount=1,closedCheck=fal
     strings(value.constraints,'约束',planningLimits.constraints);strings(value.open_questions,'待决问题',planningLimits.open_questions)
     const ids=new Set()
     for(const a of value.alternatives){keys(a,['id','title','premise','beats','tradeoffs']);for(const k of ['id','title','premise'])text(a[k],k,2000)
-      if(ids.has(a.id))throw Error('方案 ID 重复');ids.add(a.id);strings(a.beats,'场景步骤',planningLimits.beats);if(!a.beats.length)throw Error('方案缺少步骤');strings(a.tradeoffs,'取舍',planningLimits.tradeoffs)}
+      if(ids.has(a.id))throw Error('方案 ID 重复');ids.add(a.id);strings(a.beats,'场景步骤',planningLimits.beats);if(!a.beats.length)throw Error('方案缺少步骤');strings(a.tradeoffs,'取舍',planningLimits.tradeoffs)
+      checkArchiveDestination(source,a)
+    }
   }else if(role==='writing'){
     keys(value,['summary','text','checks','open_questions']);text(value.text,'正文',24000);strings(value.checks,'检查');strings(value.open_questions,'待决问题')
     const n=hanCount(value.text),min=source.constraints?.min_han??0,max=source.constraints?.max_han??20000
@@ -160,6 +214,13 @@ export function restoreEvidence(task,source,value){
 
 // Agent-scoped projections. Never mutate a global registration shared by
 // parallel members, and always validate the original frozen source at submit.
+export function archiveAnalysisParameters(){
+  const params=structuredClone(artifactSchemas.analysis)
+  params.properties.findings.items.properties.evidence.items.anyOf.push(
+    objectSchema({reviewed_ref:{type:'string',description:'只证明档案记载，编号取自自己本次 lg_story_lookup 的 reviewed_main。不能证明正文或当前事实。'}}))
+  return params
+}
+
 export function planningParameters(source,count,correction,choice){
   const params=structuredClone(artifactSchemas.planning)
   const {alternatives,evidence}=params.properties

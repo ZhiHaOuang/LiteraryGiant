@@ -1,3 +1,5 @@
+import {chapterTopic,windowSources,windowSelection} from './summary-window.js'
+import {requestedSlot,eventPrefix,progress,attribution,trackFor} from './summary-domain.js'
 import {hash,objectSchema} from './contracts.js'
 import {prepareSource} from './context.js'
 import {chapterConflict} from './outline-receipt.js'
@@ -7,7 +9,7 @@ import {lookupSchema} from './outline-lookup.js'
 import {aliasConflict,sameLabel,summaryDirectory} from './summary-locator.js'
 
 export const findSchema=objectSchema({
-  name:{type:'string',minLength:1,maxLength:80,description:'按作者原话填写人物称呼或事项。按单章登记时照抄引号内原题，或原句“发生的…事件”“…的环境”里的完整事件名、地名，不含“事件”“的环境”，不另拟题。'}
+  name:{type:'string',minLength:1,maxLength:80,description:'按作者原话填写人物称呼或事项，选章梳理时只传 section、name。完整照抄“梳理”之后的主题，保留“与”连接的两部分和“的”，不要拆成关键词。不带末尾“的变化”或“这条线索”。事件进度或规则归属填事件或规则的主题名，不带“的事件进度”“的签发资格”等字段名。按单章登记时照抄引号内原题，或原句“发生的…事件”“…的环境”里的完整事件名、地名，不含“事件”“的环境”，不另拟题。'}
 })
 Object.assign(findSchema.properties,{
   section:{type:'string',enum:['people','plot','world'],description:'人物认知或能力 people（默认），情节 plot，环境或设定 world。'},
@@ -37,8 +39,13 @@ function identify(matches,name,clause){
 
 // Unknown material between matching runs may change the actor, polarity or
 // geographical scope. Only admit short, explicit refinements of the request.
-function refinement(topic,before,extra,after){
+function refinement(topic,before,extra,after,signing){
   if(/不|未|无|免|非|伪|假|作废|取消|撤销|改为|代替|冒充|以外|之外/u.test(extra))return false
+  // Only a named signing-authority request may omit the requirement
+  // between the action and its document. A denial or a different action
+  // cannot grant the same write. Ordinary summaries keep the stricter rule.
+  if(signing&&before.length>=2&&after.length>=2&&
+     /^(?:所需要?|(?:需要?|须|必须)由?\p{Script=Han}{1,6}(?:[或和及]\p{Script=Han}{1,6})?签发)$/u.test(extra))return true
   if(topic.startsWith(before+'所需'))
     return /^(?:需要?|须|必须)(?:有|持有?|携带|出示|提供)?(?:由?\p{Script=Han}{1,4}(?:[或和及]\p{Script=Han}{1,4})?(?:签发|核发|开具|颁发))?$/u.test(extra)
   if(/第一次|首次|初次/u.test(topic)){
@@ -52,7 +59,7 @@ function refinement(topic,before,extra,after){
 }
 
 // Broad coverage can veto a conflicting title, but cannot grant a write.
-function covers(label,topic,grant=false){
+function covers(label,topic,grant=false,signing=false){
   if(label===topic)return true
   const terms=topic.replace(/(?:所需要?|第一次|首次|初次)/gu,'')
   if(terms.length<4||!label.startsWith(terms.slice(0,2))||!label.endsWith(terms.slice(-2)))return false
@@ -60,7 +67,7 @@ function covers(label,topic,grant=false){
   let offset=0,run=0,extra=''
   for(const c of label){
     if(terms[offset]===c){
-      if(grant&&extra&&!refinement(topic,terms.slice(0,offset),extra,terms.slice(offset)))return false
+      if(grant&&extra&&!refinement(topic,terms.slice(0,offset),extra,terms.slice(offset),signing))return false
       extra=''
       offset++;run++
     }else{
@@ -81,7 +88,7 @@ export function summaryConflict(reserved,id,title){
 
 const lead=/^(?:请|帮我|给我|麻烦|先|只(?=把|将|核实|核对|查证|梳理|整理|分析|看看|查一下|提取)|把|将|核实|核对|查证|梳理|整理|分析|看看|查一下|一下|提取|这本书)+/u
 
-function requestedTopic(section,text,name,directory){
+function requestedTopic(section,text,name,directory,slot){
   const event=section==='plot'&&namedPlotEvent(text)
   if(event)return event===name?name:false
   const scope=writeScope(text)
@@ -91,7 +98,8 @@ function requestedTopic(section,text,name,directory){
   if(/正文|稿件|人物资料/u.test(part)||other.test(part))return false
   // “只登记” narrows the action. “只有 / 只许 / 只能” in the
   // requested title narrows the rule itself and must survive matching.
-  const clean=(/^(?:请|帮我|给我|麻烦|先|\s)*只$/u.test(before)?before.slice(0,-1):before)+after
+  const prefix=slot&&/^(?:请|并|请帮我)?按需$/u.test(before)?'':before
+  const clean=(/^(?:请|帮我|给我|麻烦|先|\s)*只$/u.test(prefix)?prefix.slice(0,-1):prefix)+after
   const here=compact(part).includes(compact(name))
   const clause=here?clean:precedingTopic(parts,index)
   if(!clause||!compact(clause).includes(compact(name))||other.test(clause)||
@@ -102,23 +110,26 @@ function requestedTopic(section,text,name,directory){
   // A literal title or alias such as “前三章禁航” must not become a
   // different item “禁航”. Only remove the prefix outside the named topic.
   const limited=withoutTopicLimit(literal)
-  const label=limited===literal?literal:limited.replace(lead,'').trim()
+  const subject=limited===literal?literal:limited.replace(lead,'').trim()
+  const label=slot?subject.replace(slot.suffix,''):subject
   if(label!==literal&&(!compact(label).includes(compact(name))||
      directory.some(row=>[row.title,...row.aliases??[]].some(n=>compact(n)===compact(literal)))))return false
   if(label.length<2||label.length>80||/(?:并且?|同时|另|以及|然后|转而|改为|[、])/u.test(label))return false
   return label
 }
 
-function titleDecision(section,text,name,candidate,directory){
-  const label=requestedTopic(section,text,name,directory)
+function titleDecision(section,text,name,candidate,directory,slot){
+  const label=requestedTopic(section,text,name,directory,slot)
   if(!label)return {}
   if(aliasConflict(directory,candidate.id,candidate.title)||aliasConflict(directory,candidate.id,label))return {ambiguous:true}
   const topic=compact(label)
   // An alias or an old title can reveal ambiguity, never grant permission
   // against a differently named current Main.
-  const covered=directory.filter(m=>[m.title,...m.aliases??[]].some(n=>covers(compact(n),topic)))
+  const prefix=title=>slot?.module===progress&&candidate.kind==='event'&&eventPrefix(compact(title),topic)
+  const covered=directory.filter(m=>[m.title,...m.aliases??[]].some(n=>covers(compact(n),topic)||prefix(n)))
   if(covered.length>1)return {ambiguous:true}
-  if(covered[0]?.id!==candidate.id||covered[0]?.title!==candidate.title||!covers(compact(candidate.title),topic,true))return {}
+  const signing=slot?.module===attribution&&/签发(?:资格|权限)/u.test(text)
+  if(covered[0]?.id!==candidate.id||covered[0]?.title!==candidate.title||!covers(compact(candidate.title),topic,true,signing)&&!prefix(candidate.title))return {}
   // Bind the first heading to the author's topic, never let an unreviewed
   // extraction title turn an allegation into a world rule. Existing titles stay.
   return {heading:covered[0].registered||compact(candidate.title)===topic?candidate.title:label}
@@ -160,13 +171,16 @@ function exactChapter(brief,input,title,section,number){
 // A hand-written briefing cannot turn a failed lookup into another grant.
 export function checkManualSummary(agent){
   const {brief,single}=authorRequest(agent,true)
+  if(brief&&chapterTopic(brief))throw Error('按章节核对独立事项须先定位原题，禁止改用手工登记')
   if(brief&&namedChapter(brief,undefined,single))throw Error('单章题名登记只接受定位后的核对。定位不明请先澄清，不能改用手工提议。只读分析请省略 outline_action。')
 }
 
 function resolve(books,path,agent,input,onClarify,replay=false){
-  const {section,name,through_chapter,subject,skill}=input
+  const {section,through_chapter,subject,skill}=input
   const {text,brief,binding,single,topic}=authorRequest(agent)
   const chapter=namedChapter(brief,input,single)
+  const slot=!chapter&&requestedSlot(section,text,input.name)
+  const name=slot?.name??input.name
   if(chapter){
     const lookup={section,name,through_chapter:chapter}
     if(single)Object.assign(binding,{allowed:single.allowed,create_only:true,standalone:true,lookup})
@@ -197,9 +211,12 @@ function resolve(books,path,agent,input,onClarify,replay=false){
     throw Error('请按作者原话提供情节或环境中的一个具体事项，不附加人物对象或自拟标题')
   const limit=readingCutoff(brief,through_chapter)
   const lookup={section,name,...limit&&{through_chapter:limit}}
-  const {matches,total,directory,reserved,previous,through_chapter:through}=summaryDirectory(books,path,lookup,false,binding.allowed)
+  const {matches,total,directory,reserved,previous,through_chapter:through}=summaryDirectory(books,path,lookup,false,binding.allowed,slot?.module)
   const candidate=identify(matches,name,clause)
-  const {heading,ambiguous}=candidate?titleDecision(section,text,name,candidate,directory):{}
+  if(slot&&candidate&&!(trackFor(slot.module)?candidate.kind==='summary'||(section==='plot'?['event','thread'].includes(candidate.kind):candidate.kind==='world_rule'):
+    candidate.kind===(slot.module===progress?'event':'world_rule')))
+    throw Error('请先确认目录项是事件或世界规则，不能用线索、地点等其他条目代填')
+  const {heading,ambiguous}=candidate?titleDecision(section,text,name,candidate,directory,slot):{}
   const renew=previous&&heading===name&&candidate?.title===name
   const conflicts=renew?reserved.filter(row=>row.id!==candidate.id):reserved
   if(ambiguous||candidate&&summaryConflict(conflicts,candidate.id,heading??candidate.title))
@@ -222,15 +239,20 @@ function resolve(books,path,agent,input,onClarify,replay=false){
   const {aliases}=directory.find(m=>m.id===id)
   const labels=hash([candidate.kind,[...new Set([title,candidate.title,...aliases])].sort()])
   const source=prepareSource(books,path,{brief,chapters,through_chapter:through},
-    {...binding,lookup,labels,...renew&&{previous_summary:previous}},{id,title,section})
+    {...binding,lookup,labels,...renew&&{previous_summary:previous},
+      ...candidate.event_positions&&{event_positions:candidate.event_positions}},
+    {id,title,section,...slot&&{module:slot.module}})
   return {source}
 }
 
-export function findSummary(books,path,agent,input,store,onClarify){
+export function findSummary(books,path,agent,input,store,onClarify,outline){
+  const window=windowSources(books,path,agent,input)
+  if(window)return windowSelection(window,store,agent,outline?.())
   const result=resolve(books,path,agent,input,onClarify)
   if(!result.source)return result
   const {source}=result
   return {status:'located',source_id:store.source(agent.id,source),title:source.summary_target.title,
+    ...source.summary_target.module&&{item:trackFor(source.summary_target.module)?.label??(source.summary_target.module===attribution?'规则归属':'事件进度')},
     section:source.summary_target.section,chapters:source.chapters.map(c=>c.number),
     ...lookupIntent(source.author_request,source.author_request.previous_summary?
       '原档引文版本已过期。请按新版正文重新核实。':source.author_request.standalone?
@@ -241,6 +263,11 @@ export function checkSummarySource(books,path,agent,source,commit,replay=false){
   checkRequest(agent,source.author_request,commit)
   if(path!==source.path||!source.author_request.lookup||!source.summary_target)
     throw Error('本次来源不属于当前作品或未绑定目录项')
+  if(source.author_request.windowed){
+    const current=windowSources(books,path,agent,source.author_request.lookup,source.summary_target.module)
+    if(current?.length!==1||current[0].source.fingerprint!==source.fingerprint)throw Error('正文、题名或事项已变化，请重新定位')
+    return
+  }
   const result=resolve(books,path,agent,source.author_request.lookup,undefined,replay)
   // A successful renewal consumes the historical digest. Only replay
   // of its stored receipt may ignore that single difference.

@@ -64,11 +64,12 @@ export function replaceTrialParagraph(text,paragraph,replacement){
 }
 
 export function trialInputs(task,inputs){
-  if(task.trial?.step==='review'){
-    // Do not bias the independent reviewer with the writer's self-assessment.
-    return inputs.map(({id,role,artifact})=>({id,role,candidate:true,artifact:{text:artifact.text}}))
-  }
-  return inputs
+  if(task.trial?.step!=='review'&&!(task.role==='analysis'&&task.closed_check))return inputs
+  // Independent review sees the draft, never the writer's self-assessment.
+  // Keep the ID for citations and leave other explicitly assigned inputs intact.
+  return inputs.map(input=>input.role==='writing'
+    ?{id:input.id,role:input.role,candidate:true,artifact:{text:input.artifact.text}}
+    :input)
 }
 export function trialSubmission(task,artifact,store){
   if(task.trial?.step==='review'){

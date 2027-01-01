@@ -50,7 +50,7 @@ export function readCharacterIndex(directory,through_chapter,{reviewPositions=fa
 // The author lookup compares every eligible title, including names below the
 // display page. A name index does not build the bounded time graph or pass
 // through manuscript text, extracted claims, plans or dependency details.
-export function readSummaryIndex(directory,through_chapter){
+export function readSummaryIndex(directory,through_chapter,eventPositions=false){
  if(!Number.isSafeInteger(through_chapter)||through_chapter<1)throw Error('摘要索引需要阅读范围')
  const book=openBook(directory)
  try{
@@ -61,7 +61,8 @@ export function readSummaryIndex(directory,through_chapter){
    .map(({id,type,title,payload,approval,freshness,evidence})=>({
     id,type,title,approval,freshness,
     ...type==='entity'&&{payload:{entity_kind:payload.entity_kind,name:payload.name,aliases:payload.aliases??[]}},
-    evidence:evidence.map(({document_id,version_id})=>({document_id,version_id}))
+    evidence:evidence.map(({document_id,version_id,paragraph})=>({document_id,version_id,
+      ...eventPositions===true&&type==='event'&&{paragraph}}))
    }))
   book.verify()
   return rows

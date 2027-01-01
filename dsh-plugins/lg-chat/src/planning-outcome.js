@@ -44,6 +44,12 @@ export function recordPreparation(store,id,messageId,p){
 
 // A step advance is a scheduling receipt. The visible result depends on the
 // returned candidates, source evidence and actual board changes for this turn.
+export function archiveLabel({domain,cited,hit}){
+  const scope={people:'人物',world:'环境',plot:'情节',all:''}[domain]??''
+  return ['已审'+scope+'档案',cited?'分析引用 '+cited+' 项':'',hit?'规划检索命中':'',
+    !cited&&!hit?'未取得匹配事项':'','未核正文'].filter(Boolean).join(' · ')
+}
+
 export function assessPlanning(work,steps,before,after){
   const contract=work?.contract
   if(!contract)return {steps}
@@ -51,10 +57,11 @@ export function assessPlanning(work,steps,before,after){
   const prepared=work.planning?.prepared
   const missing=metrics?.missing??(prepared&&!prepared.anchorAvailable?prepared.after:null)
   const expected=contract.optionCount,received=metrics?.received??0
-  const checks=contract.checks.length,checked=metrics?.checked??0
+  const archive=metrics?.archive
+  const checks=archive?0:contract.checks.length,checked=metrics?.checked??0
   const evidence=reviewResults(work)
   const supported=evidence?.filter(c=>c.verdict==='supported').length
-  const insufficient=checked<checks||supported!==undefined&&supported<checks
+  const insufficient=archive?!archive.cited&&!archive.hit:checked<checks||supported!==undefined&&supported<checks
   const optionsShort=received<expected||expected>1&&!metrics?.tradeoffs
   const pending=after?newPlanningChoices(before,after).length+after.beats.filter(b=>b.goalProposal&&
     !before.beats.some(old=>old.id===b.id&&old.goalProposal?.text===b.goalProposal.text)).length:0
@@ -72,7 +79,8 @@ export function assessPlanning(work,steps,before,after){
     let status='done'
     switch(kinds[i]){
       case 'evidence':
-        if(missing||!work.candidate?.source?.chapters?.length)status='missing'
+        if(archive)status=insufficient?'partial':'done'
+        else if(missing||!work.candidate?.source?.chapters?.length)status='missing'
         else if(!checks||insufficient)status='partial'
         break
       case 'options':
@@ -93,7 +101,7 @@ export function assessPlanning(work,steps,before,after){
   })
   const partial=optionsShort||insufficient||projected.some(s=>s.status==='partial')
   const status=pending?'waiting':missing||projected.some(s=>s.status==='missing')?'missing':partial?'partial':'done'
-  const outcome={expected,received,...comparison?{comparison}:{},missing,checks,checked,...evidence?{evidence,supported}:{},pending,changedCards:cards.length,
+  const outcome={expected,received,...archive&&{archive},...comparison?{comparison}:{},missing,checks,checked,...evidence?{evidence,supported}:{},pending,changedCards:cards.length,
     ...work.staged&&!after?{drafted:work.staged.rows.length}:{},
     ...work.batchMode&&work.candidate?.task_id?{planningTaskId:work.candidate.task_id}:{},
     kinds,cardStatus:projected.at(-1)?.status??null,matchedCards:matched,expectedCards:target?.total??null,
@@ -105,6 +113,7 @@ export function outcomeLines(outcome){
   if(!outcome)return []
   const {missing,expected,received,checked,checks,pending,hasResult,tradeoffs,changedCards,status}=outcome
   return [
+    outcome.archive?archiveLabel(outcome.archive):'',
     missing?'缺材料 · 第 '+missing+' 章未取得正文':'',
     hasResult&&received<expected?'部分完成 · 收到 '+received+' / '+expected+' 个独立候选':'',
     hasResult&&expected>1&&tradeoffs===false?'部分完成 · 方案取舍未列全':'',

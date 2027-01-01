@@ -1,3 +1,4 @@
+import {isNarrative} from './narrative-items.js'
 import React,{useState} from 'react'
 import {baseRegistration} from './registration.js'
 import {ReviewDisclosure} from './registration-value.jsx'
@@ -101,7 +102,7 @@ export function ExtractedQuotes({path,item,chapters,compact=true,chapter,childre
 
 export function MainQuotes({path,item,entry=item,compact=false,inline=false}){
   const {id,module,section,revision}=item
-  const summary=module==='core@1.summary'&&['plot','world'].includes(section)
+  const summary=isNarrative(section,module)&&['plot','world'].includes(section)
   const typed=section==='people'&&(module==='core@2.state'&&entry.facet==='knowledge'||
     module==='core@2.ability'&&entry.facet==='skill'||module==='core@2.relation'&&entry.facet==='bond')
   const proof=typed&&(item.entryProof?.[entry.key]??item.beliefProof??item.skillProof)

@@ -58,7 +58,7 @@ export function apply(ctx, config) {
     // Internal author-planning view. Avoid the dashboard's whole-book revision scan.
     storyRecordsAt:(path,through_chapter)=>readStoryTime(registered(path),{through_chapter,include_candidates:true}).records,
     characterIndexAt:(path,through_chapter,options)=>readCharacterIndex(registered(path),through_chapter,options),
-    summaryIndexAt:(path,through_chapter)=>readSummaryIndex(registered(path),through_chapter),
+    summaryIndexAt:(path,through_chapter,eventPositions)=>readSummaryIndex(registered(path),through_chapter,eventPositions),
     chapterRecordsAt:(path,through_chapter,documents)=>readChapterRecords(registered(path),through_chapter,documents),
     planningIndexAt:(path,through_chapter)=>readPlanningIndex(registered(path),through_chapter),
     narrativeRecordsAt:(path,through_chapter)=>readNarrativeRecords(registered(path),through_chapter),

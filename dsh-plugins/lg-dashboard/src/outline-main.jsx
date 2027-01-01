@@ -2,6 +2,7 @@ import React,{useContext,useEffect,useState} from 'react'
 import {StoryPages,outlineRequest,readOutline} from './story-preload.js'
 import {Card} from './charts.jsx'
 import {RegistrationField,SummaryValue,ReviewLocations} from '../../lg-storydata/src/registration-value.jsx'
+import {domainLabel} from '../../lg-storydata/src/narrative-items.js'
 import {MainQuotes} from '../../lg-storydata/src/main-quotes.jsx'
 import {SummaryReferences} from '../../lg-storydata/src/summary-references.jsx'
 import {StorySlide,useStoryReady} from './story-slide.jsx'
@@ -22,8 +23,8 @@ function Summary({item,path,onFollow,canCompare}){
    <dl className="lg-example-record lg-example-fields">
     {detail?detail.fields.filter(f=>f!==detail.direct).map(f=>
      <RegistrationField label={f.label} key={f.id}><FieldValues path={path} field={f} continuous={f.kind==='belief'}/></RegistrationField>
-    ):<RegistrationField label={summaryBasis(item)}>
-     <SummaryValue key={item.revision} plotCheck={item.plotCheck} text={item.text} freshness={item.freshness}/>
+    ):<RegistrationField label={[domainLabel(item.module),summaryBasis(item)].filter(Boolean).join(' · ')}>
+     <SummaryValue module={item.module} key={item.revision} plotCheck={item.plotCheck} fact={item.fact} text={item.text} freshness={item.freshness}/>
      {item.freshness==='stale'&&<ReviewLocations key={item.revision+'-review'} points={item.reviewLocations}/>}
     </RegistrationField>}
     {citations.length>0&&<RegistrationField label="原文依据">

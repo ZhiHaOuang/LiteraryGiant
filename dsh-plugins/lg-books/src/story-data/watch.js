@@ -22,11 +22,12 @@ export function watchStory(directory,signal){
  signal.throwIfAborted()
  const file=containedFile(directory,'.literarygiant/story.sqlite3',2_000_000_000)
  const folder=dirname(file),handles=new Map()
- let pending,previous,stream
+ let pending,followup,previous,stream
  function close(){
   for(const handle of handles.values())handle.close()
   handles.clear()
   clearTimeout(pending)
+  clearTimeout(followup)
   signal.removeEventListener('abort',close)
   stream?.close()
   stream=null
@@ -48,6 +49,7 @@ export function watchStory(directory,signal){
   }
  }
  function check(){
+  clearTimeout(followup)
   pending=null
   try{
    // macOS directory events alone can miss writes to an already-open WAL.
@@ -59,8 +61,13 @@ export function watchStory(directory,signal){
     return
    }
    const next=revisions(directory)
-   if(next!==previous)stream.enqueue(new TextEncoder().encode(next+'\n'))
-   previous=next
+   if(next!==previous){
+    previous=next
+    stream.enqueue(new TextEncoder().encode(next+'\n'))
+    // The client can commit immediately after a snapshot, before macOS
+    // delivers WAL notifications. Recheck once, never poll an idle book.
+    followup=setTimeout(()=>{if(stream&&!pending)check()},200)
+   }
   }catch{close()} // reconnect and take a fresh snapshot after a busy/replaced file
  }
  const body=new ReadableStream({

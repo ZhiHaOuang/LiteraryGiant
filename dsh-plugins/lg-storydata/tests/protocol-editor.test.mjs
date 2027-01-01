@@ -9,12 +9,14 @@ import {baseRegistration,applyOperation,checkValue} from '../src/registration.js
 import {extendGuide,protocolGroups,sectionProtocol} from '../src/section-protocol.js'
 import Ajv from 'ajv/dist/2020.js'
 import contract from '../../lg-books/src/story-data/contract.json' with {type:'json'}
+import {reviewedField,progressGuide,ruleGuide,trackGuides} from '../src/plot-environment-protocol.js'
+import mainContract from '../src/contract.json' with {type:'json'}
 import {checkShape,valueLimits} from '../src/registration.js'
 
 test('guide examples use named, bounded values and Books examples match the actual payload schemas',()=>{
   const ajv=new Ajv({strict:false,allErrors:true})
-  let guides=0,records=0
-  for(const groups of Object.values(sectionProtocol))for(const group of groups)for(const field of group.facets){
+  let guides=0,records=0,reviewed=0
+  for(const [section,groups] of Object.entries(sectionProtocol))for(const group of groups)for(const field of group.facets){
     if(field.recordType){
       const validate=ajv.compile({$defs:contract.$defs,$ref:'#/$defs/'+field.recordType})
       assert.ok(validate(field.example),field.id+' '+ajv.errorsText(validate.errors))
@@ -24,11 +26,34 @@ test('guide examples use named, bounded values and Books examples match the actu
       checkValue(field.shape,field.example)
       assert.ok(field.shape.members.length>=2)
       assert.ok(field.shape.members.every(m=>m.shape!=='text'))
-      guides++
+      if(group.reviewed){
+        assert.throws(()=>extendGuide(baseRegistration,{type:'add_guide_term',section,group:group.id,facet:field.id,term:'新词'}),/登记协议/)
+        reviewed++
+      }else guides++
     }
   }
+  assert.equal(reviewed,8)
   assert.equal(guides,28)
   assert.equal(records,9)
+})
+
+test('reviewed fields use the storage schema instead of generic tags or zero-based addresses',()=>{
+  const validate=new Ajv({strict:false}).compile(mainContract.$defs.change.properties.fact)
+  for(const group of [progressGuide,ruleGuide,...trackGuides('plot'),...trackGuides('world')]){
+    const {text,...fact}=group.facets[0].example
+    assert.ok(validate(fact))
+    assert.equal(validate({...fact,claim:0}),false)
+    assert.equal(reviewedField(group.id,'claim').hint,'1–8')
+    assert.equal(reviewedField(group.id,'text').hint,'入库 ≤800')
+    if(fact.start){
+      assert.match(reviewedField(group.id,'text').rule,/120.*800/)
+      assert.equal(reviewedField(group.id,'start').hint,'短句 ≤100')
+    }
+    for(const k of Object.keys(fact))assert.ok(reviewedField(group.id,k).hint)
+  }
+  assert.match(reviewedField(ruleGuide.id,'holders').rule,/64/)
+  assert.equal(reviewedField(ruleGuide.id,'holders').hint,'1–12 项')
+  assert.match(reviewedField(ruleGuide.id,'voice').rule,/署名/)
 })
 
 test('guide additions validate supplied shapes and still read existing local text examples',()=>{

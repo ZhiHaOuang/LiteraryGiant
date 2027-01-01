@@ -1,6 +1,9 @@
+import {timeKeys,cueKey,subjectKey} from '../../lg-books/src/story-data/report-time.js'
 import {baseRegistration,moduleFor,checkRegistrationItem,checkItemIdentity} from './registration.js'
 import {readFileSync} from 'node:fs'
-import {core, digest, fingerprint} from './contracts.js'
+import {checkRuleExcerpt, core, digest, fingerprint} from './contracts.js'
+import {keepOrigin} from '../../lg-books/src/story-data/narrative-fields.js'
+import {publicFact,ruleModule} from './narrative-items.js'
 
 const schema = readFileSync(new URL('./schema.sql', import.meta.url),'utf8')
 export const ensureSchema = db => db.exec(schema)
@@ -77,6 +80,9 @@ export function sourceCheck(db,{manuscript=false}={}) {
       ref.lines[source.paragraph-1]?.includes(source.quote))return ref
   }
   const current=source=>source.version_id!=null&&cited(source)?.active===source.version_id
+  if(manuscript)current.verifyRuleExcerpt=ref=>{
+    checkRuleExcerpt(version(ref.version_id).lines[ref.paragraph-1],ref.quote)
+  }
   if(manuscript)current.lineStamp=(source,paragraph)=>{
     const line=current(source)&&version(source.version_id).lines[paragraph-1]
     return line?fingerprint(line):undefined
@@ -130,6 +136,45 @@ function currentEvidence(item,previous,check){
   return [...stale].every(n=>retained.has(n))
 }
 
+// Citation indexes are local to a proposal. Reordering its quotations
+// cannot create a new edition. Rebinding the decisive passage can.
+function factIdentity(item){
+  if(!item.fact)return
+  const {claim,speaker,anchor,timing}=item.fact
+  const ref=n=>item.evidence[n-1]
+  const fact=publicFact(item)
+  if(timing){
+    // Keep the original wording in Main. This only normalizes comparisons
+    // of the same clock within the same unambiguous source quotation.
+    fact.timing.subject=subjectKey(timing.subject)
+    for(const k of timeKeys)if(timing[k])fact.timing[k]=cueKey(k,timing[k].cue,ref(timing[k].ref).quote)
+  }
+  return [fact,ref(claim),speaker&&ref(speaker),anchor&&ref(anchor),
+    ...timing?[ref(timing.report),...timeKeys.map(key=>timing[key]&&ref(timing[key].ref))]:[]]
+}
+
+// Same evidence alone can support several different issues. Compare a
+// complete typed finding with its bound quotations before vetoing a copy.
+// Do not merge IDs or reveal an unrelated record to the caller.
+function preventDuplicate(db){
+  const staged=new Map()
+  const matches=db.prepare('SELECT h.id,r.item'+heads+`WHERE h.module=? AND h.id<>?
+    AND json_extract(r.item,'$.fact.start')=? AND json_extract(r.item,'$.fact.stage')=?`)
+  return item=>{
+    // IDs from independent extractions may deliberately share a short
+    // description. Only check a new host-minted heading against existing work.
+    if(!item.fact?.start||!item.id.startsWith('lg:summary:'))return
+    const key=fingerprint([item.module,factIdentity(item)])
+    const id=staged.get(key)
+    const same=()=>{throw Error('相同事项和判断依据已有登记。请沿用原题名核对，若属不同事项须先辨明对象。')}
+    if(id&&id!==item.id)same()
+    staged.set(key,item.id)
+    if(item.expected_revision!==0)return
+    for(const row of matches.iterate(item.module,item.id,item.fact.start,item.fact.stage))
+      if(fingerprint([item.module,factIdentity(JSON.parse(row.item))])===key)same()
+  }
+}
+
 export function compareBatch(db, proposal, catalog=baseRegistration) {
   const allowed = new Map()
   for (const pack of packList(db)) for (const [name, sections] of Object.entries(pack.modules)) {
@@ -144,6 +189,7 @@ export function compareBatch(db, proposal, catalog=baseRegistration) {
     dossiers.set(item.id,item)
   }
   const seen = new Set(), changed = [], check = sourceCheck(db,{manuscript:true})
+  const uniqueFinding=proposal.changes.some(c=>c.fact?.start&&c.id.startsWith('lg:summary:'))&&preventDuplicate(db)
   const current = db.prepare('SELECT r.item,h.revision' + heads + 'WHERE h.id=? AND h.module=?')
   for (const item of proposal.changes) {
     if(item.module.startsWith('core@2.'))checkRegistrationItem(item,catalog)
@@ -155,6 +201,16 @@ export function compareBatch(db, proposal, catalog=baseRegistration) {
     if ((prior?.revision ?? 0) !== item.expected_revision) throw Error('Main 版本已变化，请重新比较')
     const previous = prior && JSON.parse(prior.item)
     if (!currentEvidence(item,previous,check)) throw Error('条目原文依据无效或已过期')
+    if(uniqueFinding)uniqueFinding(item)
+    if(previous&&keepOrigin(item.module)){
+      // A new answer or interpretation cannot silently change the question
+      // or setup. A superseded manuscript must instead be re-evidenced.
+      const before=previous.evidence[previous.fact.anchor-1],after=item.evidence[item.fact.anchor-1]
+      if(check(before)&&(before.document_id!==after.document_id||before.version_id!==after.version_id||
+          before.paragraph!==after.paragraph||!after.quote.includes(before.quote)))
+        throw Error('同一问题、伏笔或规则条件须沿用仍有效的起点原引，可在原段扩引')
+    }
+    if(item.module===ruleModule)check.verifyRuleExcerpt(item.evidence[item.fact.claim-1])
     for (const target of item.links) {
       if (target === item.id || !(dossiers.has(target) || find.get(target))) throw Error('关联目标无效 ' + target)
     }
@@ -171,7 +227,8 @@ export function compareBatch(db, proposal, catalog=baseRegistration) {
       }
     }
     // New citations alone do not cause Main to grow. The reviewer compares meaning.
-    const meaning = value => fingerprint([value.text.trim(),value.basis,[...value.links].sort(),
+    const statement=value=>value.fact?.start?value.text.trim().replace(/。$/u,''):value.text.trim()
+    const meaning = value => fingerprint([statement(value),value.basis,[...value.links].sort(),factIdentity(value),
       value.entries?.map(({sources,tags,...fields})=>({...fields,...(tags&&{tags:[...tags].sort()})})).sort((a,b)=>a.key.localeCompare(b.key))])
     if(item.operations){
       if(item.operations.length)changed.push(item)

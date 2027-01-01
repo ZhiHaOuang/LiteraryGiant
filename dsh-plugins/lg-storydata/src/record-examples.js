@@ -27,7 +27,7 @@ const terms={
 export const term=value=>Object.hasOwn(terms,value)?terms[value]:value
 
 // Only captions understood by both author panels can label a passage.
-const citationLabels={milestone:'进度依据',speaker:'说话人',claim:'说法',report:'传闻',narration:'叙述依据'}
+const citationLabels={origin:'起点依据',finding:'判断依据',milestone:'进度依据',speaker:'说话人',reported:'转述',event:'事发时间',learned:'得知时间',spoken:'发言场景',claim:'说法',report:'传闻',narration:'叙述依据'}
 export const citationRole=roles=>Array.isArray(roles)?
   Object.keys(citationLabels).filter(key=>roles.includes(key)).map(key=>citationLabels[key]).join('、'):''
 

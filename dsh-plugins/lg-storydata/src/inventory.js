@@ -1,7 +1,8 @@
 import {heads, initialized, packList, reviewedPersonHistory, sourceCheck} from './storage.js'
 import {characterProtocol} from './character-core.js'
 import {skillMemberSources} from './skill-use-history.js'
-import {addBookProofs,chapterOrder,chapterProof} from './service.js'
+import {orderedPayoff} from './narrative-items.js'
+import {addBookProofs,chapterOrder,chapterProof,sourcePositions} from './service.js'
 import {chapterDocuments,chapterRecordCounts,collectChapterLinks,sectionRecordCounts,extractedHeads,hasExtraction,verifyMainMatch,bookNameLabels,matchingLabels,recordTerms} from './extraction-index.js'
 
 // A structured module contributes one row per entry. All other modules hold one summary.
@@ -227,9 +228,10 @@ export function bookInventory(books,path,{offset=0,id,module,facet:category,sect
       const found=display&&matchingLabels(display,term)
       const text=`instr(lower(json_extract(r.item,'$.title')),lower(?))>0 OR
         instr(lower(json_extract(e.value,'$.value')),lower(?))>0 OR
-        EXISTS (SELECT 1 FROM json_tree(e.value,'$.structured') t WHERE instr(lower(t.atom),lower(?))>0)`
+        EXISTS (SELECT 1 FROM json_tree(e.value,'$.structured') t WHERE instr(lower(t.atom),lower(?))>0) OR
+        EXISTS (SELECT 1 FROM json_tree(r.item,'$.fact') t WHERE t.type='text' AND instr(lower(t.atom),lower(?))>0)`
       filters.push('('+text+(found?.length?" OR (r.section='people' AND h.id IN (SELECT value FROM json_each(?)))":'')+')')
-      args.push(term,term,term)
+      args.push(term,term,term,term)
       if(found?.length)args.push(JSON.stringify(found))
     }
     const where=filters.length?'WHERE '+filters.join(' AND ')+' ':''
@@ -242,6 +244,8 @@ export function bookInventory(books,path,{offset=0,id,module,facet:category,sect
     // Check each dossier once, then hydrate only the requested entries.
     // A single invalid field affects its own entry, not every sibling.
     const items=[]
+    let readingOrder
+    const validOrder=(item,refs)=>orderedPayoff(item,n=>sourcePositions(readingOrder??=chapterOrder(db),[refs[n-1]])?.[0])
     let selected=where,pageArgs=[...args,...rankArgs,limit,offset]
     if(freshness){
       const page=[]
@@ -254,7 +258,7 @@ export function bookInventory(books,path,{offset=0,id,module,facet:category,sect
         for(const slot of JSON.parse(row.slots)){
           const indices=item.entries?.[slot].sources
           const refs=indices?indices.map(n=>item.evidence[n-1]):item.evidence
-          if((refs.length&&refs.every(e=>e&&check(e))?'current':'stale')!==freshness)continue
+          if((refs.length&&refs.every(e=>e&&check(e))&&validOrder(item,refs)?'current':'stale')!==freshness)continue
           if(total>=offset&&page.length<limit)page.push([row.id,row.module,row.revision,slot])
           total++
         }
@@ -265,14 +269,16 @@ export function bookInventory(books,path,{offset=0,id,module,facet:category,sect
     }
     const queryRows=chapterDocuments+`SELECT h.id,h.module,h.revision,r.section,json_extract(r.item,'$.title') AS title,
       json_extract(e.value,'$.key') AS key,`+facet+` AS facet,coalesce(json_extract(e.value,'$.value'),json_extract(e.value,'$.structured')) AS value,
+      CASE WHEN h.module='core@1.foreshadowing' THEN r.item -> '$.fact' END AS payoff,
       e.value -> '$.structured' AS structured,json_extract(e.value,'$.tags') AS tags,json_extract(e.value,'$.scope') AS scope,
       json_extract(e.value,'$.suspended') AS suspended,
       (SELECT json_group_array(json_object('ref',json(proof.value),'chapter',cd.chapter)) FROM `+mainSources+') AS refs'+entries+selected+
       'ORDER BY '+rank+'r.section,h.id,h.module,e.key'
     const statement=db.prepare(queryRows+(freshness?'':' LIMIT ? OFFSET ?'))
-    for(const {structured,refs,...row} of statement.iterate(...pageArgs)){
+    for(const {structured,refs,payoff,...row} of statement.iterate(...pageArgs)){
       const citations=JSON.parse(refs)
-      const status=citations.length&&citations.every(c=>check(c.ref))?'current':'stale'
+      const status=citations.length&&citations.every(c=>check(c.ref))&&
+        (!payoff||validOrder({module:row.module,fact:JSON.parse(payoff)},citations.map(c=>c.ref)))?'current':'stale'
       if(freshness&&status!==freshness)throw Error('来源发生变化，请刷新后重试')
       if(row.section==='people'&&sourceDetails===true){
         display??=bookNameLabels(books,path,db,'main',check)

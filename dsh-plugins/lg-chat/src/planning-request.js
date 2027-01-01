@@ -16,6 +16,10 @@ export function excludesNewPlan(task,answer=false){
  if(/(?:按(?:照)?|依据|根据|沿用|基于|照着).{0,20}(?:规划|大纲|章纲|章卡).{0,15}(?:写|续写|展开|正文)/.test(task))return true
  // “按目前的设定规划后面三章” uses old material as input for a new plan.
  if(/(?:按|根据|依据|参考|基于|结合|沿用).{1,30}(?:规划|构思|推演)(?:一下)?\s*(?:接下来|[上下前后新第这本\d一二两三四五六七八九十])/.test(task))return false
+ // “规划下一章，按已有的人物档案处理” requests a new plan. Ignore the
+ // adjective only in a source clause, keeping any review or refusal intact.
+ if(/(?:^|[，,。！；;\n])\s*(?:请)?(?:帮我)?规划(?:一下)?\s*(?:第\s*[\d零〇一二两三四五六七八九十百千]+\s*章|下一?章)/u.test(task))
+  task=task.replace(/(?:按照?|依据|依照|参照|参考|遵循|结合|沿用)(?:已有|目前|现在|原来|之前)的?(?:人物|角色|情节|环境|世界|作品|故事)?(?:档案|资料|设定|记录)/gu,' ')
  return readOnly.test(task)
 }
 
@@ -84,8 +88,11 @@ export function planningRequest(messages,chapterTask){
  const chapter=!!chapterTask&&(/(?:规划|策划|安排|拆分|章纲|大纲|细纲|章卡|分章|每章|outline|plan)/i.test(task)||answer)
  if(!chapter&&!plot&&!explicit)return null
  const range=optionRange(task)
- const analysisFirst=/(?:先|首先)\s*(?:请|让)?(?:分析成员)?(?:分析|审读|核对|检查)[^。！？]{0,100}?(?:接着|然后|再|之后|并)(?:帮我|请|让)?(?:做个|做一个|做一下)?(?:规划|构思|设计|安排)/.test(task)
- return {brief,messageId,analysisFirst,optionCount:range?.max??1,...range?{optionRange:range}:{}}
+ // Preserve the author's analysis question separately from the creative
+ // assignment. Quoted text has already been removed by assignment().
+ const review=/(?:首先|先)\s*(?:请|让)?(?:分析成员)?((?:分析|审读|核对|检查)[^。！？]{0,100}?)[，,、\s]*(?:接着|然后|再|之后|并)(?:帮我|请|让)?(?:做个|做一个|做一下)?(?:规划|构思|设计|安排)/u.exec(task)
+ const analysisFirst=!!review&&!/(?:不要|禁止|不允许|不得|不许|不准|勿|无需|不必|不用|别|不需要|不能|不想|不)(?:再|去|继续|额外|直接|单独|\s)*$/u.test(task.slice(0,review.index))
+ return {brief,messageId,analysisFirst,...analysisFirst&&{analysisBrief:review[1]},optionCount:range?.max??1,...range?{optionRange:range}:{}}
 }
 
 // A pre-existing review elsewhere on the board does not become a request to

@@ -1,5 +1,5 @@
 import z from '@deepseek-ai/schemastery'
-import {presetIds,presetPrompt,closedCheckPrompt,mainPresetTools,memberTools} from './roles.js'
+import {presetIds,presetPrompt,analysisPrompt,mainPresetTools,memberTools} from './roles.js'
 
 export const name='lg-preset-policy'
 export const inject=['tools','systemPrompt','literaryTeams']
@@ -13,7 +13,7 @@ export function apply(ctx,config){
   ctx.effect(()=>ctx.tools.guard(exec=>allow.includes(exec.name)?undefined:'此文学职责没有该工具权限'),'lg-preset: execution guard')
   const defaultText=presetPrompt(config.role)
   function persona({agent}){
-    if(config.role==='analysis' && agent && ctx.literaryTeams.store.taskForChild(agent.id)?.closed_check)return closedCheckPrompt
+    if(config.role==='analysis'&&agent)return analysisPrompt(ctx.literaryTeams.store.taskForChild(agent.id))
     return defaultText
   }
   ctx.effect(()=>ctx.systemPrompt.section({name:'deployment:persona-prefix',order:ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),interpolate:false,text:persona}),'lg-preset: persona')

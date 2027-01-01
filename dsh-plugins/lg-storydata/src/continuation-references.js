@@ -1,3 +1,5 @@
+import {timeKeys} from '../../lg-books/src/story-data/report-time.js'
+import {trackFor,orderedPayoff,assessment,domainLabel,isNarrative,narrativeSql,ruleModule,publicFact} from './narrative-items.js'
 import {beliefTopic} from './registration.js'
 import {fingerprint} from './contracts.js'
 import {heads,sourceCheck} from './storage.js'
@@ -134,7 +136,7 @@ function candidates(db,request,order,index){
     `+heads+` JOIN lg_outline_changes c ON c.token=r.token
     WHERE c.status='committed' AND c.actor<>c.reviewer AND (
       (r.section='people' AND r.module IN ('core@2.ability','core@2.state')) OR
-      (r.section IN ('plot','world') AND r.module='core@1.summary')))
+      (r.section IN ('plot','world') AND r.module IN ${narrativeSql})))
     SELECT * FROM candidates WHERE priority IS NOT NULL ORDER BY priority,seq DESC LIMIT 48`)
     .all({brief,prose,starts:JSON.stringify([...starts]),named,nearby,focus:JSON.stringify(focus),docs:JSON.stringify(docs)})
   return {rows,focus,topical}
@@ -156,17 +158,37 @@ export function reviewedGroup(db,row,{check,positions,shared,markPending,pending
     group.push({value:{title,...value,sources},proof:{id:'main:'+fingerprint([id,module,key]),
       revision:changed,origins,dependencies:fingerprint(proof)}})
   }
-  if(module==='core@1.summary'){
+  if(isNarrative(section,module)){
     if(!evidence.length||!evidence.every(check))return []
-    const origin=section==='world'&&readWorldOrigin(db,row.token)
-    const plot=section==='plot'&&readPlotReview(db,row.token)
+    const scoped=item.fact&&assessment(item)
+    if(domainLabel(module)&&!scoped)return []
+    const origin=section==='world'&&(scoped?scoped.worldOrigin:readWorldOrigin(db,row.token))
+    const plot=section==='plot'&&(scoped?scoped.plotReview:readPlotReview(db,row.token))
     const point=n=>positions([evidence[n-1]])?.[0]
+    if(!orderedPayoff(item,point))return []
     const at=(plot||origin)&&point((plot||origin).claim)
     const speaker=origin?.speaker&&point(origin.speaker)
     // Never drop a qualification to keep a summary with missing evidence.
     if((plot||origin)&&!at||origin?.voice==='人物说法'&&!speaker)return []
+    const {action,holders,qualification}=item.fact??{}
+    const transition=scoped?.transition
+    const track=trackFor(module)
+    const change=transition&&{...publicFact(item),fields:{start:track.first,...transition.result&&{result:track.last}},
+      origin:point(transition.anchor),finding:point(transition.claim),
+      ...transition.speaker&&{attribution:point(transition.speaker)}}
+    if(change?.timing){
+      const t=transition.timing
+      const refs={reported:point(t.report)}
+      for(const key of timeKeys)if(t[key])refs[key]=point(t[key].ref)
+      if(!Object.values(refs).every(Boolean))return []
+      change.timing.sources=refs
+    }
+    if(change&&(!change.origin||!change.finding||transition.speaker&&!change.attribution))return []
     add(null,{kind:section,basis,text:item.text,
-      ...plot&&{milestone:{focus:plot.focus,stage:plot.stage,at}},
+      ...scoped&&{label:domainLabel(module)},...change&&{change},
+      ...module===ruleModule&&{rule:{action,holders,...qualification&&{qualification}}},
+      ...plot&&{milestone:{focus:plot.focus,stage:plot.stage,at,
+        ...plot.stage==='指令已下达'&&{execution:'未核实'}}},
       ...origin&&{voice:origin.voice,claim:at,...speaker&&{speaker}}},evidence)
   }else{
     const selected=module==='core@2.state'?'knowledge':'skill'

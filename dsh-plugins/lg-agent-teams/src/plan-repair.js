@@ -2,15 +2,15 @@ import {correctedText} from './planning-refinement.js'
 
 // Resume the original native child. Creation edges, tools, usage and the
 // frozen source stay with that child, including across a cold host restart.
-export async function resumePlanner(ctx,agent,task,store,signal){
+export async function resumePlanner(ctx,agent,task,store,signal,reopen=false){
   signal.throwIfAborted()
   const prompt='继续原任务 '+task.id+'，原目标、题号和作者选择不变。'+
     (task.correction?'上次交稿需修正：'+task.correction:'上次执行中断，尚未交稿。')+
     // context_read records a past tool call, not visibility after compaction.
     // Only reuse a complete, still-visible receipt. Refinement needs its tool
     // call to reattach the host's in-memory submission and repair state.
-    (task.context_read&&task.role==='planning'&&task.option_count>1?
-      '若当前会话仍可见 task_id 为 '+task.id+' 的完整 lg_team_context 回执（含正文、题号和交稿要求），沿用它，勿重复读取，按要求直接调用 lg_planning_submit；否则必须先调用 lg_team_context 核对原任务再提交。':
+    (task.context_read&&task.role==='planning'&&(task.option_count>1||reopen)?
+      '若当前会话仍可见 task_id 为 '+task.id+' 的完整 lg_team_context 回执（含正文、题号和交稿要求）'+(reopen&&task.choiceDraft?'，并且可见已保留候选的 ID、前提与步骤':'')+'，沿用它，勿重复读取，按要求直接调用 lg_planning_submit；否则必须先调用 lg_team_context 核对原任务再提交。'+(reopen&&task.choiceDraft?'重读时可在 submission.retained_candidates 查看未采纳候选摘要。':''):
       '先调用 lg_team_context 核对原任务，再按原格式提交。')
   const {promise,resolve}=Promise.withResolvers()
   const off=ctx.on('subagent/end',info=>{

@@ -1,3 +1,5 @@
+import {isSlot} from './summary-domain.js'
+import {memberCanLookup} from './member-policy.js'
 import {memberTools} from '../presets/roles.js'
 import {targetEvidence} from './outline-prior.js'
 import {chapterPoint,documentsOf,localPoint} from './manuscript.js'
@@ -79,7 +81,7 @@ export function outlineProtocols(outline,source){
 function checkTarget(source,id,module){
   const target=source.outline_target
   if(target&&(target.id!==id||target.module!==module))throw Error('该档案不在本次人物登记范围内')
-  if(source.summary_target&&(source.summary_target.id!==id||module!==summaryModule))
+  if(source.summary_target&&(source.summary_target.id!==id||module!==(source.summary_target.module??summaryModule)))
     throw Error('该档案不在本次摘要范围内')
 }
 
@@ -87,7 +89,7 @@ function checkTarget(source,id,module){
 // across versions. Proposed evidence must still pass ordinary scope checks.
 export function previousSummary(source,item){
   const request=source.author_request,target=source.summary_target
-  return Boolean(request?.allowed&&request.previous_summary&&target&&item?.module===summaryModule&&
+  return Boolean(request?.allowed&&request.previous_summary&&target&&item?.module===(target.module??summaryModule)&&
     item.id===target.id&&item.title===target.title&&item.section===target.section&&
     source.chapters.length===1&&documentsOf(source.chapters[0]).some(d=>item.evidence.every(e=>e.document_id===d.document_id))&&
     hash(item)===request.previous_summary)
@@ -100,7 +102,7 @@ function inScope(source,item,proposed=false) {
   const outside=e=>!e||!chapterPoint(source,e)
   if (targetEvidence(item,focus).some(outside)||
       proposed&&item.operations?.some(op=>op.sources.some(n=>outside(item.evidence[n-1])))) {
-    throw Error('该档案引用本任务范围外的原文，请重新选择包含原依据的章节')
+    throw Object.assign(Error('该档案引用本任务范围外的原文，请重新选择包含原依据的章节'),{code:'LG_PRIOR_OUTSIDE_SELECTION'})
   }
 }
 
@@ -110,7 +112,7 @@ export function priorKey(id,module=summaryModule) {
 
 export function priorSummary(outline,source,id,module=summaryModule) {
   checkTarget(source,id,module)
-  if (module!==summaryModule && !outline.characterProtocol().groups.some(group=>group.module===module) && !outline.registration?.().categories.some(c=>'core@2.'+c.id===module)) throw Error('不支持的 Main 模块')
+  if (module!==summaryModule && !isSlot(source.summary_target) && !outline.characterProtocol().groups.some(group=>group.module===module) && !outline.registration?.().categories.some(c=>'core@2.'+c.id===module)) throw Error('不支持的 Main 模块')
   const [prior] = outline.history(source.path,{id,module,limit:1})
   if(!previousSummary(source,prior?.item))inScope(source,prior?.item)
   return prior ? {revision:prior.revision,item:prior.item,
@@ -353,6 +355,10 @@ export function taskTools(task) {
     task.outline_action==='review'?['lg_outline_scan','lg_outline_review']:['lg_outline_scan']
   if (task?.outline_action==='propose') return ['lg_chat_progress','lg_team_context','lg_outline_prior','lg_outline_propose']
   if (task?.outline_action==='review') return ['lg_chat_progress','lg_team_context',...task.outline_blind?['lg_outline_scan']:[],'lg_outline_review']
-  return ['lg_chat_progress',...memberTools(task.role,task.story_access&&!task.closed_check&&!task.trial&&!task.evidenceDraft)]
+  const tools=memberTools(task.role,memberCanLookup(task))
+  // Older children do not have a native preset and keep their original contract.
+  if(!task.preset)return ['lg_chat_progress',...tools]
+  const phase=task.context_read?tools.slice(1):['lg_team_context']
+  return task.report_progress?['lg_chat_progress',...phase]:phase
 }
 

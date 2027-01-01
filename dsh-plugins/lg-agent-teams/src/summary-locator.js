@@ -1,3 +1,5 @@
+import {topicForms} from '../../lg-books/src/story-data/narrative-fields.js'
+import {narrativeModules,progress,trackFor} from './summary-domain.js'
 import {createHash} from 'node:crypto'
 import {chapterIndex} from './outline-locator.js'
 import {hash} from './contracts.js'
@@ -50,15 +52,15 @@ function positions(chapters,evidence){
 
 // Main is an author-current view, not a time-travel API. Never pick up a
 // later name or a replacement chapter from the same title on another ID.
-function currentTitles(db,ids,chapters,section,restore){
+function currentTitles(db,ids,chapters,section,restore,module){
   const heads=new Map(),reserved=[],active=new Set(ids)
   if(!has(db,'lg_outline_heads'))return {heads,reserved}
-  const rows=db.prepare(`SELECT h.id,r.section,json_extract(r.item,'$.title') AS title,
+  const rows=db.prepare(`SELECT h.id,h.module,r.section,json_extract(r.item,'$.title') AS title,
     (SELECT json_group_array(json_object('document_id',json_extract(e.value,'$.document_id'),
         'version_id',json_extract(e.value,'$.version_id'),'sha256',json_extract(e.value,'$.sha256'))) FROM json_each(r.item,'$.evidence') e) AS refs
     FROM lg_outline_heads h
     JOIN lg_outline_revisions r ON r.id=h.id AND r.module=h.module AND r.revision=h.revision
-    WHERE h.module='core@1.summary' AND (r.section=? OR h.id IN (SELECT value FROM json_each(?)))`)
+    WHERE h.module IN ${narrativeModules} AND (r.section=? OR h.id IN (SELECT value FROM json_each(?)))`)
   const fingerprints=new Map(),content=db.prepare('SELECT content FROM document_versions WHERE id=?')
   function current({version_id,sha256}){
     if(!fingerprints.has(version_id)){
@@ -76,9 +78,20 @@ function currentTitles(db,ids,chapters,section,restore){
   }
   for(const row of rows.iterate(section,JSON.stringify(ids))){
     const refs=JSON.parse(row.refs),places=positions(chapters,refs)
-    if(!active.has(row.id)&&restore(row,refs,()=>places.length&&refs.every(current)))active.add(row.id)
+    if(row.module===module&&!active.has(row.id)&&restore(row,refs,()=>places.length&&refs.every(current)))active.add(row.id)
+    // A stale sibling on an otherwise active item cannot make this
+    // slot stale. Reuse its immutable heading only within the chapter
+    // boundary. Never carry its passages or revive its source record.
+    if(row.module!==module&&active.has(row.id)&&row.section===section&&nameOk(row.title)&&
+       refs.length&&refs.every(e=>chapters.has(e.document_id))){
+      if(!heads.has(row.id))heads.set(row.id,{title:row.title,section:row.section,places:[]})
+      continue
+    }
     if((active.has(row.id)||owns(row))&&places.length&&nameOk(row.title)&&refs.every(current)){
-      heads.set(row.id,{title:row.title,section:row.section,places})
+      // Only the requested slot contributes prior passages. A sibling
+      // can reserve a title but cannot supply evidence for this update.
+      if(!heads.has(row.id)||row.module===module)heads.set(row.id,{title:row.title,section:row.section,
+        places:row.module===module||standalone(row.id)?places:[]})
       continue
     }
     // A withdrawn or re-keyed extraction does not revoke an existing Main.
@@ -102,9 +115,9 @@ function allowed(section,r){
 
 // A stale head can be compared only for an exact, single-document request.
 // The digest binds that one old Main. Its quotes are not current evidence.
-function previousHead(db,chapters,section,target){
+function previousHead(db,chapters,section,target,module){
   const row=db.prepare("SELECT r.item FROM lg_outline_heads h JOIN lg_outline_revisions r USING(id,module,revision)"+
-    " WHERE h.id=? AND h.module='core@1.summary' AND r.section=?").get(target.id,section)
+    " WHERE h.id=? AND h.module=? AND r.section=?").get(target.id,module,section)
   if(!row)return
   const item=JSON.parse(row.item),ref=item.evidence?.[0]
   const doc=ref&&chapters.get(ref.document_id)
@@ -132,7 +145,7 @@ function openingKey(db,{name,section,through_chapter},records,hits,rank,previous
   if(has(db,'lg_story_data_records')&&db.prepare('SELECT 1 FROM lg_story_data_records WHERE id=?').get(id))return
   if(has(db,'lg_outline_revisions')){
     const prior=db.prepare("SELECT DISTINCT id,section,module,json_extract(item,'$.title') AS title"+
-      " FROM lg_outline_revisions WHERE id=? OR (section=? AND module='core@1.summary')")
+      ` FROM lg_outline_revisions WHERE id=? OR (section=? AND module IN ${narrativeModules})`)
     for(const row of prior.iterate(id,section)){
       if(row.id===id){
         if((!existing&&!previous)||row.title!==name||row.section!==section||row.module!=='core@1.summary')return
@@ -159,7 +172,26 @@ export function locateSummaries(books,path,input){
 
 // The display page is not an authorization boundary. Keep all eligible labels
 // on the host so even a match below the first page participates in ambiguity.
-export function summaryDirectory(books,path,input,opening=false,renew=false){
+// An explicit chapter window can introduce a topic not yet extracted.
+// A colliding alias, hidden or stale Main must never become a new identity.
+function windowIdentity(db,section,name,directory,reserved,records){
+  const forms=topicForms(name)
+  const exact=directory.filter(row=>row.title===name||
+    row.registered&&standalone(row.id)&&forms.includes(row.title))
+  const hit=exact[0]
+  if(exact.length>1)return
+  for(const title of forms){
+    if(aliasConflict(directory,hit?.id,title)||reserved.some(r=>r.id===hit?.id||sameLabel(r.title,title)))return
+    if(records.some(r=>inSection(section,r)&&r.id!==hit?.id&&
+      [r.title,r.payload?.name,...r.payload?.aliases??[]].some(label=>sameLabel(label,title))))return
+    if(title!==hit?.title&&hasStandalone(db,section,title))return
+  }
+  // Return the book's heading, never mint an alias record on write.
+  if(hit)return {window_id:hit.id,window_title:hit.title}
+  return {window_id:standaloneKey(bookId(db),section,name),window_title:name}
+}
+
+export function summaryDirectory(books,path,input,opening=false,renew=false,module='core@1.summary',windowed=false){
   if(!input||!['plot','world'].includes(input.section)||!nameOk(input.name)||
     Object.keys(input).some(k=>!['section','name','through_chapter'].includes(k)))throw Error('需要情节或环境板块及简短的查询名称')
   const {section,name,through_chapter:through}=input
@@ -167,7 +199,7 @@ export function summaryDirectory(books,path,input,opening=false,renew=false){
   return books.readState(path,db=>{
     const {chapters,documents,cutoff}=chapterIndex(db,through)
     const records=!chapters.size?[]:books.summaryIndexAt
-      ?books.summaryIndexAt(path,cutoff):books.narrativeRecordsAt(path,cutoff)
+      ?books.summaryIndexAt(path,cutoff,module===progress):books.narrativeRecordsAt(path,cutoff)
     const eligible=records.flatMap(r=>{
       if(!allowed(section,r))return []
       const places=positions(documents,r.evidence)
@@ -190,7 +222,7 @@ export function summaryDirectory(books,path,input,opening=false,renew=false){
       eligible.push({r:{id:r.id,title:r.title,type:r.type},places:[chapter]})
       return true
     }
-    const {heads,reserved}=currentTitles(db,eligible.map(({r})=>r.id),documents,section,restore)
+    const {heads,reserved}=currentTitles(db,eligible.map(({r})=>r.id),documents,section,restore,module)
     const score=ranker(name),hits=[],directory=[]
     for(const {r,places} of eligible){
       const head=heads.get(r.id)
@@ -203,7 +235,12 @@ export function summaryDirectory(books,path,input,opening=false,renew=false){
       directory.push({id:r.id,title,aliases:names.filter(n=>nameOk(n)&&n!==title),registered:Boolean(head)})
       if(!rank)continue
       const positionsInBook=[...new Set([...places,...head?.places??[]])].sort((a,b)=>a-b)
-      hits.push({rank,item:{id:r.id,title,kind:r.type,chapters:positionsInBook}})
+      // Only the selected event can pass coordinates into its two members.
+      // An index (including older hosts) can never supply claims or quotations.
+      const leads=module===progress&&r.type==='event'&&r.evidence?.filter(e=>Number.isSafeInteger(e.paragraph)&&e.paragraph>0)
+        .map(({document_id,version_id,paragraph})=>({document_id,version_id,paragraph}))
+      hits.push({rank,item:{id:r.id,title,kind:r.type,chapters:positionsInBook,
+        ...leads?.length&&{event_positions:leads}}})
     }
     for(const [id,{title,places}] of heads)if(standalone(id)){
       directory.push({id,title,aliases:[],registered:true})
@@ -214,8 +251,9 @@ export function summaryDirectory(books,path,input,opening=false,renew=false){
     const target=opening?{id:standaloneKey(bookId(db),section,name),title:name,chapters:[through]}:
       renew&&hits.length===1?hits[0].item:null
     const previous=target?.title===name&&target.chapters.length===1&&reserved.some(r=>r.id===target.id&&r.title===name)&&
-      previousHead(db,documents,section,target)
+      previousHead(db,documents,section,target,module)
     return {matches:hits.slice(0,8).map(hit=>hit.item),through_chapter:chapters.size,total:hits.length,directory,reserved,previous,
+      ...windowed&&trackFor(module)?.section===section&&windowIdentity(db,section,name,directory,reserved,records),
       ...opening&&{opening_id:openingKey(db,input,records,hits,score,previous)}}
   })
 }

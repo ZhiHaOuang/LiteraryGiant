@@ -1,3 +1,4 @@
+import {reviewFinding} from '../../lg-books/src/story-data/narrative-fields.js'
 import {beliefTopicIssue} from './registration.js'
 import {resolveItems} from './item-changes.js'
 import {revision} from './storage.js'
@@ -25,11 +26,13 @@ function memberDiff(previous,current){
 // A ref is scoped to one immutable, post-validation proposal. No-op updates
 // have already been removed. Older whole-module batches keep their old API.
 export function reviewUnits({changes},diff,{pending=false}={}){
-  if(!changes.some(item=>item.operations))return []
+  if(!changes.some(item=>item.operations||item.fact))return []
   const units=[]
-  for(const [index,{id,module,operations,entries}] of changes.entries()){
+  for(const [index,{id,module,operations,entries,fact,evidence,expected_revision}] of changes.entries()){
     const add=fields=>units.push({ref:'r'+(units.length+1),id,module,...fields})
-    if(!operations)add({op:'module'})
+    if(fact)add({key:module.slice(7),op:expected_revision?'update':'create',
+      sources:evidence.map((_,i)=>i+1),fact})
+    else if(!operations)add({op:'module'})
     else for(const {op,key,sources,review_group} of operations){
       const entry=diff&&entries.find(e=>e.key===key)
       const issue=pending&&op==='create'&&module==='core@2.state'&&entry?.facet==='knowledge'&&beliefTopicIssue(entry.structured)
@@ -48,6 +51,7 @@ function validDecision(item,keys){
 
 export function decide(units,input){
   if(!Array.isArray(input?.items)){
+    if(units.some(u=>u.fact))throw Error('请按事项编号独立核对判断、归属和引文')
     if(units.length>1)throw Error('请按 review_items 的 ref 逐项审查，不可整批决定')
     validDecision(input,'decision,reason')
     if(!units.length)return {status:input.decision,reason:input.reason,reviews:[]}
@@ -57,7 +61,14 @@ export function decide(units,input){
     throw Error('请为每个审查编号提供且仅提供一个结论')
   const byRef=new Map(),groups=new Map()
   for(const item of input.items){
-    validDecision(item,'decision,reason,ref')
+    const fact=units.find(u=>u.ref===item?.ref)?.fact
+    if(fact&&item.decision==='approved'){
+      // The second reader must independently locate the same decisive
+      // passage and agree on the structured result. Free wording may differ.
+      const {focus,...expected}=fact
+      validDecision(item,'checked,decision,reason,ref')
+      if(fingerprint(item.checked??null)!==fingerprint(fact.anchor?reviewFinding(fact):expected))throw Error('独审的阶段、进度、规则归属或依据与提议不符')
+    }else validDecision(item,'decision,reason,ref')
     byRef.set(item.ref,item)
   }
   const reviews=units.map(({ref,id,module,key,review_group})=>{

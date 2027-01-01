@@ -103,7 +103,7 @@ export async function runRoutedMember(ctx,agent,{prepare,assignment},signal,rout
     // Routed Main cannot open more tools. Return verbatim context around each
     // verified quote, not the whole book or prose supplied by the member.
     const source=store.readSource(agent.id,args.source_id)
-    const passages=result.artifact.findings.flatMap(f=>f.evidence.map(({chapter,paragraph,quote})=>{
+    const passages=result.artifact.findings.flatMap(f=>f.evidence.filter(e=>!e.reviewed_ref).map(({chapter,paragraph,quote})=>{
       const line=source.chapters.find(c=>c.number===chapter).paragraphs[paragraph-1]
       const at=line.indexOf(quote)
       return {chapter,paragraph,excerpt:line.slice(Math.max(0,at-80),at+quote.length+80)}

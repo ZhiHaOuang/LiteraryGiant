@@ -1415,3 +1415,92 @@ test('on-demand Main is field selective, alias aware, bounded by book, proof, re
   books.changeState(path,db=>db.prepare("UPDATE documents SET state='archived' WHERE id=22").run())
   assert.equal(read('熟练',undefined,{through:12}).length,0)
 })
+
+test('a known name keeps older cross-references in the pool even after 64 unrelated profiles',()=>{
+  const {api,books,path,batch,approve,commit}=setup()
+  const scope={book_id:'test-book',through:13}
+  commit('profile',0,1,names)
+  commit('ability',0,3,skill)
+  const publish=packet=>{
+    const {token}=api.propose(path,packet,'organizer')
+    approve(token)
+    api.commit(path,token)
+  }
+  const cross=batch('relation',0,1,{...create('friend','bond',{target:'阿枝',kind:'同伴'}),target_id:'person'})
+  Object.assign(cross.changes[0],{id:'other',title:'林澈'})
+  publish(cross)
+  for(let n=0;n<9;n++){
+    const group=batch('profile',0,9,create('age','age',30))
+    group.changes=Array.from({length:8},(_,i)=>({...group.changes[0],id:'other-'+n+'-'+i,title:'无关人物'+n+'号'+i}))
+    publish(group)
+  }
+  const versions=[]
+  const measured=createOutline({readState:(p,fn)=>books.readState(p,db=>fn({prepare(sql){
+    const stmt=db.prepare(sql)
+    if(!sql.includes('v.content')||!sql.includes('v.id=?'))return stmt
+    return {get(id){versions.push(id);return stmt.get(id)}}
+  }}))})
+  for(const query of ['沈枝','阿枝']){
+    versions.length=0
+    const {rows,limited}=measured.searchReviewed(path,scope,{query})
+    assert.equal(limited,false,'an exact name must not select the whole library')
+    assert.ok(rows.some(r=>r.item.kind==='skill'&&r.item.title==='沈枝'))
+    assert.ok(!versions.includes(28),'unrelated source documents were fetched')
+    if(query==='阿枝')assert.ok(rows.some(r=>r.item.kind==='bond'&&r.item.title==='林澈'))
+  }
+  assert.ok(api.searchReviewed(path,scope,{query:'无关人物'}).limited,'broad queries remain bounded')
+})
+
+test('a requested history follows one active belief, even after unrelated edits, never an overdue source or a review gap',()=>{
+  const {api,books,path,commit}=setup()
+  const scope={book_id:'test-book',through:13}
+  const search=(query='沈枝 学生',history=true,extra={})=>api.searchReviewed(path,{...scope,...extra},
+    {section:'people',query,facet:'当前认知',history}).rows.map(x=>x.item)
+  commit('state',0,8,create('alive','knowledge',knowledge))
+  const middle=commit('state',1,9,{op:'update',key:'alive',structured:{conclusion:'学生还活着。',method:'推断'}})
+  commit('state',2,10,create('another','knowledge',{...knowledge,topic:'死者',target:'门卫',conclusion:'门卫没有现身。'}))
+  assert.equal(search('沈枝').length,2)
+  assert.ok(search('沈枝').every(r=>!r.previous_reviewed))
+  assert.equal(search('沈枝 学生',false)[0].previous_reviewed,undefined)
+  assert.equal(search('沈枝 已死').length,0)
+  assert.equal(search('沈枝 学生',true,{documents:[27,28,29]})[0].previous_reviewed,undefined)
+  const [hit]=search()
+  assert.equal(hit.value.conclusion,'学生还活着。')
+  assert.equal(hit.previous_reviewed.revision,1)
+  assert.equal(hit.previous_reviewed.value.conclusion,'学生已死。')
+  assert.equal(hit.previous_reviewed.value.method,'亲见')
+  assert.deepEqual(hit.previous_reviewed.sources,[{chapter:11,paragraph:1}])
+  assert.equal(JSON.stringify(hit).includes('门卫'),false)
+  books.changeState(path,db=>db.prepare("UPDATE document_versions SET content='旧版重写。' WHERE id=27").run())
+  assert.equal(search()[0].previous_reviewed,undefined)
+  books.changeState(path,db=>{
+    db.prepare('UPDATE document_versions SET content=? WHERE id=27').run(texts[7])
+    db.prepare("UPDATE lg_outline_changes SET status='rejected' WHERE token=?").run(middle)
+  })
+  assert.equal(search()[0].previous_reviewed,undefined,'the current head alone cannot mend a missing independent decision')
+})
+
+test('a later skill update cannot conceal a separately cleared limit or transfer an old value to a namesake',()=>{
+  const {api,path,commit,introduce}=bondFixture()
+  const scope={book_id:'test-book',through:13}
+  const read=()=>api.searchReviewed(path,scope,{section:'people',query:'沈枝 控火',facet:'技能',history:true}).rows[0].item
+  commit('ability',0,3,{...skill,structured:{...skill.structured,level:'初学'}})
+  commit('ability',1,6,{op:'update',key:'fire',structured:{limit:'伤势未愈，不能生火。'}})
+  commit('ability',2,7,{op:'update',key:'fire',structured:{limit:null}})
+  commit('ability',3,5,{op:'update',key:'fire',structured:{level:'熟练'}})
+  const hit=read()
+  assert.equal(hit.value.limit,undefined)
+  assert.equal(hit.value.level,'熟练')
+  const changes=hit.previous_reviewed.changes
+  const limit=changes.find(c=>c.field==='limit')
+  assert.equal(limit.change,'cleared')
+  assert.equal(limit.value,'伤势未愈，不能生火。')
+  assert.deepEqual(limit.sources,[{chapter:9,paragraph:1}])
+  assert.deepEqual(limit.updatedSources,[{chapter:10,paragraph:1}])
+  assert.equal(limit.revision,2)
+  assert.equal(changes.find(c=>c.field==='level').revision,3)
+  assert.equal(changes.find(c=>c.field==='level').value,'初学')
+  introduce('other','沈枝')
+  assert.equal(read().nameAmbiguous,true)
+  assert.equal(read().previous_reviewed,undefined)
+})

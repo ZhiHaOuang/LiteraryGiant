@@ -49,8 +49,11 @@ export function dossierNumber(text){
 // file it. A detached example or instruction for critique is not a request.
 function filingContext(part){
   const note=part.normalize('NFKC').replace(/\s+/gu,'')
+  if(/^重点(?:看|核对)[\p{L}·]{2,16}的转述$/u.test(note)&&
+    !/作者|同意|提议|审批|确认|允许|转交|撤回|权限/u.test(note)&&!change.test(note))return true
   if(filingFollowup(part)||standaloneCutoff(note.replace(/^(?:仅|只)限于?/u,'')))return true
   const lead=note.replace(/^(?:请你?|你|麻烦你?|帮我|替我|给我|先|再|只|仅)+/u,'')
+  if(/^(?:结合|读)第?[0-9零〇一二两三四五六七八九十百千]+章(?:[、和及]第?[0-9零〇一二两三四五六七八九十百千]+章)*$/u.test(lead))return true
   if(/^(?:你好|好[的吧]?|可以|谢谢|就这样|按原计划|照此办理)$/u.test(note))return true
   if(/^(?:梳理|整理|核实|核对|查证|对照|查看|查阅|分析|检查|阅读|审查|看一下|看看|查一下|找出|提取|追踪|回顾|确认无误)/u.test(lead))return true
   if(/^(?:在|给|为|到|向).{1,60}(?:档案|资料|Main)(?:里|中|内)?$/iu.test(lead))return true
@@ -241,6 +244,16 @@ function callNameRequest(brief){
   return {title,alias}
 }
 
+// In a single, chapter-bound question "能否" can belong to the plot.
+// Preserve every other permission check. This never grants a manual batch,
+// an inferred title, a request for advice or a question about registration.
+function questionTitle(brief){
+  const m=/章[，,](?:梳理|核对|追踪|整理|分析)(([\p{L}\p{N}·]{2,32}?)(能否|能不能|是否)([\p{L}\p{N}·]{2,40}?))的(?:未决事项|未决问题|(?:前后|最新|后续)?变化)[，,](?:请|并)?(?:按需)?(?:更新|登记到|记入)(?:情节|剧情)档案[。.]?$/u.exec(brief)
+  if(!m||/作者|我们|助手|档案|提议|申请|确认|同意|许可|修改|批准|审核|允许|只读|预览|执行|操作|工作|处理|写作|帮我|建议/u.test(m[1])||
+    change.test(m[1])||!recordPermission(brief.replace(m[1],m[2]+m[4])))return
+  return m[1]
+}
+
 export function authorRequest(agent,optional=false){
   const msg=agent?.session?.snapshotEvents().findLast(e=>e.type==='user/message'&&e.data.source?.kind==='user')?.data
   if(optional&&!msg?.id)return {}
@@ -252,11 +265,12 @@ export function authorRequest(agent,optional=false){
   const belief=textOnly&&beliefFieldRequest(brief)
   const addition=textOnly&&callNameRequest(brief)
   const allowed=textOnly&&!addition&&!field&&!belief&&recordPermission(brief)
+  const windowQuestion=textOnly&&!allowed&&!addition&&!field&&!belief&&questionTitle(brief)
   const topic=textOnly&&!allowed&&!field&&!belief&&restrictedTopic(brief)
   const single=singleChapter(brief)
   // “记进” is scoped to this single new summary, never a general write grant.
   if(single)single.allowed=textOnly&&recordPermission(brief.replace('记进','记入'))
-  return {brief,text:instructions(brief),...addition&&{addition},binding:{message_id:msg.id,digest:hash(brief),allowed,...!allowed&&!field&&detailOnly(brief)&&{detail_only:true}},...field&&{field},...belief&&{belief},...single&&{single},...topic&&{topic}}
+  return {brief,text:instructions(brief),...windowQuestion&&{windowQuestion},...addition&&{addition},binding:{message_id:msg.id,digest:hash(brief),allowed,...!allowed&&!field&&detailOnly(brief)&&{detail_only:true}},...field&&{field},...belief&&{belief},...single&&{single},...topic&&{topic}}
 }
 
 // Only project the already scoped author request. These fields are not
@@ -276,7 +290,7 @@ export function previewOutcome(binding,result){
 }
 
 export function checkRequest(agent,binding,commit=false){
-  const {binding:now,single,field,belief,topic,addition}=authorRequest(agent)
+  const {binding:now,single,field,belief,topic,addition,windowQuestion}=authorRequest(agent)
   if(!binding||binding.message_id!==now.message_id||binding.digest!==now.digest)
     throw Error('作者请求已变化，请按当前消息重新定位资料')
   const scoped=binding.create_only&&binding.standalone&&single?.allowed&&binding.lookup?.name===single.name&&
@@ -284,6 +298,7 @@ export function checkRequest(agent,binding,commit=false){
   const permitted=addition||binding.name_only?!!addition&&binding.name_only===true&&!binding.lookup&&!binding.selection_id:
     binding.belief_item?belief?.write&&belief.topic===binding.belief_item.topic&&!!binding.belief_item.key:
     binding.create_only?scoped:field?binding.skill_member===field.member:
+    binding.windowed&&windowQuestion?binding.lookup?.section==='plot'&&binding.lookup.name===windowQuestion&&!binding.skill_member:
     !binding.skill_member&&(now.allowed||!!topic&&binding.lookup?.section===topic.section&&binding.lookup.name===topic.name)
   if(commit&&(!binding.allowed||!permitted))
     throw Error('作者本轮未明确要求登记到档案，仅可梳理或预览')
