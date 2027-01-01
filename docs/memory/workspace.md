@@ -372,6 +372,18 @@ Dashboard 与单书记录可从已审情节和环境摘要按需对照上一版�
 
 单书提取可勾选 Include fields and linked names，在分页前匹配同一条可见字段和关联称呼，保留原默认查询。样例副本对照 17 组查询，安装版加载工作树插件核对 24 个视图。别名由零命中变为一条。技能待核沿用独审提示，在单书和人物详情中展开后才显示原登记，续写暂不引用。安装版布局测试在隔离目录通过。
 
+**[实验][已验证]** 2026-12-29 UTC · [`2fa3ed1f` · 事件进度与规则归属验证](../../dsh-plugins/lg-agent-teams/NARRATIVE-ITEM-VERIFICATION.md) · [DATA-03](story-data.md#data-03-提取与时间边界)
+
+Dashboard 的 Plots 和 Environment 可选 Main · 已审。单书 Story Records 按事项筛选，Information Protocol 从入库契约读取字段限制。首次登记和历史修订两份副本都经安装版独立配置核对，正文短引与数据库逐条相符，修订页可比较动作与依据。限制提取截止章后隐藏当前 Main。375、768、1100 px 三档通过。37 章合成书全套桌面回归分别加载隔离目录、日常工作区和交付版插件通过。短引校验补强后，实书副本的六个面板截图与补强前一致。测试配置用 `zh`，标题兼容宿主窗口栏和旧页内栏。
+
+**[进展][工作区]** 2026-12-31 UTC · `d29f70f9` · [展示与验证](../../dsh-plugins/lg-agent-teams/NARRATIVE-TRACK-VERIFICATION.md) · [原句与历史](../../dsh-plugins/lg-storydata/src/summary-references.jsx)
+
+Information Protocol 从共用词表展示六项已审字段，分开说明 Agent 120 字与入库 800 字。Dashboard 与 Story Records 展示阶段、起点、判断、适用范围、署名位置和原句，修订项可对照直接前版。安装版在独立用户目录分别用工作区及交付分支加载四份真实副本，核对六项及四条历史，Dashboard 宽度 375、768、1100 px 无横向溢出，早期提取截止章下隐藏当前 Main。两套入口数据相符，工作区选中态为橙色，交付分支为深色，内容宽度相差 5 px。规则例外与失效仍有重复描述，署名位置不能代表所有发言人。
+
+**[验证][工作区]** 2026-12-31 UTC · `5568e48c` · [Dashboard 与 Story Data 的共用展示](../../dsh-plugins/lg-storydata/src/registration-value.jsx) · [刷新](../../dsh-plugins/lg-books/src/story-data/watch.js)
+
+有署名且已核过时间的说法，摘要下直列事发、报告人得知、发言场景。展开核对具体所指、判断和署名，原引保留各自章段位置。旧档未做这项核对时不显示空时间行。日常安装版加载隔离副本，核对 4 组 5 项、两条前版对照、原句及早期提取截止章隐藏，Dashboard 375、768、1100 px 未见横向溢出。Main 版本刚发布后紧接另一次更新时，文件事件可能漏到。每次发布后限补查一次，空闲不轮询。修复后含 WAL 写入的 15 项读模型测试连过 5 次。未测试多机同步。
+
 ## UI-03 阅读与审阅
 
 **[进展][已提交]** 2026-12-17 · `1a76a83b` · [Reading Review](../../dsh-plugins/lg-reading-review/README.md) · [历史迁移](../local-development.md)

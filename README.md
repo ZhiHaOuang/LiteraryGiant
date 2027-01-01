@@ -10,6 +10,10 @@
 - [故事资料契约](docs/story-data-contract-v1.md)和 [读写说明](docs/story-data-operations.md)覆盖书级资料、来源及导入工具。
 - [开发与部署](docs/local-development.md)覆盖正文清洗、Python CLI、服务器更新和数据边界。旧写作后端、桌面端与 VS Code 扩展位于 `LiteraryAgent/`。
 
+## 2027-01-01 源码版本
+
+更新 Agent Teams 登记与查档、章卡规划交接、已审叙事事项与时间归属，以及 Dashboard 和单书资料对照。研发实验的证据与限制见 [项目共享记忆](MEMORY.md)。
+
 ## 2026-12-29 源码版本
 
 更新章卡规划和工作台、人物认知与能力依据、故事资料逐段复核，以及 DeepSeek 流式用量回执。各次实验的结论和验证范围见共享记忆。 [项目共享记忆](MEMORY.md)
